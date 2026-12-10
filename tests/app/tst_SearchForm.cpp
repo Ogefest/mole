@@ -3,6 +3,7 @@
 #include "support/TestSupport.h"
 #include "ui/AppController.h"
 #include "ui/FileLauncher.h"
+#include "core/index/IndexDatabase.h"
 #include "ui/models/FileListModel.h"
 #include "ui/models/TabsModel.h"
 
@@ -54,6 +55,7 @@ private slots:
     void theResultsAreSortedByClickingTheirHeaders();
     void aResultOpensTheWayARowInAPaneDoes();
     void theResultsKeepTheirRoomWithMoreOpen();
+    void aSnippetIsMarkedAndStaysInItsRow();
 
 private:
     LiveSearchController* openSearch();
@@ -606,6 +608,36 @@ void TestSearchForm::theResultsKeepTheirRoomWithMoreOpen()
     search->results()->clear();
     m_harness->settle(6);
     QVERIFY2(area->height() >= before - 1, qPrintable(QStringLiteral("%1 against %2").arg(area->height()).arg(before)));
+}
+
+void TestSearchForm::aSnippetIsMarkedAndStaysInItsRow()
+{
+    // The words read from an image, under its row: they used to come with the
+    // transcript's line breaks and in brackets, in the monospace face meant for a
+    // line of a file -- three lines drawn over the neighbouring rows. See MOLE-492.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    const FileEntry shot = resultEntry(QStringLiteral("shot.png"), 100, 1000);
+    search->results()->setEntries({ shot, resultEntry(QStringLiteral("other.png"), 100, 1000) });
+    ContentMatch match;
+    match.line = QString(IndexDatabase::kMatchOpen) + QStringLiteral("Janusz") + QString(IndexDatabase::kMatchClose)
+        + QStringLiteral(" <b>not markup</b> & more");
+    search->results()->setContentMatch(shot.uri.toString(), match);
+    m_harness->settle(4);
+
+    QQuickItem* line = nullptr;
+    for (QQuickItem* candidate : m_harness->items(QStringLiteral("matchLine"))) {
+        if (candidate->isVisible())
+            line = candidate;
+    }
+    QVERIFY2(line, "the snippet is not on screen");
+    const QString text = line->property("text").toString();
+    QVERIFY2(text.contains(QStringLiteral("Janusz</font></b>")), qPrintable(text));
+    QVERIFY2(!text.contains(IndexDatabase::kMatchOpen) && !text.contains(QLatin1Char('[')), qPrintable(text));
+    // What the image said is text, not markup.
+    QVERIFY2(text.contains(QStringLiteral("&lt;b&gt;not markup&lt;/b&gt; &amp; more")), qPrintable(text));
+    QVERIFY2(line->property("font").value<QFont>().family() != m_harness->app()->monospaceFont(),
+        "a snippet of an image is not a line of code");
 }
 
 int main(int argc, char** argv)

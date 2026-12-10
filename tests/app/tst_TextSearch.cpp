@@ -246,7 +246,9 @@ QString TestTextSearch::matchLineOf(const FileListModel* results, const QString&
 void TestTextSearch::theWordsOnAnImageFindItAndTheRowShowsThem()
 {
     addVolume(QStringLiteral("mem:///shots"),
-        { { QStringLiteral("meeting.png"), QStringLiteral("Prezentacja wyników kwartalnych dla zarządu") },
+        // Line breaks, as OCR writes them: a snippet that kept them drew three
+        // lines in a row 34 px tall, over its neighbours. See MOLE-492.
+        { { QStringLiteral("meeting.png"), QStringLiteral("Prezentacja\nwyników   kwartalnych\n\ndla zarządu") },
             { QStringLiteral("title.png"), QStringLiteral("Prezentacja") },
             { QStringLiteral("cat.png"), QStringLiteral("") } },
         true);
@@ -258,8 +260,15 @@ void TestTextSearch::theWordsOnAnImageFindItAndTheRowShowsThem()
 
     QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("meeting.png") });
     const QString shown = matchLineOf(search->results(), QStringLiteral("meeting.png"));
-    QVERIFY2(shown.contains(QStringLiteral("[Prezentacja]")) && shown.contains(QStringLiteral("[wyników]")),
+    // Marked with characters no transcript holds, rather than brackets an image
+    // can hold, and on one line.
+    const QString open(IndexDatabase::kMatchOpen);
+    const QString close(IndexDatabase::kMatchClose);
+    QVERIFY2(shown.contains(open + QStringLiteral("Prezentacja") + close)
+            && shown.contains(open + QStringLiteral("wyników") + close),
         qPrintable(shown));
+    QVERIFY2(!shown.contains(QLatin1Char('\n')) && !shown.contains(QStringLiteral("  ")), qPrintable(shown));
+    QVERIFY(!shown.contains(QLatin1Char('[')));
     QCOMPARE(search->results()->index(0, 0).data(FileListModel::MatchLineNumberRole).toInt(), 0);
     QVERIFY2(search->statusText().contains(QStringLiteral("from the index")), qPrintable(search->statusText()));
 }

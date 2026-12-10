@@ -107,9 +107,10 @@ struct IndexSearchHit
     qint64 size = 0;
     qint64 modifiedEpoch = 0;
     QString volumeLabel;
-    /// For a search asking `text:`: the part of the transcript that matched,
-    /// with the matched words between [ and ], and FTS5's bm25() -- lower is a
-    /// better match. Empty and 0 otherwise. See MOLE-480.
+    /// For a search asking `text:`: the part of the transcript that matched, on
+    /// one line, with the matched words between IndexDatabase::kMatchOpen and
+    /// kMatchClose, and FTS5's bm25() -- lower is a better match. Empty and 0
+    /// otherwise. See MOLE-480 and MOLE-492.
     QString snippet;
     double rank = 0;
     /// For a search asking `shows:`: the cosine similarity of the image to the
@@ -248,6 +249,16 @@ struct DerivedVector
 class IndexDatabase
 {
 public:
+    /// What search() puts around the words of a transcript that matched.
+    ///
+    /// Two characters from Unicode's private use area, because no text read off
+    /// an image holds them -- brackets, which this used to use, are in plenty of
+    /// screenshots, and then the row cannot tell the match from the text. Whoever
+    /// shows a snippet turns these into marking, after escaping the rest. See
+    /// MOLE-492.
+    static constexpr QChar kMatchOpen { 0xE000 };
+    static constexpr QChar kMatchClose { 0xE001 };
+
     /// The schema this build understands.
     ///
     /// Public so a test can say "up to date" without typing the number, which is

@@ -25,6 +25,16 @@ Rectangle {
         list.forceActiveFocus()
     }
 
+    /// A transcript's snippet as styled text: escaped first, so what an image
+    /// said can never be markup, and then the index's private-use markers turned
+    /// into marking. See IndexDatabase::kMatchOpen and MOLE-492.
+    function markedSnippet(line) {
+        const escaped = line.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                            .replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+        return escaped.replace(/\uE000/g, "<b><font color=\"" + App.colour.text + "\">")
+                      .replace(/\uE001/g, "</font></b>")
+    }
+
     /// What a double-click and Enter do: what a pane does with the same row. A
     /// folder is entered, an archive is opened as one, and any other file goes
     /// to the desktop's own application for it. See MOLE-489.
@@ -348,11 +358,19 @@ Rectangle {
                         objectName: "matchLine"
                         Layout.fillWidth: true
                         visible: matchLine.length > 0
-                        // A transcript's snippet (text:) has no line to number. See MOLE-480.
-                        text: (matchLineNumber > 0 ? matchLineNumber + ":  " : "") + matchLine
+                        // Two kinds of line. A content: match is a line of the
+                        // file, numbered and set like code. A transcript's snippet
+                        // (text:) is words read off an image: no number, the body
+                        // face, and the words that matched marked rather than
+                        // bracketed. One line either way -- the index gives it
+                        // one. See MOLE-480 and MOLE-492.
+                        readonly property bool fromFile: matchLineNumber > 0
+                        textFormat: fromFile ? Text.PlainText : Text.StyledText
+                        text: fromFile ? matchLineNumber + ":  " + matchLine : results.markedSnippet(matchLine)
+                        maximumLineCount: 1
                         elide: Text.ElideRight
                         color: App.colour.textMuted
-                        font.family: App.monospaceFont
+                        font.family: fromFile ? App.monospaceFont : Qt.application.font.family
                         font.pixelSize: App.smallTextSize
                     }
                     Label {

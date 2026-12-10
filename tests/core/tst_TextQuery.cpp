@@ -176,7 +176,7 @@ void TestTextQuery::theIndexSearchJoinsTranscriptsAndRanksThem()
     QVERIFY2(hits.ok(), qPrintable(hits.ok() ? QString() : hits.error().message));
     QCOMPARE(hits.value().size(), 3);
     for (const IndexSearchHit& hit : hits.value()) {
-        QVERIFY2(hit.snippet.contains(QLatin1Char('[')), qPrintable(hit.snippet));
+        QVERIFY2(hit.snippet.contains(IndexDatabase::kMatchOpen), qPrintable(hit.snippet)); // see MOLE-492
         QVERIFY(hit.rank < 0); // bm25: lower is better, and every match is below nought
     }
     for (qsizetype i = 1; i < hits.value().size(); ++i)

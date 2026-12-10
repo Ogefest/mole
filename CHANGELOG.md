@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-10 #MOLE-492 The words read from an image show under its search result on one line, in the body font, with the matched words marked instead of bracketed.
 2026-12-10 #MOLE-491 The mouse wheel scrolls every list, grid and panel the way it scrolls a preview: three rows a notch, however finely the wheel reports it.
 2026-12-10 #MOLE-490 With More open, the search criteria take at most a third of the room below the form while there are results, and scroll inside it.
 2026-12-10 #MOLE-489 Double-click or Enter on a search result opens it as a pane would; Ctrl+Enter shows it in its folder.

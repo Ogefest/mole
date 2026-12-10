@@ -1193,12 +1193,15 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query, Im
     QString joins = QStringLiteral("FROM files f JOIN volumes v ON v.id = f.volume_id AND v.generation = f.generation");
     QString where = QStringLiteral("WHERE 1=1");
     if (byText) {
-        columns += QStringLiteral(", snippet(derived_text, 0, '[', ']', '…', 12), bm25(derived_text)");
+        columns += QStringLiteral(", snippet(derived_text, 0, ?, ?, '…', 12), bm25(derived_text)");
         joins += QStringLiteral(
             " JOIN derived d ON d.volume_id = f.volume_id AND d.path = f.path AND d.size = f.size "
             "AND d.modified = f.mtime AND d.kind = 'text' "
             "JOIN derived_text ON derived_text.rowid = d.id");
         where = QStringLiteral("WHERE derived_text MATCH ?");
+        // The markers bind first: they are in the column list, ahead of the WHERE.
+        bindings.append(QString(kMatchOpen));
+        bindings.append(QString(kMatchClose));
         bindings.append(textExpressions.join(QStringLiteral(" AND ")));
     } else {
         columns += QStringLiteral(", NULL, NULL");
@@ -1448,7 +1451,9 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query, Im
         hit.modifiedEpoch = statement.value(6).toLongLong();
         hit.volumeLabel = statement.value(7).toString();
         if (byText) {
-            hit.snippet = statement.value(9).toString();
+            // On one line: OCR writes a transcript in the lines it found, and a
+            // row has room for one. See MOLE-492.
+            hit.snippet = statement.value(9).toString().simplified();
             hit.rank = statement.value(10).toDouble();
         }
         if (!byImage) {
@@ -1772,7 +1777,7 @@ Result<QList<DerivedTextHit>> IndexDatabase::matchText(const QString& expression
     while (query.next()) {
         DerivedTextHit hit;
         hit.derivedId = query.value(0).toLongLong();
-        hit.snippet = query.value(1).toString();
+        hit.snippet = query.value(1).toString().simplified();
         hit.rank = query.value(2).toDouble();
         hit.file.name = query.value(3).toString();
         const QString own = query.value(11).toString();
