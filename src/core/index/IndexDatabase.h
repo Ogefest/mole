@@ -222,7 +222,7 @@ public:
     /// Public so a test can say "up to date" without typing the number, which is
     /// a number that changes with every migration and went stale the first time
     /// one was added. See applyMigrations().
-    static constexpr int kSchemaVersion = 7;
+    static constexpr int kSchemaVersion = 8;
 
     /// The longest transcript kept, in bytes of UTF-8. A longer one is cut at a
     /// character boundary. See ADR-0109 for why there is a bound at all.

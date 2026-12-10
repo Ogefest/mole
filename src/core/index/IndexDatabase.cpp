@@ -307,6 +307,10 @@ Result<void> IndexDatabase::applyMigrations()
     int version = 0;
     if (query.next())
         version = query.value(0).toInt();
+    // Finished, so no statement of this connection is still reading when a
+    // migration drops something: SQLite refuses a DROP while one is, and says
+    // the database is locked. See MOLE-484, the first migration to drop.
+    query.finish();
 
     if (version == kSchemaVersion)
         return {};
@@ -572,6 +576,25 @@ Result<void> IndexDatabase::applyMigrations()
                 QStringLiteral("volumes"), QStringLiteral("scan_image_search"), QStringLiteral("INTEGER")),
         };
         if (Result<void> applied = apply(7, statements); !applied.ok())
+            return applied;
+    }
+
+    if (version < 8) {
+        // Every query that meets a derived result with its file asks by the
+        // volume, the path *and* the generation. With idx_files_generation on
+        // (volume_id, generation) and idx_files_volume_path on (volume_id, path),
+        // SQLite -- without statistics -- saw two indexes of two equal columns
+        // and took the first: each transcript or vector walked every file of its
+        // volume, 10,000 vectors scored in 10.5 s, and the sweep at the end of a
+        // rescan grew with the square of the volume. An index on all three is the
+        // one best answer, and a lookup by path alone still uses its prefix. See
+        // MOLE-484.
+        const QStringList statements = {
+            QStringLiteral("DROP INDEX IF EXISTS idx_files_volume_path"),
+            QStringLiteral("CREATE INDEX IF NOT EXISTS idx_files_volume_path_generation "
+                           "ON files(volume_id, path, generation)"),
+        };
+        if (Result<void> applied = apply(8, statements); !applied.ok())
             return applied;
     }
 

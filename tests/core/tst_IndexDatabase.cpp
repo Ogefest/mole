@@ -6,6 +6,7 @@
 
 #include <QDir>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QThread>
 #include <QVariant>
@@ -72,6 +73,7 @@ private slots:
     void aTranscriptOverTheBoundIsCutWhereACharacterStarts();
     void aVectorIsKeptAtUnitLengthInHalfPrecisionAndAnOversizedOneIsRefused();
     void aSearchOfTranscriptsIsScopedAndFoldsDiacritics();
+    void aDerivedResultFindsItsFileByPathRatherThanByWalkingTheVolume();
     void forgettingAVolumeTakesWhatWasReadFromItsImages();
     void aVolumeRecordsWhetherItsImagesWereRead();
     void withoutFullTextTheIndexOpensAndSaysTextSearchIsUnavailable();
@@ -1325,7 +1327,10 @@ void TestIndexDatabase::anIndexFromSchemaSixMigratesWithEveryRowAndNothingDerive
         QVERIFY(query.exec(QStringLiteral("DROP TABLE derived_text")));
         QVERIFY(query.exec(QStringLiteral("DROP TABLE derived_vectors")));
         QVERIFY(query.exec(QStringLiteral("DROP TABLE derived")));
-        QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_files_volume_path")));
+        // Neither index existed at schema 6: step 7 made the first, step 8
+        // replaced it.
+        QVERIFY(query.exec(QStringLiteral("DROP INDEX IF EXISTS idx_files_volume_path")));
+        QVERIFY(query.exec(QStringLiteral("DROP INDEX IF EXISTS idx_files_volume_path_generation")));
         QVERIFY(query.exec(QStringLiteral("ALTER TABLE volumes DROP COLUMN scan_image_text")));
         QVERIFY(query.exec(QStringLiteral("ALTER TABLE volumes DROP COLUMN scan_image_search")));
         QVERIFY(query.exec(QStringLiteral("PRAGMA user_version=6")));
@@ -1334,7 +1339,7 @@ void TestIndexDatabase::anIndexFromSchemaSixMigratesWithEveryRowAndNothingDerive
 
     m_db = std::make_unique<IndexDatabase>(path);
     QVERIFY2(m_db->open().ok(), "an index from schema 6 must still open");
-    QCOMPARE(m_db->pragmaValue(QStringLiteral("user_version")).toInt(), 7);
+    QCOMPARE(m_db->pragmaValue(QStringLiteral("user_version")).toInt(), IndexDatabase::kSchemaVersion);
 
     // Every row it had.
     QCOMPARE(m_db->fileCount().value(), 3);
@@ -1504,6 +1509,67 @@ void TestIndexDatabase::aVectorIsKeptAtUnitLengthInHalfPrecisionAndAnOversizedOn
 /// The read side MOLE-480 builds on: a match restricted to volumes and to a
 /// folder, ranked, with diacritics folded on both sides -- OCR drops and invents
 /// them, so wynikow has to find wyników.
+void TestIndexDatabase::aDerivedResultFindsItsFileByPathRatherThanByWalkingTheVolume()
+{
+    // MOLE-484. Every query meeting a transcript or a vector with its file has
+    // the volume, the path and the generation as equalities. With an index on
+    // (volume_id, generation) and another on (volume_id, path), SQLite -- with
+    // no statistics -- took the first, and each derived row walked every file of
+    // the volume: 10,000 vectors scored in 10.5 s, and a rescan's sweep of stale
+    // results grew with the square of the volume.
+    //
+    // Asked of SQLite's own planner, on its own connection, over the join shapes
+    // the class uses -- the sweep in commitScan(), the join in matchText() and
+    // vectors(), and the one search() adds for text: and shows:. The shapes are
+    // written out again here because a plan is a property of the shape, and
+    // these are the ones that must never walk the volume.
+    const qint64 volume = seedVolume(QStringLiteral("file:///photos"),
+        { QStringLiteral("/photos/a.png"), QStringLiteral("/photos/b.png") });
+    QVERIFY(volume >= 0);
+    QVERIFY(m_db->writeDerived({ textFor(volume, makeFile(QStringLiteral("/photos/a.png")), QStringLiteral("x")) })
+                .ok());
+
+    const QStringList shapes {
+        QStringLiteral("SELECT d.id FROM derived d WHERE d.volume_id = 1 AND NOT EXISTS (SELECT 1 FROM files f "
+                       "WHERE f.volume_id = d.volume_id AND f.generation = 1 AND f.path = d.path "
+                       "AND f.size = d.size AND f.mtime = d.modified)"),
+        QStringLiteral("SELECT d.id FROM derived d JOIN derived_vectors x ON x.derived_id = d.id "
+                       "JOIN files f ON f.volume_id = d.volume_id AND f.path = d.path AND f.size = d.size "
+                       "AND f.mtime = d.modified JOIN volumes v ON v.id = f.volume_id AND v.generation = f.generation "
+                       "WHERE d.volume_id = 1 AND d.kind = 'vector'"),
+        QStringLiteral("SELECT f.name FROM files f JOIN volumes v ON v.id = f.volume_id AND v.generation = f.generation "
+                       "JOIN derived dv ON dv.volume_id = f.volume_id AND dv.path = f.path AND dv.size = f.size "
+                       "AND dv.modified = f.mtime AND dv.kind = 'vector' JOIN derived_vectors x ON x.derived_id = dv.id "
+                       "WHERE 1=1"),
+    };
+    const QString name = QStringLiteral("raw_plan");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(QDir(m_dir->path()).filePath(QStringLiteral("index.sqlite")));
+        QVERIFY(db.open());
+        for (const QString& shape : shapes) {
+            QSqlQuery plan(db);
+            QVERIFY2(plan.exec(QStringLiteral("EXPLAIN QUERY PLAN ") + shape), qPrintable(plan.lastError().text()));
+            // Walking the files of the current scan once, as the outer loop, is
+            // linear and fine. Walking them again for every derived row is the
+            // fault: so once a derived table has been entered, the file must be
+            // found by its path.
+            QString lookup;
+            bool derivedFirst = false;
+            while (plan.next()) {
+                const QString step = plan.value(3).toString();
+                if (step.contains(QLatin1String(" d ")) || step.contains(QLatin1String(" dv ")))
+                    derivedFirst = derivedFirst || lookup.isEmpty();
+                if (step.contains(QLatin1String(" f ")))
+                    lookup = step;
+            }
+            QVERIFY2(!derivedFirst || lookup.contains(QLatin1String("path=?")),
+                qPrintable(QStringLiteral("the file is looked up as \"%1\" in %2").arg(lookup, shape)));
+        }
+    }
+    QSqlDatabase::removeDatabase(name);
+}
+
 void TestIndexDatabase::aSearchOfTranscriptsIsScopedAndFoldsDiacritics()
 {
     const qint64 work = seedVolume(QStringLiteral("file:///work"),
