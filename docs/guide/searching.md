@@ -284,11 +284,11 @@ shows:"Hund am Strand"
 
 All three lines above find the same photograph. The description does not have to match any
 word in the file: a photograph called `IMG_4412.jpg` is found by what is in it. The most
-alike image comes first, and each result says how alike it is as a plain percentage. **A
-weak match shows a low number rather than being hidden or dressed up**, because a list that
-always looks confident cannot be trusted. Below the model's own threshold nothing is shown
-at all, and an empty answer says *Nothing looked enough like that* rather than listing the
-least bad images as if they were answers.
+alike image comes first, and the order is the whole answer: a result carries no score,
+because the model's raw similarity is a small number even for a perfect match and would read
+as a failure. **Below the model's own threshold nothing is shown at all**, and an empty
+answer says *Nothing looked enough like that* rather than listing the least bad images as if
+they were answers.
 
 Either key combines with the rest of the line like any other criterion: `ext:`, `modified:`,
 a name, a folder. The other criteria narrow the candidates first, so `shows:dog ext:jpg`

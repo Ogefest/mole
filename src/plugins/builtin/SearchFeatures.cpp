@@ -1344,25 +1344,26 @@ void LiveSearchController::startIndexSearch(const SearchQuery& query, const QStr
         if (m_indexTask == indexTask)
             m_results->setEntries(hits);
     });
-    // `text:` and `shows:` -- best first, and under each row the words that
-    // matched and how alike the image is, where content: puts its line. Neither
-    // has a line number, which is how the row knows to print none. The
-    // similarity is a plain percentage of the cosine, so a weak match looks
-    // weak. See MOLE-480 and MOLE-481.
+    // `text:` and `shows:` -- best first, and under a `text:` row the words that
+    // matched, where content: puts its line, with no line number, which is how
+    // the row knows to print none. See MOLE-480 and MOLE-481.
+    //
+    // **The similarity is not shown.** It was, as "N% alike" of the cosine, and
+    // under SigLIP 2 a real match measures 0.09 to 0.19 (ADR-0108), so the best
+    // hit read "14% alike" and looked like a miss. The order says which is most
+    // alike, and below the threshold nothing is shown at all. See MOLE-487.
     connect(indexTask, &IndexSearchTask::rankingReady, this,
-        [this, indexTask](const QStringList& uris, const QStringList& snippets, const QList<float>& similarities) {
+        [this, indexTask](const QStringList& uris, const QStringList& snippets, const QList<float>&) {
             if (m_indexTask != indexTask)
                 return;
             QHash<QString, int> ranking;
             for (qsizetype i = 0; i < uris.size(); ++i) {
                 ranking.insert(uris.at(i), static_cast<int>(i));
-                QStringList parts;
-                if (i < similarities.size())
-                    parts.append(QStringLiteral("%1% alike").arg(qRound(similarities.at(i) * 100)));
-                if (!snippets.value(i).isEmpty())
-                    parts.append(snippets.value(i));
+                const QString snippet = snippets.value(i);
+                if (snippet.isEmpty())
+                    continue;
                 ContentMatch match;
-                match.line = parts.join(QStringLiteral(" · "));
+                match.line = snippet;
                 match.lineNumber = 0;
                 match.length = 0;
                 m_results->setContentMatch(uris.at(i), match);

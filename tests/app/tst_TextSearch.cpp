@@ -45,7 +45,7 @@ private slots:
     void aMixedScopeSaysHowManyFoldersWereNotRead();
     void theLineAndASavedSearchKeepIt();
 
-    void showsRanksByLikenessAndSaysHowAlike();
+    void showsRanksByLikenessAndPrintsNoNumber();
     void nothingLikeTheDescriptionIsSaid();
     void anotherModelsImagesAreCountedOnTheStatusLine();
     void withoutTheModelTheSearchSaysWhatItNeeds();
@@ -366,7 +366,7 @@ void TestTextSearch::theLineAndASavedSearchKeepIt()
     QVERIFY2(again->queryLine().contains(QStringLiteral("text:faktura")), qPrintable(again->queryLine()));
 }
 
-void TestTextSearch::showsRanksByLikenessAndSaysHowAlike()
+void TestTextSearch::showsRanksByLikenessAndPrintsNoNumber()
 {
     addDescribed(QStringLiteral("mem:///shots"),
         { { QStringLiteral("aaa-far.jpg"), at(1.0), QStringLiteral("m1") }, // cos 0.54
@@ -382,8 +382,12 @@ void TestTextSearch::showsRanksByLikenessAndSaysHowAlike()
 
     QCOMPARE(namesInOrder(search->results()),
         (QStringList { QStringLiteral("zzz-close.jpg"), QStringLiteral("aaa-far.jpg") }));
-    QCOMPARE(matchLineOf(search->results(), QStringLiteral("zzz-close.jpg")), QStringLiteral("98% alike"));
-    QCOMPARE(matchLineOf(search->results(), QStringLiteral("aaa-far.jpg")), QStringLiteral("54% alike"));
+    // The order is the answer. The rows used to print the cosine as "N% alike",
+    // and under SigLIP 2 a real match measures 0.09 to 0.19, so the best hit in
+    // a library read "14% alike" and looked like a miss. See MOLE-487.
+    QCOMPARE(matchLineOf(search->results(), QStringLiteral("zzz-close.jpg")), QString());
+    QCOMPARE(matchLineOf(search->results(), QStringLiteral("aaa-far.jpg")), QString());
+    QVERIFY(search->results()->isRanked());
     QVERIFY2(search->statusText().contains(QStringLiteral("from the index")), qPrintable(search->statusText()));
 }
 
