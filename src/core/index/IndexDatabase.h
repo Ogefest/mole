@@ -314,6 +314,14 @@ public:
     /// what makes a deleted subtree disappear rather than linger.
     [[nodiscard]] Result<qint64> carryForward(qint64 volumeId, qint64 generation, const QString& path);
 
+    /// The files -- not folders -- that `generation` holds under `path`.
+    ///
+    /// What a carried subtree brought across, for a scan that has to look at
+    /// those files without walking them: one asked to read images has to find
+    /// the ones no current result describes, and an unchanged folder is no proof
+    /// that its images were ever read. See MOLE-478.
+    [[nodiscard]] Result<QList<IndexedFile>> filesUnder(qint64 volumeId, qint64 generation, const QString& path) const;
+
     /// Throws away what a scan wrote without committing it. A cancelled or
     /// failed scan leaves the volume exactly as it was, `last_scan` included --
     /// and one killed with the process does too, because nothing it wrote was

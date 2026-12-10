@@ -677,6 +677,16 @@ if(TARGET mole_vision)
     add_dependencies(tst_VisionModule mole_vision)
 endif()
 
+# A scan asked to read images, through applyScanOptions() with the real module and
+# the tiny graphs standing in for the models: a transcript and a vector for every
+# image -- one saved without a suffix included -- and nothing for a text file
+# called .png, an icon or a note. Skips where this build has no module. See
+# MOLE-478.
+mole_add_test(tst_ImageScan         SOURCES sdk/tst_ImageScan.cpp LIBS mole_sdk)
+if(TARGET mole_vision)
+    add_dependencies(tst_ImageScan mole_vision)
+endif()
+
 # The grid every tabular preview shares, hosted on its own in the window: its
 # header row is a separate Repeater from the cells, and a column dragged wider has
 # to be the same width in both. See MOLE-453.

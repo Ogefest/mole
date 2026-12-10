@@ -47,7 +47,7 @@ struct InstalledModel
 class ModelStore
 {
 public:
-    /// `AppDataLocation/models`.
+    /// `AppDataLocation/models`, or `MOLE_MODELS_PATH` when it is set.
     static QString defaultDirectory();
 
     explicit ModelStore(QString directory);

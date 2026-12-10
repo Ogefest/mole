@@ -2,6 +2,7 @@
 
 #include "sdk/PluginServices.h"
 
+#include "core/index/DerivedReader.h"
 #include "core/index/IndexDatabase.h"
 #include "core/index/ScanOptions.h"
 #include "core/vfs/IFileSystem.h"
@@ -48,6 +49,20 @@ std::function<QList<SearchFact>(const FileEntry&, const CancelToken&)> factReade
 /// container means fetching it whole, so a large one is left alone.
 std::function<QList<IndexedFile>(const FileEntry&, bool*)> containerReaderFor(
     const PluginServices& services, const VfsUri& root);
+
+/// What reads the text in images and describes them for a scan: the vision
+/// module, and the models installed in `modelsDirectory` -- held for as long as
+/// the reader lives, so they cannot be removed under a running scan. Never null:
+/// with no module, or no model for one half, it says so through
+/// IDerivedReader's reasons and the scan reports what it skipped. See MOLE-478.
+///
+/// A file is a candidate when its name does not rule it out and its first page
+/// says it is an image (ADR-0033); on a drive that is not local, only when it is
+/// no larger than the ceiling containers have. It is decoded once, at most 2,048
+/// pixels on its short side for reading -- a scrolled capture keeps its width and
+/// is read in tiles -- and one decode feeds both halves when both are asked.
+std::shared_ptr<IDerivedReader> derivedReaderFor(
+    const FileSystemPtr& fileSystem, const VfsUri& root, const QString& modelsDirectory);
 
 /// Asks `task` for exactly what `options` says, readers and all.
 ///

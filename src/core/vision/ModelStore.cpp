@@ -46,6 +46,11 @@ namespace {
 
 QString ModelStore::defaultDirectory()
 {
+    // Elsewhere for a test or a second profile, the way MOLE_INDEX_PATH moves
+    // the index.
+    const QByteArray elsewhere = qgetenv("MOLE_MODELS_PATH");
+    if (!elsewhere.isEmpty())
+        return QString::fromLocal8Bit(elsewhere);
     return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("models"));
 }
 

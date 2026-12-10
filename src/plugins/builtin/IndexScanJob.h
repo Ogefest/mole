@@ -37,6 +37,8 @@ public:
     static QString metadataParameter() { return QStringLiteral("metadata"); }
     /// Whether it also records what lives inside a container.
     static QString archivesParameter() { return QStringLiteral("archives"); }
+    static QString imageTextParameter() { return QStringLiteral("imageText"); }
+    static QString imageSearchParameter() { return QStringLiteral("imageSearch"); }
 
     /// What `rule` asks a scan for. Every option the rule carries, so a nightly
     /// run repeats the scan that created it rather than a poorer one.

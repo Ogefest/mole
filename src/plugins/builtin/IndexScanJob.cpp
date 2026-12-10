@@ -32,6 +32,11 @@ ScanOptions IndexScanJob::optionsFor(const ScheduleRule& rule)
     options.incremental = rule.parameters.value(incrementalParameter(), fallback.incremental).toBool();
     options.metadata = rule.parameters.value(metadataParameter(), fallback.metadata).toBool();
     options.archives = rule.parameters.value(archivesParameter(), fallback.archives).toBool();
+    // Repeated like the rest, so a nightly re-index of a folder whose images were
+    // read keeps reading the new ones -- and a rule from before these existed gets
+    // what the dialog opens on, which is off. See MOLE-478.
+    options.imageText = rule.parameters.value(imageTextParameter(), fallback.imageText).toBool();
+    options.imageSearch = rule.parameters.value(imageSearchParameter(), fallback.imageSearch).toBool();
     return options;
 }
 
@@ -67,7 +72,8 @@ QString IndexScanJob::schedule(ScheduleStore& store, const QString& rootUri, qin
     // Every option the scan was asked for, not just the incremental flag: a rule
     // that carried less rebuilt the volume as a poorer scan every night.
     rule.parameters = { { rootUriParameter(), rootUri }, { incrementalParameter(), options.incremental },
-        { metadataParameter(), options.metadata }, { archivesParameter(), options.archives } };
+        { metadataParameter(), options.metadata }, { archivesParameter(), options.archives },
+        { imageTextParameter(), options.imageText }, { imageSearchParameter(), options.imageSearch } };
     // Changed rather than left alone: choosing a different interval for a folder
     // that already had one used to do nothing at all.
     rule.intervalSeconds = seconds;

@@ -1,11 +1,13 @@
 #pragma once
 
+#include "core/index/DerivedReader.h"
 #include "core/index/IndexDatabase.h"
 #include "core/index/ScanOptions.h"
 #include "core/tasks/Task.h"
 #include "core/vfs/IFileSystem.h"
 
 #include <functional>
+#include <memory>
 
 namespace mole {
 
@@ -88,6 +90,20 @@ public:
     /// can stop when the scan is stopped rather than finishing it first.
     void setFactReader(std::function<QList<SearchFact>(const FileEntry&, const CancelToken&)> reader);
 
+    /// What reads the text in images and describes them, for a scan asked for
+    /// either (ScanOptions::imageText, imageSearch). Built above core, from the
+    /// vision module and the installed models, by applyScanOptions().
+    ///
+    /// A scan asked for either with no reader, or a reader with no model for it,
+    /// does what it can and says what it could not: the walk and everything else
+    /// complete, the summary names what was skipped and why, and the volume
+    /// records what was actually done rather than what was asked for. See MOLE-478.
+    void setDerivedReader(std::shared_ptr<IDerivedReader> reader);
+
+    /// How many images were read for their text and how many described.
+    qint64 imagesRead() const { return m_imagesRead; }
+    qint64 imagesDescribed() const { return m_imagesDescribed; }
+
 protected:
     void run() override;
 
@@ -107,6 +123,9 @@ private:
     std::function<QList<IndexedFile>(const FileEntry&, bool*)> m_containers;
     qint64 m_skippedDirectories = 0;
     std::function<QList<SearchFact>(const FileEntry&, const CancelToken&)> m_facts;
+    std::shared_ptr<IDerivedReader> m_derived;
+    qint64 m_imagesRead = 0;
+    qint64 m_imagesDescribed = 0;
 };
 
 } // namespace mole

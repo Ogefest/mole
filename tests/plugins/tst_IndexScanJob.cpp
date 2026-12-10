@@ -100,6 +100,7 @@ private slots:
     void aRuleCarriesTheOptionsItWasMadeWith();
     void aRuleFromBeforeAnOptionExistedGetsWhatTheDialogWouldHaveAsked();
     void anArchiveInAnUnchangedFolderKeepsItsMembersAcrossARescan();
+    void aRuleKeepsAskingForTheTextInImagesAndWhatTheyShow();
     void aSecondScanOfAVolumeAlreadyBeingScannedIsRefused();
 
 private:
@@ -267,6 +268,37 @@ void TestIndexScanJob::aRuleFromBeforeAnOptionExistedGetsWhatTheDialogWouldHaveA
     QCOMPARE(options.archives, ScanOptions::dialogDefaults().archives);
     QCOMPARE(options.metadata, ScanOptions::dialogDefaults().metadata);
     QVERIFY2(options.incremental, "a nightly rule stays incremental whatever else it does not say");
+}
+
+/// A scheduled rescan repeats what the scan was asked for, the two image options
+/// included: a nightly re-index of a folder of screenshots that dropped "read the
+/// text in images" would stop reading the new ones, silently. And a rule written
+/// before the options existed gets what the dialog opens on, which is off. See
+/// MOLE-478.
+void TestIndexScanJob::aRuleKeepsAskingForTheTextInImagesAndWhatTheyShow()
+{
+    ScheduleStore store(QDir(m_dir->path()).filePath(QStringLiteral("schedule.json")));
+    ScanOptions asked = ScanOptions::dialogDefaults();
+    asked.imageText = true;
+    asked.imageSearch = false;
+    const QString id = IndexScanJob::schedule(store, m_tree->rootUri().toString(), 24 * 3600, asked, QStringLiteral("x"));
+    QVERIFY(!id.isEmpty());
+
+    // Read back the way the scheduler reads it, from a store opened afresh.
+    ScheduleStore again(QDir(m_dir->path()).filePath(QStringLiteral("schedule.json")));
+    QVERIFY(again.load());
+    QVERIFY(again.rule(id).isValid());
+    const ScanOptions repeated = IndexScanJob::optionsFor(again.rule(id));
+    QVERIFY(repeated.imageText);
+    QVERIFY(!repeated.imageSearch);
+    QVERIFY(repeated.incremental);
+
+    ScheduleRule old;
+    old.parameters = { { IndexScanJob::rootUriParameter(), m_tree->rootUri().toString() },
+        { IndexScanJob::incrementalParameter(), true } };
+    QCOMPARE(IndexScanJob::optionsFor(old).imageText, ScanOptions::dialogDefaults().imageText);
+    QCOMPARE(IndexScanJob::optionsFor(old).imageSearch, ScanOptions::dialogDefaults().imageSearch);
+    QVERIFY(!ScanOptions::dialogDefaults().imageText && !ScanOptions::dialogDefaults().imageSearch);
 }
 
 /// The fault ADR-0056's machinery was built to stop, coming back through the

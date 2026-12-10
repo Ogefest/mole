@@ -4,6 +4,7 @@
 #include "support/MoleTestMain.h"
 #include "support/TestSupport.h"
 
+#include "core/index/DerivedPipeline.h"
 #include "core/index/ScanTask.h"
 #include "core/tasks/TaskManager.h"
 #include "core/vfs/VfsManager.h"
@@ -11,6 +12,10 @@
 
 #include <QDir>
 #include <QSemaphore>
+
+#include <atomic>
+#include <climits>
+#include <thread>
 
 using namespace mole;
 using namespace mole::test;
@@ -35,6 +40,63 @@ public:
 
 private:
     QList<IMetadataReader*> m_readers;
+};
+
+/// What reads images, counting every image it is asked to read: the seam a scan
+/// reaches the vision module through, without the module. One worker, so the
+/// order is the walk's and a count is a count. Names ending .png are images.
+class CountingImageReader final : public IDerivedReader
+{
+public:
+    QString textRev = QStringLiteral("fake-text-1");
+    QString vectorRev = QStringLiteral("fake-vector-1");
+    QString textWhy;
+    QString vectorWhy;
+    /// Every read started, the interrupted one included.
+    std::atomic<int> reads { 0 };
+    /// Reads past this one wait for the scan to be cancelled, and then give up
+    /// without an answer, which is what a cancel reaching a running image does.
+    std::atomic<int> stopAfter { INT_MAX };
+
+    QString textRevision() const override { return textRev; }
+    QString textUnavailable() const override { return textWhy; }
+    QString vectorRevision() const override { return vectorRev; }
+    QString vectorUnavailable() const override { return vectorWhy; }
+    bool mayBeImage(const FileEntry& entry) const override { return entry.name.endsWith(QLatin1String(".png")); }
+    int workers() const override { return 1; }
+
+    std::unique_ptr<IDerivedWorker> makeWorker() override { return std::make_unique<Worker>(this); }
+
+private:
+    struct Worker final : IDerivedWorker
+    {
+        explicit Worker(CountingImageReader* reader)
+            : m_reader(reader)
+        {
+        }
+        Answer read(const FileEntry& entry, bool text, bool vector, const CancelToken& cancel) override
+        {
+            const int n = ++m_reader->reads;
+            if (n > m_reader->stopAfter) {
+                // Held on the condition the real worker checks between models.
+                while (!cancel.isCancelled())
+                    std::this_thread::yield();
+                return {};
+            }
+            Answer answer;
+            answer.image = true;
+            if (text) {
+                answer.hasText = true;
+                answer.text = QStringLiteral("text read from %1").arg(entry.name);
+            }
+            if (vector) {
+                answer.hasVector = true;
+                answer.vector = { 1.0f, float(n) };
+            }
+            return answer;
+        }
+        CountingImageReader* m_reader;
+    };
 };
 
 /// A scan asked to keep what has not changed, and nothing else. The only
@@ -79,6 +141,16 @@ private slots:
     void aContainerNothingCanOpenCostsItsOwnRowsAndNoMore();
     void anIncrementalScanKeepsWhatBothHalvesOfTheTreeWereAskedFor();
 
+    // Reading images (MOLE-478), through the seam with a reader that counts.
+    void aScanAskedToReadImagesKeepsTextAndAVectorForEachImageAndNothingElse();
+    void aSecondScanOfTheUnchangedTreeRunsNoInference();
+    void aCancelledScanRunAgainReadsOnlyWhatTheFirstDidNotFinish();
+    void changingOneImageRereadsThatImageAlone();
+    void imagesInAnUnchangedFolderAreReadWhenTheyWereNeverRead();
+    void withNoModelTheScanCompletesSaysWhatItSkippedAndRecordsIt();
+    void theCountsOfImagesAreReported();
+    void aTimeLeftIsGivenOnceAHundredImagesHaveBeenTimed();
+
 private:
     ScanTask* startScan(const QString& rootPath = QStringLiteral("/"));
     ScanTask* startScanOn(FileSystemPtr fileSystem);
@@ -94,6 +166,11 @@ private:
     /// means it never got that far, which is a failed test rather than a
     /// reason to carry on.
     ScanTask* startScanHeldMidWalk();
+    /// A scan over `m_fs` asked for `options`, reading images with `reader`,
+    /// run to its end.
+    ScanTask* scanImages(const ScanOptions& options, std::shared_ptr<IDerivedReader> reader);
+    /// The volume every scan here writes, as the index describes it.
+    IndexVolume theVolume() const { return m_index->volumes().value().first(); }
 
     static constexpr int kSettledFiles = 3;
     /// ScanTask writes every 2000 rows, so each half of the tree is a little
@@ -819,6 +896,254 @@ void TestScanTask::anIncrementalScanKeepsWhatBothHalvesOfTheTreeWereAskedFor()
     };
     QCOMPARE(memberOf(QStringLiteral("kept.bag-member.txt")), 1);
     QCOMPARE(memberOf(QStringLiteral("moved.bag-member.txt")), 1);
+}
+
+ScanTask* TestScanTask::scanImages(const ScanOptions& options, std::shared_ptr<IDerivedReader> reader)
+{
+    auto* task = new ScanTask(
+        m_fs, VfsUri(QStringLiteral("mem"), QString(), QStringLiteral("/")), QStringLiteral("scratch"), m_index.get());
+    task->setOptions(options);
+    if (reader)
+        task->setDerivedReader(std::move(reader));
+    m_tasks->submit(task);
+    return task;
+}
+
+namespace {
+ScanOptions readingImages(bool text = true, bool vector = true, bool incremental = false)
+{
+    ScanOptions options;
+    options.incremental = incremental;
+    options.imageText = text;
+    options.imageSearch = vector;
+    return options;
+}
+} // namespace
+
+void TestScanTask::aScanAskedToReadImagesKeepsTextAndAVectorForEachImageAndNothingElse()
+{
+    m_fs->addFile(QStringLiteral("/shots/chat.png"), "png", QDateTime::fromSecsSinceEpoch(1700000000));
+    m_fs->addFile(QStringLiteral("/shots/list.png"), "png", QDateTime::fromSecsSinceEpoch(1700000100));
+    m_fs->addFile(QStringLiteral("/shots/notes.txt"), "text", QDateTime::fromSecsSinceEpoch(1700000200));
+    auto reader = std::make_shared<CountingImageReader>();
+    ScanTask* task = scanImages(readingImages(), reader);
+    QVERIFY(waitForTask(task));
+    QCOMPARE(task->state(), Task::State::Succeeded);
+    QCOMPARE(reader->reads.load(), 2);
+    QCOMPARE(task->imagesRead(), 2);
+    QCOMPARE(task->imagesDescribed(), 2);
+
+    const IndexVolume volume = theVolume();
+    QCOMPARE(m_index->derivedStamps(volume.id, DerivedKind::Text, reader->textRev).value().size(), 2);
+    QCOMPARE(m_index->derivedStamps(volume.id, DerivedKind::Vector, reader->vectorRev).value().size(), 2);
+    QCOMPARE(m_index->transcript(volume.id, QStringLiteral("/shots/chat.png")).value(),
+        std::optional<QString>(QStringLiteral("text read from chat.png")));
+    QVERIFY(!m_index->transcript(volume.id, QStringLiteral("/shots/notes.txt")).value().has_value());
+    QCOMPARE(m_index->vectors(volume.id, { QStringLiteral("/shots/list.png") }, reader->vectorRev).value().size(), 1);
+    // And the volume says both were done.
+    QVERIFY(volume.imageOptionsKnown);
+    QVERIFY(volume.scan->imageText);
+    QVERIFY(volume.scan->imageSearch);
+    QVERIFY2(task->statusText().contains(QStringLiteral("2 images read for their text")), qPrintable(task->statusText()));
+}
+
+void TestScanTask::aSecondScanOfTheUnchangedTreeRunsNoInference()
+{
+    for (int i = 0; i < 5; ++i)
+        m_fs->addFile(QStringLiteral("/shots/s%1.png").arg(i), "png", QDateTime::fromSecsSinceEpoch(1700000000 + i));
+    auto reader = std::make_shared<CountingImageReader>();
+    QVERIFY(waitForTask(scanImages(readingImages(), reader)));
+    QCOMPARE(reader->reads.load(), 5);
+
+    // A full rescan and an incremental one: nothing is read again, because every
+    // image's result is for the size and time it still has.
+    reader->reads = 0;
+    QVERIFY(waitForTask(scanImages(readingImages(true, true, false), reader)));
+    QCOMPARE(reader->reads.load(), 0);
+    QVERIFY(waitForTask(scanImages(readingImages(true, true, true), reader)));
+    QCOMPARE(reader->reads.load(), 0);
+    // And the results are still answered after the swaps.
+    QCOMPARE(m_index->derivedStamps(theVolume().id, DerivedKind::Text, reader->textRev).value().size(), 5);
+}
+
+void TestScanTask::aCancelledScanRunAgainReadsOnlyWhatTheFirstDidNotFinish()
+{
+    for (int i = 0; i < 10; ++i)
+        m_fs->addFile(QStringLiteral("/shots/s%1.png").arg(i), "png", QDateTime::fromSecsSinceEpoch(1700000000 + i));
+    auto reader = std::make_shared<CountingImageReader>();
+    reader->stopAfter = 4;
+    ScanTask* first = scanImages(readingImages(true, false), reader);
+    // Cancelled while the fifth image is being read -- on the condition.
+    QVERIFY(waitFor([&] { return reader->reads.load() == 5; }, 10000));
+    first->requestCancel();
+    QVERIFY(waitForTask(first));
+    QCOMPARE(first->state(), Task::State::Cancelled);
+    // Within that one image: nothing after it was started.
+    QCOMPARE(reader->reads.load(), 5);
+
+    // The four finished survive the abandoned scan.
+    Result<qint64> volumeId = m_index->upsertVolume(VfsUri(QStringLiteral("mem"), QString(), QStringLiteral("/")),
+        QStringLiteral("scratch"));
+    QVERIFY(volumeId.ok());
+    QCOMPARE(m_index->derivedStamps(volumeId.value(), DerivedKind::Text, reader->textRev).value().size(), 4);
+
+    reader->reads = 0;
+    reader->stopAfter = INT_MAX;
+    ScanTask* second = scanImages(readingImages(true, false), reader);
+    QVERIFY(waitForTask(second));
+    QCOMPARE(second->state(), Task::State::Succeeded);
+    QCOMPARE(reader->reads.load(), 6);
+    QCOMPARE(m_index->derivedStamps(volumeId.value(), DerivedKind::Text, reader->textRev).value().size(), 10);
+}
+
+void TestScanTask::changingOneImageRereadsThatImageAlone()
+{
+    for (int i = 0; i < 4; ++i)
+        m_fs->addFile(QStringLiteral("/shots/s%1.png").arg(i), "png", QDateTime::fromSecsSinceEpoch(1700000000 + i));
+    auto reader = std::make_shared<CountingImageReader>();
+    QVERIFY(waitForTask(scanImages(readingImages(), reader)));
+    reader->reads = 0;
+    m_fs->setModified(QStringLiteral("/shots/s2.png"), QDateTime::fromSecsSinceEpoch(1800000000));
+    QVERIFY(waitForTask(scanImages(readingImages(), reader)));
+    QCOMPARE(reader->reads.load(), 1);
+    const QHash<QString, DerivedStamp> stamps
+        = m_index->derivedStamps(theVolume().id, DerivedKind::Text, reader->textRev).value();
+    QCOMPARE(stamps.value(QStringLiteral("/shots/s2.png")).modifiedEpoch, 1800000000);
+}
+
+void TestScanTask::imagesInAnUnchangedFolderAreReadWhenTheyWereNeverRead()
+{
+    for (int i = 0; i < 3; ++i)
+        m_fs->addFile(QStringLiteral("/deep/shots/s%1.png").arg(i), "png", QDateTime::fromSecsSinceEpoch(1700000000 + i));
+    const QDateTime settled = QDateTime::currentDateTime().addSecs(-3600);
+    m_fs->setModified(QStringLiteral("/"), settled);
+    m_fs->setModified(QStringLiteral("/deep"), settled);
+    m_fs->setModified(QStringLiteral("/deep/shots"), settled);
+
+    // Indexed first without reading images.
+    QVERIFY(waitForTask(scanImages(incrementally(), nullptr)));
+
+    // Then incrementally, asked to read them: the folder has not changed and is
+    // carried across without a walk -- and its images, which nothing ever read,
+    // are read anyway.
+    auto reader = std::make_shared<CountingImageReader>();
+    ScanTask* task = scanImages(readingImages(true, false, true), reader);
+    QVERIFY(waitForTask(task));
+    QVERIFY2(task->carriedForward() > 0, "the folder has to have been carried, or this tests the walk");
+    QCOMPARE(reader->reads.load(), 3);
+
+    // And a third scan finds them read.
+    reader->reads = 0;
+    QVERIFY(waitForTask(scanImages(readingImages(true, false, true), reader)));
+    QCOMPARE(reader->reads.load(), 0);
+}
+
+void TestScanTask::withNoModelTheScanCompletesSaysWhatItSkippedAndRecordsIt()
+{
+    m_fs->addFile(QStringLiteral("/shots/chat.png"), "png");
+    m_fs->addFile(QStringLiteral("/notes.txt"), "text");
+
+    // A text model but no image-search model: the half that can be done is done.
+    auto reader = std::make_shared<CountingImageReader>();
+    reader->vectorRev.clear();
+    reader->vectorWhy = QStringLiteral("no model installed");
+    ScanTask* task = scanImages(readingImages(), reader);
+    QVERIFY(waitForTask(task));
+    QCOMPARE(task->state(), Task::State::Succeeded);
+    QCOMPARE(task->filesIndexed(), 3);
+    QVERIFY2(task->statusText().contains(QStringLiteral("images were not described: no model installed")),
+        qPrintable(task->statusText()));
+    IndexVolume volume = theVolume();
+    QVERIFY(volume.imageOptionsKnown);
+    QVERIFY(volume.scan->imageText);
+    QVERIFY2(!volume.scan->imageSearch, "a volume must not claim descriptions nothing wrote");
+
+    // And a build with no reader at all says so, and records neither.
+    ScanTask* bare = scanImages(readingImages(), nullptr);
+    QVERIFY(waitForTask(bare));
+    QCOMPARE(bare->state(), Task::State::Succeeded);
+    QVERIFY2(bare->statusText().contains(QStringLiteral("text in images was not read: not available in this build")),
+        qPrintable(bare->statusText()));
+    volume = theVolume();
+    QVERIFY(!volume.scan->imageText);
+    QVERIFY(!volume.scan->imageSearch);
+}
+
+void TestScanTask::theCountsOfImagesAreReported()
+{
+    for (int i = 0; i < 7; ++i)
+        m_fs->addFile(QStringLiteral("/s%1.png").arg(i), "png");
+    m_fs->addFile(QStringLiteral("/readme.txt"), "text");
+    auto reader = std::make_shared<CountingImageReader>();
+    ScanTask* task = scanImages(readingImages(), reader);
+    QVERIFY(waitForTask(task));
+    QCOMPARE(task->metric(QStringLiteral("images.read")).value, 7.0);
+    QCOMPARE(task->metric(QStringLiteral("images.described")).value, 7.0);
+    QCOMPARE(task->metric(QStringLiteral("images.total")).value, 7.0);
+}
+
+void TestScanTask::aTimeLeftIsGivenOnceAHundredImagesHaveBeenTimed()
+{
+    // At the pipeline itself, where the pace can be held still: a reader that
+    // reads only as many images as it is let.
+    struct Gated final : IDerivedReader
+    {
+        std::atomic<int> allowed { 0 };
+        QString textRevision() const override { return QStringLiteral("gated-1"); }
+        QString textUnavailable() const override { return {}; }
+        QString vectorRevision() const override { return {}; }
+        QString vectorUnavailable() const override { return {}; }
+        bool mayBeImage(const FileEntry&) const override { return true; }
+        int workers() const override { return 1; }
+        std::unique_ptr<IDerivedWorker> makeWorker() override
+        {
+            struct Worker final : IDerivedWorker
+            {
+                Gated* gate;
+                int done = 0;
+                Answer read(const FileEntry&, bool, bool, const CancelToken& cancel) override
+                {
+                    while (done >= gate->allowed && !cancel.isCancelled())
+                        std::this_thread::yield();
+                    ++done;
+                    Answer answer;
+                    answer.image = true;
+                    answer.hasText = true;
+                    return answer;
+                }
+            };
+            auto worker = std::make_unique<Worker>();
+            worker->gate = this;
+            return worker;
+        }
+    };
+    const Result<qint64> volume
+        = m_index->upsertVolume(VfsUri(QStringLiteral("mem"), QString(), QStringLiteral("/")), QStringLiteral("x"));
+    QVERIFY(volume.ok());
+    auto reader = std::make_shared<Gated>();
+    CancelToken cancel;
+    DerivedPipeline pipeline(m_index.get(), volume.value(), reader, true, false, cancel);
+    QVERIFY(pipeline.start().ok());
+    for (int i = 0; i < 150; ++i) {
+        FileEntry entry;
+        entry.name = QStringLiteral("s%1.png").arg(i);
+        entry.uri = VfsUri(QStringLiteral("mem"), QString(), QLatin1Char('/') + entry.name);
+        entry.size = 10;
+        pipeline.offer(entry);
+    }
+    QCOMPARE(pipeline.totals().queued, 150);
+
+    reader->allowed = 99;
+    QVERIFY(waitFor([&] { return pipeline.totals().done == 99; }, 10000));
+    QCOMPARE(pipeline.totals().secondsLeft, -1);
+    reader->allowed = 100;
+    QVERIFY(waitFor([&] { return pipeline.totals().done == 100; }, 10000));
+    QVERIFY2(pipeline.totals().secondsLeft >= 0, "a hundred images timed is enough to say how long the rest will take");
+
+    reader->allowed = INT_MAX;
+    QVERIFY(pipeline.finish({}).ok());
+    QCOMPARE(pipeline.totals().done, 150);
+    QCOMPARE(m_index->derivedStamps(volume.value(), DerivedKind::Text, QStringLiteral("gated-1")).value().size(), 150);
 }
 
 MOLE_TEST_MAIN(TestScanTask)

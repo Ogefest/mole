@@ -10,8 +10,19 @@
 #include "core/vfs/IFileSystemFactory.h"
 #include "core/vfs/VfsManager.h"
 
+#include "sdk/VisionModuleLoader.h"
+
+#include "core/vision/ModelManifest.h"
+#include "core/vision/ModelStore.h"
+
+#include <QBuffer>
 #include <QIODevice>
+#include <QImageReader>
+#include <QMimeDatabase>
 #include <QUrl>
+
+#include <algorithm>
+#include <cmath>
 
 namespace mole {
 
@@ -176,6 +187,210 @@ std::function<QList<IndexedFile>(const FileEntry&, bool*)> containerReaderFor(
     };
 }
 
+namespace {
+
+    /// The largest file a scan will decode as an image. Past this it is not a
+    /// screenshot or a photograph anybody searches by its contents, and decoding
+    /// it would hold a worker for a long time and a great deal of memory.
+    constexpr qint64 kLargestImage = 256LL * 1024 * 1024;
+    /// Below this on its short side there is neither text to read nor much to
+    /// describe: icons, thumbnails, spacers.
+    constexpr int kSmallestSide = 64;
+    /// The short side an image is decoded at, at most, for reading. A scrolled
+    /// capture is narrow and tall, so its width is kept and the module reads it in
+    /// tiles rather than shrinking its text away.
+    constexpr int kReadingSide = 2048;
+    /// And the most pixels a decode may hold, whatever its shape.
+    constexpr double kMostPixels = 40e6;
+    /// The long side a picture is decoded at when it is only to be described:
+    /// the model looks at 224 pixels, and twice that leaves Qt's smooth scaling
+    /// something to work with.
+    constexpr int kDescribingSide = 448;
+
+    class VisionWorker final : public IDerivedWorker
+    {
+    public:
+        VisionWorker(FileSystemPtr fileSystem, std::optional<InstalledModel> text,
+            std::optional<InstalledModel> vector, int threads)
+            : m_fileSystem(std::move(fileSystem))
+            , m_textModel(std::move(text))
+            , m_vectorModel(std::move(vector))
+            , m_threads(threads)
+        {
+        }
+
+        Answer read(const FileEntry& entry, bool text, bool vector, const CancelToken& cancel) override
+        {
+            Answer answer;
+            Result<std::unique_ptr<QIODevice>> stream = m_fileSystem->openRead(entry.uri, entry.size);
+            if (!stream.ok() || !stream.value()) {
+                answer.problem = stream.ok() ? QStringLiteral("it could not be opened") : stream.error().message;
+                return answer;
+            }
+            const QByteArray bytes = stream.value()->readAll();
+            // By its contents, as everything else in Mole is: a screenshot saved
+            // without a suffix is an image, and a text file called .png is not.
+            if (!FileType::identify(entry.name, QByteArrayView(bytes).left(FileType::kSampleBytes))
+                     .startsWith(QLatin1String("image/")))
+                return answer;
+
+            QBuffer buffer;
+            buffer.setData(bytes);
+            buffer.open(QIODevice::ReadOnly);
+            QImageReader reader(&buffer);
+            // A photograph taken on its side is read the way it is looked at.
+            reader.setAutoTransform(true);
+            const QSize size = reader.size();
+            if (!size.isValid()) {
+                answer.problem = reader.errorString();
+                return answer;
+            }
+            if (std::min(size.width(), size.height()) < kSmallestSide)
+                return answer;
+            // Once, at the size the more demanding half needs. Never at full
+            // size for a forty-megapixel photograph.
+            double scale = 1.0;
+            if (text) {
+                scale = std::min({ 1.0, double(kReadingSide) / std::min(size.width(), size.height()),
+                    std::sqrt(kMostPixels / (double(size.width()) * size.height())) });
+            } else {
+                scale = std::min(1.0, double(kDescribingSide) / std::max(size.width(), size.height()));
+            }
+            if (scale < 1.0)
+                reader.setScaledSize(QSize(std::max(1, int(size.width() * scale)), std::max(1, int(size.height() * scale))));
+            const QImage image = reader.read();
+            if (image.isNull()) {
+                answer.problem = reader.errorString();
+                return answer;
+            }
+            answer.image = true;
+
+            if (text && !cancel.isCancelled()) {
+                QString why;
+                if (VisionSession* session = sessionFor(m_textModel, m_text, &why)) {
+                    QList<VisionTextLine> lines;
+                    if (session->readText(image, &lines, &why)) {
+                        QStringList joined;
+                        for (const VisionTextLine& line : lines)
+                            joined.append(line.text);
+                        answer.text = joined.join(QLatin1Char('\n'));
+                        answer.hasText = true;
+                    }
+                }
+                if (!answer.hasText)
+                    answer.problem = why;
+            }
+            if (vector && !cancel.isCancelled()) {
+                QString why;
+                if (VisionSession* session = sessionFor(m_vectorModel, m_vector, &why))
+                    answer.hasVector = session->embedImage(image, &answer.vector, &why);
+                if (!answer.hasVector)
+                    answer.problem = why;
+            }
+            return answer;
+        }
+
+    private:
+        /// The session for a model, opened the first time this worker needs it:
+        /// a scan asked only for text never loads the image-search model.
+        VisionSession* sessionFor(
+            const std::optional<InstalledModel>& model, std::unique_ptr<VisionSession>& session, QString* why)
+        {
+            if (session)
+                return session.get();
+            if (!model) {
+                *why = QStringLiteral("no model installed");
+                return nullptr;
+            }
+            session = visionModule::open(*model, m_threads, why);
+            return session.get();
+        }
+
+        FileSystemPtr m_fileSystem;
+        std::optional<InstalledModel> m_textModel;
+        std::optional<InstalledModel> m_vectorModel;
+        int m_threads = 1;
+        std::unique_ptr<VisionSession> m_text;
+        std::unique_ptr<VisionSession> m_vector;
+    };
+
+    class VisionReader final : public IDerivedReader
+    {
+    public:
+        VisionReader(FileSystemPtr fileSystem, bool remote, const QString& modelsDirectory)
+            : m_fileSystem(std::move(fileSystem))
+            , m_remote(remote)
+        {
+            if (!visionModule::isAvailable()) {
+                m_textWhy = m_vectorWhy = QStringLiteral("not available in this build");
+                return;
+            }
+            const ModelStore store(modelsDirectory);
+            m_textModel = store.forRole(modelManifest::imageTextRole());
+            m_vectorModel = store.forRole(modelManifest::imageSearchRole());
+            // Held for as long as the scan has this reader, so the indexes tab
+            // cannot remove a model whose files a worker has open.
+            if (m_textModel)
+                m_textHold = store.hold(m_textModel->entry.revision);
+            else
+                m_textWhy = QStringLiteral("no model installed");
+            if (m_vectorModel)
+                m_vectorHold = store.hold(m_vectorModel->entry.revision);
+            else
+                m_vectorWhy = QStringLiteral("no model installed");
+        }
+
+        QString textRevision() const override { return m_textModel ? m_textModel->entry.revision : QString(); }
+        QString textUnavailable() const override { return m_textWhy; }
+        QString vectorRevision() const override { return m_vectorModel ? m_vectorModel->entry.revision : QString(); }
+        QString vectorUnavailable() const override { return m_vectorWhy; }
+
+        bool mayBeImage(const FileEntry& entry) const override
+        {
+            // A member of a container is reached through the container, which a
+            // scan does not open twice.
+            if (entry.uri.scheme() == QLatin1String("archive") || entry.size <= 0 || entry.size > kLargestImage)
+                return false;
+            if (m_remote && entry.size > kRemoteContainerCeiling)
+                return false;
+            // The name decides only what it can: an image is read to confirm it,
+            // a name that says nothing is read to find out, and a name that says
+            // something else -- a document, a video, source -- is believed.
+            const QMimeType type = m_types.mimeTypeForFile(entry.name, QMimeDatabase::MatchExtension);
+            return type.name().startsWith(QLatin1String("image/")) || type.isDefault();
+        }
+
+        int workers() const override { return 2; }
+
+        std::unique_ptr<IDerivedWorker> makeWorker() override
+        {
+            // Two workers, each with half of a session's share of the cores, so
+            // decoding one image overlaps reading the other and the pair still
+            // takes no more than visionModule::defaultThreads() between them.
+            const int threads = std::max(1, visionModule::defaultThreads() / 2);
+            return std::make_unique<VisionWorker>(m_fileSystem, m_textModel, m_vectorModel, threads);
+        }
+
+    private:
+        FileSystemPtr m_fileSystem;
+        bool m_remote = false;
+        std::optional<InstalledModel> m_textModel;
+        std::optional<InstalledModel> m_vectorModel;
+        ModelStore::Hold m_textHold;
+        ModelStore::Hold m_vectorHold;
+        QString m_textWhy;
+        QString m_vectorWhy;
+        QMimeDatabase m_types;
+    };
+
+} // namespace
+
+std::shared_ptr<IDerivedReader> derivedReaderFor(
+    const FileSystemPtr& fileSystem, const VfsUri& root, const QString& modelsDirectory)
+{
+    return std::make_shared<VisionReader>(fileSystem, root.scheme() != QLatin1String("file"), modelsDirectory);
+}
+
 Task* scanRunningOn(const PluginServices& services, const VfsUri& root)
 {
     if (!services.tasks)
@@ -203,6 +418,10 @@ void applyScanOptions(ScanTask& task, const ScanOptions& options, const PluginSe
     // where listing an archive means fetching it whole.
     if (options.archives)
         task.setContainerReader(containerReaderFor(services, root));
+    // Off unless chosen, and set whenever it is chosen -- with no module or no
+    // model the reader is what says so, and the scan's summary repeats it.
+    if (options.imageText || options.imageSearch)
+        task.setDerivedReader(derivedReaderFor(fileSystem, root, ModelStore::defaultDirectory()));
 }
 
 } // namespace mole

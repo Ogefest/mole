@@ -1,6 +1,9 @@
 #include "core/index/ScanTask.h"
 
+#include "core/index/DerivedPipeline.h"
 #include "core/vfs/DirectoryWalker.h"
+
+#include <QScopeGuard>
 
 namespace mole {
 
@@ -26,8 +29,31 @@ void ScanTask::setFactReader(std::function<QList<SearchFact>(const FileEntry&, c
     m_facts = std::move(reader);
 }
 
+void ScanTask::setDerivedReader(std::shared_ptr<IDerivedReader> reader)
+{
+    m_derived = std::move(reader);
+}
+
+namespace {
+
+    QString timeLeftInWords(qint64 seconds)
+    {
+        if (seconds < 90)
+            return QStringLiteral("about a minute left");
+        if (seconds < 90 * 60)
+            return QStringLiteral("about %1 minutes left").arg((seconds + 30) / 60);
+        return QStringLiteral("about %1 hours left").arg(QString::number(seconds / 3600.0, 'f', 1));
+    }
+
+} // namespace
+
 void ScanTask::run()
 {
+    // The reader holds the models it reads with, so none can be removed under a
+    // running scan. It is let go however this returns: a finished task stays in
+    // the task list for a while, and a model must not stay unremovable with it.
+    const auto letGo = qScopeGuard([this] { m_derived.reset(); });
+
     if (!m_fileSystem || !m_index) {
         fail(VfsError::make(VfsError::NotSupported, QStringLiteral("Scan is missing its backend or index")));
         return;
@@ -67,6 +93,51 @@ void ScanTask::run()
         if (Result<QHash<QString, qint64>> previous = m_index->directoryTimes(volumeId); previous.ok())
             knownFolders = previous.value();
     }
+
+    // What is read out of images, when the scan was asked to. Each half is done
+    // only when something can do it, and what cannot be done is said rather than
+    // failed: the walk and everything else still complete. See MOLE-478.
+    bool readText = false;
+    bool describe = false;
+    QStringList notDone;
+    if (m_options.imageText) {
+        const QString reason = !m_derived                          ? QStringLiteral("not available in this build")
+            : m_derived->textRevision().isEmpty()                 ? m_derived->textUnavailable()
+            : !m_index->fullTextAvailable()                       ? QStringLiteral("this build's SQLite cannot search text")
+                                                                  : QString();
+        readText = reason.isEmpty();
+        if (!readText)
+            notDone.append(QStringLiteral("text in images was not read: %1").arg(reason));
+    }
+    if (m_options.imageSearch) {
+        const QString reason = !m_derived                   ? QStringLiteral("not available in this build")
+            : m_derived->vectorRevision().isEmpty()        ? m_derived->vectorUnavailable()
+                                                           : QString();
+        describe = reason.isEmpty();
+        if (!describe)
+            notDone.append(QStringLiteral("images were not described: %1").arg(reason));
+    }
+    std::unique_ptr<DerivedPipeline> images;
+    if (readText || describe) {
+        images = std::make_unique<DerivedPipeline>(m_index, volumeId, m_derived, readText, describe, cancelToken());
+        if (Result<void> started = images->start(); !started.ok()) {
+            giveUp(started.error());
+            return;
+        }
+    }
+    // A file the index knows only by its row: one a carried subtree brought
+    // across, offered to the images as if the walk had seen it.
+    const auto offerRow = [&](const IndexedFile& row) {
+        if (!images || row.isDir || !row.uri.isEmpty())
+            return; // a folder, or a member of a container, which is not read
+        FileEntry entry;
+        entry.name = row.name;
+        entry.uri = VfsUri(m_root.scheme(), m_root.authority(), row.path);
+        entry.size = row.size;
+        if (row.modifiedEpoch > 0)
+            entry.modified = QDateTime::fromSecsSinceEpoch(row.modifiedEpoch);
+        images->offer(entry);
+    };
 
     QList<IndexedFile> batch;
     batch.reserve(kBatchSize);
@@ -124,6 +195,20 @@ void ScanTask::run()
                 }
                 m_carried += carried.value();
                 m_filesIndexed += carried.value();
+                // Unchanged is no proof that its images were ever read, or read
+                // by the model in use now: the scan that built them may not have
+                // been asked to. So what came across is looked at -- without a
+                // walk -- and the images with no current result are queued.
+                if (images) {
+                    const Result<QList<IndexedFile>> under
+                        = m_index->filesUnder(volumeId, generation, entry.uri.path());
+                    if (!under.ok()) {
+                        writeError = under.error();
+                        return DirectoryWalker::Action::Stop;
+                    }
+                    for (const IndexedFile& one : under.value())
+                        offerRow(one);
+                }
                 return DirectoryWalker::Action::SkipSubtree;
             }
         }
@@ -146,6 +231,8 @@ void ScanTask::run()
 
         batch.append(row);
         ++m_filesIndexed;
+        if (images && !entry.isDir)
+            images->offer(entry);
 
         for (IndexedFile& member : members) {
             batch.append(std::move(member));
@@ -158,14 +245,51 @@ void ScanTask::run()
 
         // Total size is unknown up front, so report throughput instead of a
         // percentage and leave the bar indeterminate.
-        setStatusText(m_facts
-                ? QStringLiteral("%1 entries indexed, %2 read").arg(m_filesIndexed).arg(m_filesRead)
-                : QStringLiteral("%1 entries indexed").arg(m_filesIndexed));
+        QString status = m_facts
+            ? QStringLiteral("%1 entries indexed, %2 read").arg(m_filesIndexed).arg(m_filesRead)
+            : QStringLiteral("%1 entries indexed").arg(m_filesIndexed);
+        if (images) {
+            const DerivedPipeline::Totals sofar = images->totals();
+            status += QStringLiteral(", %1 of %2 images done so far").arg(sofar.done).arg(sofar.queued);
+        }
+        setStatusText(status);
         return DirectoryWalker::Action::Continue;
     });
 
     if (!writeError.isError())
         flush();
+
+    // The images the walk queued, now that it knows how many there are. Where the
+    // time goes once it is asked for: each count over the total, and a time left
+    // once a hundred have been timed -- a scan that will take three hours says so
+    // early rather than at the end.
+    VfsError imageError;
+    if (images) {
+        const bool walkFinished = walked.ok() && !writeError.isError();
+        if (!walkFinished)
+            images->stop();
+        const Result<void> finished = images->finish([&](const DerivedPipeline::Totals& t) {
+            reportCount(QStringLiteral("images.read"), QStringLiteral("Read for text"), double(t.read), 30);
+            reportCount(QStringLiteral("images.described"), QStringLiteral("Described"), double(t.described), 31);
+            reportCount(QStringLiteral("images.total"), QStringLiteral("Images"), double(t.queued), 32);
+            if (!walkFinished)
+                return;
+            QStringList parts;
+            if (readText)
+                parts.append(QStringLiteral("%1 of %2 images read for text").arg(t.read).arg(t.queued));
+            if (describe)
+                parts.append(QStringLiteral("%1 of %2 described").arg(t.described).arg(t.queued));
+            if (t.secondsLeft >= 0)
+                parts.append(timeLeftInWords(t.secondsLeft));
+            setStatusText(QStringLiteral("%1 entries indexed, %2").arg(m_filesIndexed).arg(parts.join(QStringLiteral(", "))));
+        });
+        const DerivedPipeline::Totals t = images->totals();
+        m_imagesRead = t.read;
+        m_imagesDescribed = t.described;
+        if (!finished.ok())
+            imageError = finished.error();
+        images.reset();
+    }
 
     if (writeError.isError()) {
         giveUp(writeError);
@@ -175,13 +299,26 @@ void ScanTask::run()
         giveUp(walked.error());
         return;
     }
+    if (imageError.isError()) {
+        giveUp(imageError);
+        return;
+    }
+    if (isCancelRequested()) {
+        giveUp(VfsError::make(VfsError::Cancelled, QStringLiteral("Cancelled")));
+        return;
+    }
 
     m_skippedDirectories = walker.errors().size();
 
     // The one moment the volume changes: the new contents become the answer
     // and the old ones go, in a single transaction.
-    if (Result<void> committed
-        = m_index->commitScan(volumeId, generation, QDateTime::currentDateTime(), m_options);
+    // What was actually done, not what was asked for: a volume scanned with
+    // "read the text in images" and no model to do it with holds no text, and a
+    // search must not claim coverage it has not got.
+    ScanOptions done = m_options;
+    done.imageText = readText;
+    done.imageSearch = describe;
+    if (Result<void> committed = m_index->commitScan(volumeId, generation, QDateTime::currentDateTime(), done);
         !committed.ok()) {
         giveUp(committed.error());
         return;
@@ -200,6 +337,11 @@ void ScanTask::run()
         extras.append(QStringLiteral("%1 read for what they say about themselves").arg(m_filesRead));
     if (m_containedEntries > 0)
         extras.append(QStringLiteral("%1 from inside containers").arg(m_containedEntries));
+    if (readText)
+        extras.append(QStringLiteral("%1 images read for their text").arg(m_imagesRead));
+    if (describe)
+        extras.append(QStringLiteral("%1 images described").arg(m_imagesDescribed));
+    extras += notDone;
     if (!extras.isEmpty()) {
         setStatusText(QStringLiteral("%1 entries indexed, %2")
                           .arg(m_filesIndexed)

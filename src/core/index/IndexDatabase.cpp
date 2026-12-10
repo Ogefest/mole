@@ -895,6 +895,48 @@ Result<void> IndexDatabase::commitScan(
     return {};
 }
 
+Result<QList<IndexedFile>> IndexDatabase::filesUnder(qint64 volumeId, qint64 generation, const QString& path) const
+{
+    checkNotOnTheDrawingThread("filesUnder()");
+    if (!m_open)
+        return VfsError::make(VfsError::IoError, QStringLiteral("Index is not open"));
+    QSqlDatabase db = connectionForCurrentThread();
+    if (!db.isOpen())
+        return noConnection().error();
+
+    // A range rather than LIKE, so it is answered from idx_files_volume_path:
+    // every path under `path` sorts between "path/" and "path0", '0' being the
+    // character after '/'.
+    QString folder = path;
+    while (folder.size() > 1 && folder.endsWith(QLatin1Char('/')))
+        folder.chop(1);
+    const QString from = folder == QLatin1String("/") ? folder : folder + QLatin1Char('/');
+    const QString to = folder == QLatin1String("/") ? QStringLiteral("0") : folder + QLatin1Char('0');
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral("SELECT name, path, parent_path, extension, size, mtime, uri FROM files "
+                                 "WHERE volume_id = ? AND generation = ? AND is_dir = 0 AND path >= ? AND path < ?"));
+    query.addBindValue(volumeId);
+    query.addBindValue(generation);
+    query.addBindValue(from);
+    query.addBindValue(to);
+    if (!query.exec())
+        return sqlError(query, QStringLiteral("Reading the files a scan carried across")).error();
+
+    QList<IndexedFile> out;
+    while (query.next()) {
+        IndexedFile row;
+        row.name = query.value(0).toString();
+        row.path = query.value(1).toString();
+        row.parentPath = query.value(2).toString();
+        row.extension = query.value(3).toString();
+        row.size = query.value(4).toLongLong();
+        row.modifiedEpoch = query.value(5).toLongLong();
+        row.uri = query.value(6).toString();
+        out.append(row);
+    }
+    return out;
+}
+
 Result<void> IndexDatabase::abandonScan(qint64 volumeId, qint64 generation)
 {
     checkNotOnTheDrawingThread("abandonScan()");

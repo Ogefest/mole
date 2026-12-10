@@ -116,6 +116,9 @@ add_library(mole_core STATIC
     index/IndexDatabase.h
     index/IndexDatabase.cpp
     index/ScanOptions.h
+    index/DerivedReader.h
+    index/DerivedPipeline.h
+    index/DerivedPipeline.cpp
 
     vision/ModelManifest.h
     vision/ModelManifest.cpp
