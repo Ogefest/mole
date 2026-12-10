@@ -33,6 +33,13 @@ GridLayout {
     /// and writes it, and it is the only thing this component knows about.
     required property var controller
 
+    /// Whether the host narrows the answer by kind, date and size once it is
+    /// here -- the search view does, with chips over its results -- so this form
+    /// need not ask them first. They stay on the line (`type:`, `modified:`,
+    /// `size:`) for narrowing before a search, and in this form for a host with
+    /// no answer to narrow, such as a chain's filter step. See MOLE-494.
+    property bool answerHasFacets: false
+
     columns: 6
     columnSpacing: 8
     rowSpacing: 6
@@ -166,8 +173,7 @@ GridLayout {
         Layout.columnSpan: 6
         Layout.fillWidth: true
         visible: controller ? controller.readsFileContents : false
-        text: "This one opens files, so narrow it with the criteria above first — "
-              + "the contents are never indexed."
+        text: "Opens every file it reaches; the other criteria narrow first."
         color: App.colour.textFaint
         font.pixelSize: App.smallTextSize
         wrapMode: Text.Wrap
@@ -215,17 +221,16 @@ GridLayout {
             objectName: "noMetadataHere"
             Layout.fillWidth: true
             visible: controller ? !controller.metadataAvailable : true
-            text: "Nothing here has been indexed for what the files say about themselves — "
-                  + "scan this folder with that on and a camera, an author or a duration "
-                  + "becomes something you can search for."
+            text: "Nothing here was indexed with file details — a scan with them on adds fields here."
             color: App.colour.textFaint
             font.pixelSize: App.smallTextSize
             wrapMode: Text.Wrap
         }
     }
 
-    Label { text: "Is a"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    Label { visible: !criteria.answerHasFacets; text: "Is a"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     Flow {
+        visible: !criteria.answerHasFacets
         objectName: "typeClasses"
         // Five, so this row fills the grid's six -- see searchQueryField above.
         Layout.columnSpan: 5
@@ -254,8 +259,9 @@ GridLayout {
         }
     }
 
-    Label { text: "Changed"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    Label { visible: !criteria.answerHasFacets; text: "Changed"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     TextField {
+        visible: !criteria.answerHasFacets
         objectName: "modifiedFromField"
         Layout.preferredWidth: 130
         placeholderText: "last 7 days"
@@ -263,8 +269,9 @@ GridLayout {
         font.pixelSize: App.secondaryTextSize
         onTextEdited: if (controller) controller.modifiedFrom = text
     }
-    Label { text: "to"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    Label { visible: !criteria.answerHasFacets; text: "to"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     TextField {
+        visible: !criteria.answerHasFacets
         objectName: "modifiedToField"
         Layout.preferredWidth: 130
         placeholderText: "today"
@@ -272,7 +279,7 @@ GridLayout {
         font.pixelSize: App.secondaryTextSize
         onTextEdited: if (controller) controller.modifiedTo = text
     }
-    Item { Layout.fillWidth: true; Layout.columnSpan: 2 }
+    Item { visible: !criteria.answerHasFacets; Layout.fillWidth: true; Layout.columnSpan: 2 }
 
     Label { text: "Path has"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     TextField {
@@ -348,8 +355,9 @@ GridLayout {
         Item { Layout.fillWidth: true }
     }
 
-    Label { text: "Size from"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    Label { visible: !criteria.answerHasFacets; text: "Size from"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     TextField {
+        visible: !criteria.answerHasFacets
         id: minSizeField
         objectName: "minSizeField"
         Layout.preferredWidth: 110
@@ -357,8 +365,9 @@ GridLayout {
         font.pixelSize: App.secondaryTextSize
         onTextEdited: if (controller) controller.setSizeRange(minSizeField.text, maxSizeField.text)
     }
-    Label { text: "to"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    Label { visible: !criteria.answerHasFacets; text: "to"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     TextField {
+        visible: !criteria.answerHasFacets
         id: maxSizeField
         objectName: "maxSizeField"
         Layout.preferredWidth: 110
@@ -366,7 +375,7 @@ GridLayout {
         font.pixelSize: App.secondaryTextSize
         onTextEdited: if (controller) controller.setSizeRange(minSizeField.text, maxSizeField.text)
     }
-    Item { Layout.fillWidth: true; Layout.columnSpan: 2 }
+    Item { visible: !criteria.answerHasFacets; Layout.fillWidth: true; Layout.columnSpan: 2 }
 
     // The index answers instantly and might be out of date, so the toggle
     // sits with the criteria and says how old it is. See ADR-0005. It is

@@ -77,24 +77,21 @@ is the control that matters, and why every index says its own age in the *Indexe
   name that *matches* a shape like `report-*.pdf` or an *expression*. Chosen rather than
   guessed at, because a file really called `a.b` is not a pattern. *Whole words* stops
   `report` matching `reporting`, and makes it a name search.
-- **Time.** *Changed* takes a range, and both ends are typed the way people say them:
-  `today`, `yesterday`, `this week`, `this month`, `last 7 days`, `>30d`, or a plain
-  `2026-03-01`. Anything it cannot read is ignored rather than guessed at. *Made* and
-  *read* are there too, where the drive reports them — most drives report only when a file
-  changed, and a search by a date they do not keep finds nothing rather than everything.
-- **What it is.** *Image*, *video*, *audio*, *document*, *archive*, *code*, *folder* — a
-  class rather than an extension, taken from what is inside the file. So a `Dockerfile` is
-  code although it has no suffix, and a photograph saved as `.txt` is a picture although it
-  claims otherwise. Extensions are how a file is stored; a class is how anybody thinks
-  about it.
+- **Time, what it is, and size** are no longer asked here: once there is an answer, the
+  chips above it ask them (see [Narrowing what came back](#narrowing-what-came-back)), which
+  is quicker and shows what each would leave before you choose it. They are still words on
+  the line when you want them before searching — `modified:>7d`, `type:image`,
+  `size>10M` — which matters for a walk over a large disk: there they decide what is looked
+  at, not only what is shown. On the line, times are typed the way people say them
+  (`today`, `this week`, `last 7 days`, `>30d`, `2026-03-01`), sizes the way people write
+  them (`10M`, `1.5 GiB`, `500k`), and *type* is a class taken from what is inside the file,
+  so a `Dockerfile` is code although it has no suffix.
 - **Extension**, which takes a list: `jpg, jpeg, heic`.
 - **Path has**, a different question from the name, and the one that does the work when you
   remember the folder and not the file. *not* inverts it, as it does for the name.
 - **Skip folders**: `node_modules, .git, build`. It stops the walk descending rather than
   filtering what came back, which is the whole difference on a disk with source code on it.
 - **Shape**: files, folders, or both; empty files; hidden files; and *this folder only*.
-- **Size**, typed the way people write it — `10M`, `1.5 GiB`, `500k`, `1,5M` — where an
-  empty field means no limit rather than zero.
 - **It says**, for what the files state about themselves — a camera, an author, a duration.
   See *Metadata* below.
 
@@ -361,8 +358,9 @@ they are close to 800 megabytes, and most people never need them.
 
 **A search tab is one box, and the keyboard is already in it.** Ctrl+F opens it and you
 type — the line takes the whole vocabulary, so the common case never needs anything else.
-Under it, the tab says where the search is aimed: the folder, or that it is every indexed
-volume and which one.
+Under it, on one row: where the search is aimed — *in* a folder, or *everywhere indexed* —
+which is a button that switches between the two, then *Search*, *More* and what the
+search said.
 
 Everything else is behind **More**, and the line and the form are one query seen twice:
 typing here moves the fields, and changing a field rewrites this. The line teaches the
@@ -400,9 +398,24 @@ same query arriving from the other side.
 
 ## Narrowing what came back
 
-A search over a large tree returns more than anyone wants to read, so the results can be
-narrowed where they are — straight onto the matches already found, with no walk and no
-second query. The count reads "3 of 41" while a filter is on.
+A search over a large tree returns more than anyone wants to read, so the answer is
+narrowed where it is — straight onto the matches already found, with no walk and no second
+query. Above the results sits a strip:
+
+- **Filter names…**, which hides rows whose name does not contain what you type.
+- **How it matched** — *Name*, *Text in images*, *File details*, *Looks like* — when plain
+  words found rows in more than one way. Each is on; click one to hide those rows.
+- **What it is** — *Images*, *Documents*, *Code*, *Folders* and so on, judged by the name so
+  nothing is opened to decide it. Click one to show only that kind; click more to show
+  several.
+- **When it changed** — *Today*, *7 days*, *30 days*, *This year* — and **how big** — *Over 1
+  MB*, *Over 100 MB*, *Over 1 GB*. One of each at a time.
+
+Every chip says how many rows it covers, counted over the whole answer, and a chip that
+would keep everything or nothing is not offered. The count at the end reads "3 of 41" while
+anything is narrowing. A new search starts with every chip off. When a search stopped at its
+limit, the chips count the rows it found, not the ones it did not reach — the banner above
+says so.
 
 ## Doing something with the results
 

@@ -37,6 +37,17 @@ class FileListModel : public QAbstractListModel
     /// Bumped whenever a count a facet shows may have changed, so a binding can
     /// depend on it and ask again.
     Q_PROPERTY(int facetRevision READ facetRevision NOTIFY facetsChanged)
+    /// The kinds of file shown: "image", "video", "audio", "document",
+    /// "archive", "code", "folder", "other". Empty shows every kind. Judged by
+    /// the name, because a facet narrows rows already here and must not open
+    /// the files to do it. See MOLE-494.
+    Q_PROPERTY(QStringList shownKinds READ shownKinds WRITE setShownKinds NOTIFY facetsChanged)
+    /// Only rows changed within this many days; 0 shows any. 1 means since
+    /// midnight, which is what "today" means to anybody.
+    Q_PROPERTY(int modifiedWithinDays READ modifiedWithinDays WRITE setModifiedWithinDays NOTIFY facetsChanged)
+    /// Only files at least this big; 0 shows any. Folders have no size worth
+    /// the name here, so a size hides them.
+    Q_PROPERTY(qint64 minSizeShown READ minSizeShown WRITE setMinSizeShown NOTIFY facetsChanged)
 
 public:
     enum Role {
@@ -198,6 +209,22 @@ public:
     /// chip has to stay put while the chip is switched off.
     Q_INVOKABLE int sourceCount(int source) const;
     int facetRevision() const { return m_facetRevision; }
+
+    QStringList shownKinds() const { return m_shownKinds; }
+    void setShownKinds(const QStringList& kinds);
+    int modifiedWithinDays() const { return m_modifiedWithinDays; }
+    void setModifiedWithinDays(int days);
+    qint64 minSizeShown() const { return m_minSizeShown; }
+    void setMinSizeShown(qint64 bytes);
+    /// The kinds the rows here are, in the order a strip offers them, and how
+    /// many of each -- counted over every row, so a count stays put while its
+    /// chip is switched.
+    Q_INVOKABLE QStringList kindsPresent() const;
+    Q_INVOKABLE int kindCount(const QString& kind) const;
+    Q_INVOKABLE int modifiedCount(int days) const;
+    Q_INVOKABLE int sizeCount(qint64 bytes) const;
+    /// Every facet back to showing everything.
+    Q_INVOKABLE void clearFacets();
     /// Whether the ranking is what orders the rows now.
     bool isRanked() const { return m_rankingInUse && !m_ranking.isEmpty(); }
     bool hasRanking() const { return !m_ranking.isEmpty(); }
@@ -319,6 +346,11 @@ private:
     /// name filter, the facets. Withdrawn rows are judged by offset elsewhere.
     bool passesFilters(const FileEntry& entry) const;
     void facetsMoved();
+    /// The facets changed what is shown: rebuild, and say so.
+    void refilter();
+    QString kindOf(const FileEntry& entry) const;
+    /// The moment `days` reaches back to, as seconds since the epoch.
+    static qint64 cutoffFor(int days);
 
     QHash<QString, int> m_annotations;
 
@@ -338,6 +370,13 @@ private:
     QHash<QString, int> m_sources;
     int m_hiddenSources = 0;
     int m_facetRevision = 0;
+    QStringList m_shownKinds;
+    int m_modifiedWithinDays = 0;
+    qint64 m_modifiedCutoff = 0;
+    qint64 m_minSizeShown = 0;
+    /// A row's kind, by uri, worked out once: the mime database is not free and
+    /// a count asks for every row.
+    mutable QHash<QString, QString> m_kindOf;
 
     /// Drops selected uris that are no longer present.
     void pruneSelection();

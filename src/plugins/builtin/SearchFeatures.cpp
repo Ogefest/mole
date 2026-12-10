@@ -1417,6 +1417,14 @@ void LiveSearchController::applyRanking(
         m_results->setContentMatch(uris.at(i), match);
     }
     m_results->addMatchSources(matched);
+    // Plain words that matched names and nothing else have no order of their
+    // own to offer -- the index lists names alphabetically -- and a ranking
+    // would put every row a walk adds after them, whatever it is called. So the
+    // list keeps its column order. See MOLE-494.
+    const bool namesAlone = std::all_of(sources.cbegin(), sources.cend(), [](int how) { return how == MatchedName; })
+        && std::all_of(snippets.cbegin(), snippets.cend(), [](const QString& s) { return s.isEmpty(); });
+    if (namesAlone && !sources.isEmpty())
+        return;
     m_results->setRanking(std::move(ranking));
 }
 

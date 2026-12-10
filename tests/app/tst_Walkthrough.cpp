@@ -2161,11 +2161,13 @@ void TestWalkthrough::ctrlFIsASearchBoxYouCanTypeInto()
     QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
     QVERIFY(m_harness->until([advanced] { return advanced->isVisible(); }));
 
-    // A size that excludes everything in the fixture, typed the way people write it.
-    QQuickItem* minSize = m_harness->item(QStringLiteral("minSizeField"));
-    QVERIFY(minSize);
-    minSize->setProperty("text", QStringLiteral("500M"));
-    QVERIFY(QMetaObject::invokeMethod(minSize, "textEdited"));
+    // A size that excludes everything in the fixture, typed the way people write it
+    // -- on the line, since More no longer asks it first: the answer's chips do
+    // that once there is an answer. See MOLE-494.
+    QQuickItem* line = m_harness->item(QStringLiteral("queryLineField"));
+    QVERIFY(line);
+    line->setProperty("text", QStringLiteral("report size>=500M"));
+    QVERIFY(QMetaObject::invokeMethod(line, "textEdited"));
     QCOMPARE(search->minSize(), qint64(500) * 1024 * 1024);
 
     search->start();
@@ -2174,8 +2176,8 @@ void TestWalkthrough::ctrlFIsASearchBoxYouCanTypeInto()
 
     // What to do with results once there are some: narrow them where they are, and
     // take them somewhere the work continues.
-    minSize->setProperty("text", QString());
-    QVERIFY(QMetaObject::invokeMethod(minSize, "textEdited"));
+    line->setProperty("text", QStringLiteral("report"));
+    QVERIFY(QMetaObject::invokeMethod(line, "textEdited"));
     search->start();
     QVERIFY(m_harness->until([search] { return !search->isRunning(); }, 15000));
     const int found = search->results()->rowCount();

@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-11 #MOLE-494 Search results are narrowed by chips for kind, date and size with counts, the header above them is one row, and More no longer asks kind, date and size first.
 2026-12-11 #MOLE-493 Plain words search names, text in images and file details in indexed folders, add pictures that look like them, and say how each result matched; chips narrow by it.
 2026-12-11 #MOLE-495 A search from the top of a drive finds what the indexes inside it hold, not only what a walk can see.
 2026-12-10 #MOLE-492 The words read from an image show under its search result on one line, in the body font, with the matched words marked instead of bracketed.

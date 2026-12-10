@@ -86,6 +86,8 @@ private slots:
     void aRankingSurvivesAColumnSortAndComesBack();
     void aNewSearchStartsWithoutTheOldRanking();
     void withoutARankingThereIsNoRelevanceToReturnTo();
+    void facetsNarrowByKindDateAndSizeAndCountEverything();
+    void aNewAnswerStartsWithEveryFacetOff();
     void appendKeepsEarlierResults();
     void streamingManyResultsStaysCheap();
     void streamingScatteredResultsStaysCheap();
@@ -308,6 +310,83 @@ void TestFileListModel::withoutARankingThereIsNoRelevanceToReturnTo()
     QVERIFY(!model.isRanked());
     QCOMPARE(model.sortColumn(), QStringLiteral("name"));
     QCOMPARE(namesOf(model), (QStringList { "a", "b" }));
+}
+
+void TestFileListModel::facetsNarrowByKindDateAndSizeAndCountEverything()
+{
+    // The criteria the search form used to ask before searching, asked of the
+    // answer instead: at once, with no second search, and with counts that say
+    // what each would leave. See MOLE-494.
+    const QDateTime now = QDateTime::currentDateTime();
+    FileListModel model;
+    model.setEntries({ makeEntry(QStringLiteral("holiday.jpg"), false, 3 * 1024 * 1024, now.addSecs(-60)),
+        makeEntry(QStringLiteral("old.jpg"), false, 200 * 1024 * 1024, now.addDays(-40)),
+        makeEntry(QStringLiteral("notes.pdf"), false, 10, now.addDays(-3)),
+        makeEntry(QStringLiteral("main.cpp"), false, 2000, now.addDays(-400)),
+        makeEntry(QStringLiteral("photos"), true, 4096, now.addDays(-2)),
+        makeEntry(QStringLiteral("blob.zzqq"), false, 5, now.addDays(-1000)) });
+    QSignalSpy moved(&model, &FileListModel::facetsChanged);
+
+    QCOMPARE(model.kindsPresent(),
+        (QStringList { QStringLiteral("image"), QStringLiteral("document"), QStringLiteral("code"),
+            QStringLiteral("folder"), QStringLiteral("other") }));
+    QCOMPARE(model.kindCount(QStringLiteral("image")), 2);
+
+    model.setShownKinds({ QStringLiteral("image") });
+    QCOMPARE(namesOf(model), (QStringList { "holiday.jpg", "old.jpg" }));
+    QCOMPARE(model.totalCount(), 6);
+    QVERIFY(!moved.isEmpty());
+    // Counted over everything, so the chips do not change their numbers when
+    // one of them is chosen.
+    QCOMPARE(model.kindCount(QStringLiteral("code")), 1);
+
+    model.setShownKinds({ QStringLiteral("image"), QStringLiteral("folder") });
+    QCOMPARE(namesOf(model), (QStringList { "photos", "holiday.jpg", "old.jpg" }));
+    model.setShownKinds({});
+
+    QCOMPARE(model.modifiedCount(7), 3);
+    model.setModifiedWithinDays(7);
+    QCOMPARE(namesOf(model), (QStringList { "photos", "holiday.jpg", "notes.pdf" }));
+    model.setModifiedWithinDays(1);
+    QCOMPARE(namesOf(model), (QStringList { "holiday.jpg" }));
+    model.setModifiedWithinDays(0);
+
+    QCOMPARE(model.sizeCount(1024 * 1024), 2);
+    model.setMinSizeShown(100 * 1024 * 1024);
+    QCOMPARE(namesOf(model), (QStringList { "old.jpg" }));
+
+    // Together, every facet has to hold.
+    model.setMinSizeShown(1024 * 1024);
+    model.setModifiedWithinDays(30);
+    QCOMPARE(namesOf(model), (QStringList { "holiday.jpg" }));
+
+    // And the name filter alongside them.
+    model.setMinSizeShown(0);
+    model.setModifiedWithinDays(0);
+    model.setFilterText(QStringLiteral("o"));
+    model.setShownKinds({ QStringLiteral("image") });
+    QCOMPARE(namesOf(model), (QStringList { "holiday.jpg", "old.jpg" }));
+
+    model.clearFacets();
+    model.setFilterText(QString());
+    QCOMPARE(model.rowCount(), 6);
+}
+
+void TestFileListModel::aNewAnswerStartsWithEveryFacetOff()
+{
+    FileListModel model;
+    model.setEntries({ makeEntry(QStringLiteral("a.jpg"), false, 10), makeEntry(QStringLiteral("b.txt"), false, 10) });
+    model.setShownKinds({ QStringLiteral("image") });
+    model.setMinSizeShown(5);
+    model.setModifiedWithinDays(30000);
+    model.clear();
+    QVERIFY(model.shownKinds().isEmpty());
+    QCOMPARE(model.minSizeShown(), qint64(0));
+    QCOMPARE(model.modifiedWithinDays(), 0);
+    // Appended rows -- a streaming search -- go through the same facets.
+    model.setShownKinds({ QStringLiteral("image") });
+    model.appendEntries({ makeEntry(QStringLiteral("c.jpg"), false, 10), makeEntry(QStringLiteral("d.txt"), false, 10) });
+    QCOMPARE(namesOf(model), QStringList { "c.jpg" });
 }
 
 void TestFileListModel::appendKeepsEarlierResults()

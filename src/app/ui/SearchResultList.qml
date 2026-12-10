@@ -96,7 +96,9 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: 1
-        visible: results.resultsModel ? results.resultsModel.count > 0 : false
+        // On while there is an answer, narrowed to nothing or not: the filter
+        // that hid every row is here, and has to stay reachable to undo it.
+        visible: results.resultsModel ? results.resultsModel.totalCount > 0 : false
 
         RowLayout {
             anchors.fill: parent
@@ -125,6 +127,33 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
                 onClicked: results.previewCurrentRow()
+            }
+
+            // Narrowing by name, where the work on these rows is: it used to be
+            // a row of its own above them. See MOLE-494.
+            TextField {
+                objectName: "narrowResultsField"
+                Layout.preferredWidth: 200
+                placeholderText: "Filter names…"
+                font.pixelSize: App.secondaryTextSize
+                text: results.resultsModel ? results.resultsModel.filterText : ""
+                // Straight onto the model that already holds the matches: no
+                // walk, no query, just less of what is there.
+                onTextEdited: if (results.resultsModel) results.resultsModel.filterText = text
+                Keys.onEscapePressed: {
+                    text = ""
+                    if (results.resultsModel)
+                        results.resultsModel.filterText = ""
+                }
+            }
+            Label {
+                objectName: "narrowCount"
+                text: !results.resultsModel ? ""
+                    : results.resultsModel.count === results.resultsModel.totalCount
+                        ? App.countOf(results.resultsModel.count, "result", "results")
+                        : results.resultsModel.count + " of " + results.resultsModel.totalCount
+                color: App.colour.textFaint
+                font.pixelSize: App.smallTextSize
             }
 
             Item { Layout.fillWidth: true }

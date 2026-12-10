@@ -11,6 +11,7 @@
 
 #include <QCollator>
 #include <QLocale>
+#include <QMimeDatabase>
 #include <QSet>
 #include <QUrl>
 
@@ -109,6 +110,7 @@ void FileListModel::setEntries(FileEntryList entries, Measurements measurements)
     m_withdrawn.clear();
     const bool hadSources = !m_sources.isEmpty();
     m_sources.clear();
+    m_kindOf.clear();
     rebuildVisible();
     pruneSelection();
     endResetModel();
@@ -354,9 +356,15 @@ void FileListModel::clear()
     m_ranking.clear();
     m_rankingInUse = false;
     // A new answer matches in its own ways, and starts with every one shown.
-    const bool hadFacets = !m_sources.isEmpty() || m_hiddenSources != 0;
+    const bool hadFacets = !m_sources.isEmpty() || m_hiddenSources != 0 || !m_shownKinds.isEmpty()
+        || m_modifiedWithinDays != 0 || m_minSizeShown != 0;
     m_sources.clear();
     m_hiddenSources = 0;
+    m_shownKinds.clear();
+    m_modifiedWithinDays = 0;
+    m_modifiedCutoff = 0;
+    m_minSizeShown = 0;
+    m_kindOf.clear();
     m_measured.clear();
     m_indexed.clear();
     m_matches.clear();
@@ -412,7 +420,134 @@ bool FileListModel::passesFilters(const FileEntry& entry) const
         if (sources != 0 && (sources & ~m_hiddenSources) == 0)
             return false;
     }
+    if (!m_shownKinds.isEmpty() && !m_shownKinds.contains(kindOf(entry)))
+        return false;
+    if (m_modifiedWithinDays > 0 && (!entry.modified.isValid() || entry.modified.toSecsSinceEpoch() < m_modifiedCutoff))
+        return false;
+    if (m_minSizeShown > 0 && (entry.isDir || entry.size < m_minSizeShown))
+        return false;
     return true;
+}
+
+QString FileListModel::kindOf(const FileEntry& entry) const
+{
+    if (entry.isDir)
+        return QStringLiteral("folder");
+    const QString uri = entry.uri.toString();
+    const auto known = m_kindOf.constFind(uri);
+    if (known != m_kindOf.constEnd())
+        return *known;
+    static const QMimeDatabase mimes;
+    QString kind = classOfMimeType(mimes.mimeTypeForFile(entry.name, QMimeDatabase::MatchExtension).name());
+    if (kind.isEmpty())
+        kind = QStringLiteral("other");
+    m_kindOf.insert(uri, kind);
+    return kind;
+}
+
+qint64 FileListModel::cutoffFor(int days)
+{
+    const QDateTime now = QDateTime::currentDateTime();
+    if (days <= 1)
+        return QDateTime(now.date(), QTime(0, 0)).toSecsSinceEpoch();
+    return now.addDays(-days).toSecsSinceEpoch();
+}
+
+void FileListModel::refilter()
+{
+    beginResetModel();
+    rebuildVisible();
+    endResetModel();
+    emit countChanged();
+    facetsMoved();
+}
+
+void FileListModel::setShownKinds(const QStringList& kinds)
+{
+    if (m_shownKinds == kinds)
+        return;
+    m_shownKinds = kinds;
+    refilter();
+}
+
+void FileListModel::setModifiedWithinDays(int days)
+{
+    days = std::max(0, days);
+    if (m_modifiedWithinDays == days)
+        return;
+    m_modifiedWithinDays = days;
+    m_modifiedCutoff = days > 0 ? cutoffFor(days) : 0;
+    refilter();
+}
+
+void FileListModel::setMinSizeShown(qint64 bytes)
+{
+    bytes = std::max<qint64>(0, bytes);
+    if (m_minSizeShown == bytes)
+        return;
+    m_minSizeShown = bytes;
+    refilter();
+}
+
+void FileListModel::clearFacets()
+{
+    if (m_shownKinds.isEmpty() && m_modifiedWithinDays == 0 && m_minSizeShown == 0 && m_hiddenSources == 0)
+        return;
+    m_shownKinds.clear();
+    m_modifiedWithinDays = 0;
+    m_modifiedCutoff = 0;
+    m_minSizeShown = 0;
+    m_hiddenSources = 0;
+    refilter();
+}
+
+QStringList FileListModel::kindsPresent() const
+{
+    QSet<QString> seen;
+    for (qsizetype offset = 0; offset < m_all.size(); ++offset) {
+        if (!m_withdrawn.contains(static_cast<int>(offset)))
+            seen.insert(kindOf(m_all.at(offset)));
+    }
+    QStringList ordered;
+    for (const QString& kind : knownTypeClasses() + QStringList { QStringLiteral("folder"), QStringLiteral("other") }) {
+        if (seen.contains(kind) && !ordered.contains(kind))
+            ordered.append(kind);
+    }
+    return ordered;
+}
+
+int FileListModel::kindCount(const QString& kind) const
+{
+    int count = 0;
+    for (qsizetype offset = 0; offset < m_all.size(); ++offset) {
+        if (!m_withdrawn.contains(static_cast<int>(offset)) && kindOf(m_all.at(offset)) == kind)
+            ++count;
+    }
+    return count;
+}
+
+int FileListModel::modifiedCount(int days) const
+{
+    const qint64 cutoff = cutoffFor(days);
+    int count = 0;
+    for (qsizetype offset = 0; offset < m_all.size(); ++offset) {
+        const FileEntry& entry = m_all.at(offset);
+        if (!m_withdrawn.contains(static_cast<int>(offset)) && entry.modified.isValid()
+            && entry.modified.toSecsSinceEpoch() >= cutoff)
+            ++count;
+    }
+    return count;
+}
+
+int FileListModel::sizeCount(qint64 bytes) const
+{
+    int count = 0;
+    for (qsizetype offset = 0; offset < m_all.size(); ++offset) {
+        const FileEntry& entry = m_all.at(offset);
+        if (!m_withdrawn.contains(static_cast<int>(offset)) && !entry.isDir && entry.size >= bytes)
+            ++count;
+    }
+    return count;
 }
 
 void FileListModel::facetsMoved()

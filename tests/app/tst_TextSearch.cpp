@@ -510,6 +510,16 @@ void TestTextSearch::plainWordsAskNamesAndTranscriptsAndSayWhere()
     QCOMPARE(search->results()->sourceCount(MatchedImageText), 1);
     search->results()->setHiddenSources(0);
     QCOMPARE(search->results()->rowCount(), 2);
+    QVERIFY(search->results()->isRanked());
+
+    // Words found only in names have no order of their own, so the list keeps
+    // its column order rather than a ranking that would push whatever a walk
+    // adds to the end. See MOLE-494.
+    search->setQueryLine(QStringLiteral("2026"));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("faktura-2026.png") });
+    QVERIFY(!search->results()->isRanked());
+    QCOMPARE(search->results()->sortColumn(), QStringLiteral("name"));
 }
 
 void TestTextSearch::theNameKeyAsksTheNameAlone()

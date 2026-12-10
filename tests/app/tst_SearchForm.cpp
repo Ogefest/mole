@@ -57,6 +57,8 @@ private slots:
     void theResultsKeepTheirRoomWithMoreOpen();
     void aSnippetIsMarkedAndStaysInItsRow();
     void theWaysTheWordsMatchedAreChipsThatNarrow();
+    void theAnswerIsNarrowedByKindDateAndSize();
+    void theHeaderIsOneRowUnderTheLine();
 
 private:
     LiveSearchController* openSearch();
@@ -154,7 +156,7 @@ void TestSearchForm::everyCriterionIsReachable()
     QQuickItem* toggle = shown(QStringLiteral("advancedToggle"));
     QVERIFY(toggle);
     QVERIFY(m_harness->clickOn(toggle));
-    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("minSizeField")) != nullptr; }));
+    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("thisFolderOnlyToggle")) != nullptr; }));
     m_harness->settle(4);
 
     QQuickItem* grid = shown(QStringLiteral("advancedCriteria"));
@@ -187,7 +189,7 @@ void TestSearchForm::everyCriterionIsReachable()
         QVERIFY(flickable->setProperty("contentY", content - area->height()));
         m_harness->settle(4);
 
-        QQuickItem* last = shown(QStringLiteral("minSizeField"));
+        QQuickItem* last = shown(QStringLiteral("thisFolderOnlyToggle"));
         QVERIFY(last);
         const auto [lastTop, lastBottom] = band(last);
         QVERIFY2(lastTop >= areaTop && lastBottom <= areaBottom + 1,
@@ -312,7 +314,7 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
         QQuickItem* toggle = shown(QStringLiteral("advancedToggle"));
         QVERIFY(toggle);
         QVERIFY(m_harness->clickOn(toggle));
-        QVERIFY(m_harness->until([this] { return shown(QStringLiteral("minSizeField")) != nullptr; }));
+        QVERIFY(m_harness->until([this] { return shown(QStringLiteral("thisFolderOnlyToggle")) != nullptr; }));
     }
     m_harness->settle(4);
 
@@ -330,14 +332,9 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
         pairs.append({ QStringLiteral("Words"), QStringLiteral("searchQueryField") });
         pairs.append({ QStringLiteral("Extension"), QStringLiteral("extensionField") });
         pairs.append({ QStringLiteral("Text inside"), QStringLiteral("contentField") });
-        pairs.append({ QStringLiteral("Is a"), QStringLiteral("typeClasses") });
-        pairs.append({ QStringLiteral("Changed"), QStringLiteral("modifiedFromField") });
-        pairs.append({ QStringLiteral("to"), QStringLiteral("modifiedToField") });
         pairs.append({ QStringLiteral("Path has"), QStringLiteral("pathField") });
         pairs.append({ QStringLiteral("Skip folders"), QStringLiteral("excludedField") });
         pairs.append({ QStringLiteral("Shape"), QStringLiteral("kindMode") });
-        pairs.append({ QStringLiteral("Size from"), QStringLiteral("minSizeField") });
-        pairs.append({ QStringLiteral("to"), QStringLiteral("maxSizeField") });
     }
 
     QStringList apart;
@@ -382,6 +379,15 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
                 qPrintable(QStringLiteral("%1 is still in front of More").arg(QString::fromLatin1(hidden))));
         }
         return;
+    }
+
+    // Kind, date and size are chips over the answer since MOLE-494, and the search
+    // view's More does not ask them first.
+    if (advanced) {
+        for (const char* gone : { "typeClasses", "modifiedFromField", "modifiedToField", "minSizeField", "maxSizeField" }) {
+            QVERIFY2(!shown(QString::fromLatin1(gone)),
+                qPrintable(QStringLiteral("%1 is still in More").arg(QString::fromLatin1(gone))));
+        }
     }
 
     QVERIFY2(apart.isEmpty(),
@@ -599,7 +605,7 @@ void TestSearchForm::theResultsKeepTheirRoomWithMoreOpen()
     QVERIFY(flickable);
     QVERIFY(flickable->setProperty("contentY", content - area->height()));
     m_harness->settle(4);
-    QQuickItem* last = shown(QStringLiteral("minSizeField"));
+    QQuickItem* last = shown(QStringLiteral("thisFolderOnlyToggle"));
     QVERIFY(last);
     const auto [areaTop, areaBottom] = band(area);
     const auto [lastTop, lastBottom] = band(last);
@@ -671,6 +677,83 @@ void TestSearchForm::theWaysTheWordsMatchedAreChipsThatNarrow()
     QCOMPARE(textChip->property("count").toInt(), 1);
     QVERIFY(m_harness->clickOn(textChip));
     QTRY_COMPARE(search->results()->rowCount(), 3);
+}
+
+void TestSearchForm::theAnswerIsNarrowedByKindDateAndSize()
+{
+    // What More used to ask before searching -- is a, changed, size -- asked of the
+    // answer: chips with counts, at once and without searching again. See MOLE-494.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    search->results()->setEntries({ resultEntry(QStringLiteral("holiday.jpg"), 3 * 1024 * 1024, now - 60),
+        resultEntry(QStringLiteral("scan.jpg"), 200 * 1024 * 1024, now - 40 * 86400),
+        resultEntry(QStringLiteral("notes.pdf"), 100, now - 3 * 86400),
+        resultEntry(QStringLiteral("old.pdf"), 100, now - 900 * 86400) });
+    m_harness->settle(4);
+
+    QQuickItem* images = shown(QStringLiteral("kindChip_image"));
+    QVERIFY2(images, "an answer with two kinds in it offers each");
+    QCOMPARE(images->property("count").toInt(), 2);
+    QVERIFY(m_harness->clickOn(images));
+    QTRY_COMPARE(search->results()->rowCount(), 2);
+    QVERIFY(images->property("checked").toBool());
+    QVERIFY(m_harness->clickOn(images));
+    QTRY_COMPARE(search->results()->rowCount(), 4);
+
+    QQuickItem* week = shown(QStringLiteral("dateChip_7"));
+    QVERIFY(week);
+    QCOMPARE(week->property("count").toInt(), 2);
+    QVERIFY(m_harness->clickOn(week));
+    QTRY_COMPARE(search->results()->rowCount(), 2);
+    QVERIFY(m_harness->clickOn(week));
+    QTRY_COMPARE(search->results()->rowCount(), 4);
+
+    QQuickItem* big = shown(QStringLiteral("sizeChip_1")); // over 100 MB
+    QVERIFY(big);
+    QVERIFY(m_harness->clickOn(big));
+    QTRY_COMPARE(namesOf(search->results()), QStringList { QStringLiteral("scan.jpg") });
+    QVERIFY2(!shown(QStringLiteral("sizeChip_2")), "a chip that would keep nothing is not offered");
+
+    // The name filter sits with them and says how much is left.
+    QQuickItem* narrow = shown(QStringLiteral("narrowResultsField"));
+    QVERIFY(narrow);
+    QVERIFY(!labelsSaying(QStringLiteral("1 of 4")).isEmpty());
+}
+
+void TestSearchForm::theHeaderIsOneRowUnderTheLine()
+{
+    // The line, then where it is aimed, then Search, then a row to narrow by, then
+    // More: four rows before the first answer. Now one. See MOLE-494.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    search->results()->setEntries({ resultEntry(QStringLiteral("a.txt"), 1, 1000), resultEntry(QStringLiteral("b.jpg"), 1, 1000) });
+    m_harness->settle(6);
+
+    QQuickItem* line = shown(QStringLiteral("queryLineField"));
+    QQuickItem* answer = shown(QStringLiteral("resultActions"));
+    QVERIFY(line && answer);
+    const qreal gap = band(answer).first - band(line).second;
+    qInfo("from the line to the answer: %.0f px", gap);
+    // 213 px before, measured in this window; 69 after.
+    QVERIFY2(gap < 90, qPrintable(QStringLiteral("%1 px between the line and the answer").arg(gap)));
+
+    // Where it is aimed is said on that row and changed from it.
+    QQuickItem* scope = shown(QStringLiteral("searchScopeText"));
+    QVERIFY(scope);
+    const auto [scopeTop, scopeBottom] = band(scope);
+    const auto [toggleTop, toggleBottom] = band(shown(QStringLiteral("advancedToggle")));
+    QVERIFY2(scopeTop < toggleBottom && scopeBottom > toggleTop, "the scope, Search and More share a row");
+    QVERIFY(m_harness->clickOn(scope));
+    QQuickItem* everywhere = nullptr;
+    QVERIFY(m_harness->until([this, &everywhere] {
+        everywhere = shown(QStringLiteral("scopeEverywhere"));
+        return everywhere != nullptr;
+    }));
+    QVERIFY(m_harness->clickOn(everywhere));
+    QTRY_VERIFY(search->everywhere());
+    QVERIFY2(scope->property("text").toString().contains(QStringLiteral("everywhere indexed")),
+        qPrintable(scope->property("text").toString()));
 }
 
 int main(int argc, char** argv)

@@ -63,40 +63,6 @@ Item {
             }
         }
 
-        // Where the search is aimed, said rather than asked. Choosing is in More,
-        // which keeps the picker, the editable root and the volume list -- the
-        // folder is usually already right by the time somebody gets here, because
-        // the tab was opened from it. See ADR-0067.
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 6
-
-            Label {
-                text: "Searching"
-                color: App.colour.textMuted
-                font.pixelSize: App.secondaryTextSize
-            }
-            Label {
-                objectName: "searchScopeText"
-                Layout.fillWidth: true
-                text: {
-                    if (!controller)
-                        return ""
-                    if (!controller.everywhere)
-                        return controller.rootUri
-                    // Volume 0 is "All volumes", which adds nothing to the words
-                    // in front of it.
-                    var picked = controller.volumeIndex > 0
-                        ? controller.volumeLabels[controller.volumeIndex] : ""
-                    return picked.length > 0 ? "everywhere indexed \u2014 " + picked
-                                             : "everywhere indexed"
-                }
-                color: App.colour.textSecondary
-                elide: Text.ElideMiddle
-                font.pixelSize: App.secondaryTextSize
-            }
-        }
-
         // One sentence about what this scope can be asked. It is what makes a
         // greyed field read as inapplicable rather than as broken.
         Label {
@@ -112,9 +78,71 @@ Item {
             elide: Text.ElideRight
         }
 
+        // One row under the line: where it is aimed, how to start it, and what it
+        // said. Where used to be a row of its own, More another, and narrowing a
+        // third -- four rows and about 250 px before the first answer. See
+        // MOLE-494.
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
+
+            // Where the search is aimed, said rather than asked, and changed from
+            // here: this folder or every indexed volume. The editable root and
+            // the volume list stay in More, because the folder is usually right
+            // already -- the tab was opened from it. See ADR-0067.
+            ToolButton {
+                id: scopeButton
+                objectName: "searchScopeText"
+                Layout.maximumWidth: Math.max(160, view.width * 0.35)
+                focusPolicy: Qt.NoFocus
+                font.pixelSize: App.secondaryTextSize
+                text: {
+                    if (!controller)
+                        return ""
+                    if (!controller.everywhere)
+                        return "in " + App.pathTextFor(controller.rootUri) + "  ▾"
+                    // Volume 0 is "All volumes", which adds nothing to the words
+                    // in front of it.
+                    var picked = controller.volumeIndex > 0
+                        ? controller.volumeLabels[controller.volumeIndex] : ""
+                    return (picked.length > 0 ? "everywhere indexed \u2014 " + picked
+                                              : "everywhere indexed") + "  ▾"
+                }
+                contentItem: Label {
+                    text: scopeButton.text
+                    elide: Text.ElideMiddle
+                    color: App.colour.textSecondary
+                    font: scopeButton.font
+                    verticalAlignment: Text.AlignVCenter
+                }
+                ToolTip.text: controller ? (controller.everywhere ? "Every indexed volume" : controller.rootUri) : ""
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+                onClicked: scopeMenu.popup(scopeButton, 0, scopeButton.height)
+
+                Menu {
+                    id: scopeMenu
+                    MenuItem {
+                        objectName: "scopeThisFolder"
+                        text: controller ? "This folder — " + controller.rootUri : "This folder"
+                        checkable: true
+                        checked: controller ? !controller.everywhere : true
+                        onTriggered: if (controller) controller.everywhere = false
+                    }
+                    MenuItem {
+                        objectName: "scopeEverywhere"
+                        text: "Every indexed volume"
+                        checkable: true
+                        checked: controller ? controller.everywhere : false
+                        onTriggered: if (controller) controller.everywhere = true
+                    }
+                    MenuSeparator {}
+                    MenuItem {
+                        text: "Another folder or volume…"
+                        onTriggered: advancedArea.visible = true
+                    }
+                }
+            }
 
             ActionButton {
                 text: controller && controller.running ? "Stop" : "Search"
@@ -131,6 +159,16 @@ Item {
                 font.pixelSize: App.secondaryTextSize
                 checked: controller ? controller.caseSensitive : false
                 onToggled: if (controller) controller.caseSensitive = checked
+            }
+
+            // Folded away until wanted, so the common case stays one field and
+            // one key.
+            ToolButton {
+                objectName: "advancedToggle"
+                text: (advancedArea.visible ? "▾  " : "▸  ") + "More"
+                font.pixelSize: App.secondaryTextSize
+                focusPolicy: Qt.NoFocus
+                onClicked: advancedArea.visible = !advancedArea.visible
             }
 
             // Indexing a folder is what makes "everywhere indexed" mean
@@ -201,62 +239,6 @@ Item {
             }
         }
 
-        // What to do with the results once there are some: narrow them without
-        // walking the disk again, or take them somewhere the work continues.
-        RowLayout {
-            Layout.fillWidth: true
-            visible: controller && controller.results && controller.results.totalCount > 0
-            spacing: 8
-
-            Label {
-                text: "Narrow"
-                color: App.colour.textMuted
-                font.pixelSize: App.secondaryTextSize
-            }
-            TextField {
-                objectName: "narrowResultsField"
-                Layout.preferredWidth: 220
-                placeholderText: "Filter these results…"
-                font.pixelSize: App.secondaryTextSize
-                // Straight onto the model that already holds the matches: no walk,
-                // no query, just less of what is there.
-                onTextEdited: if (controller && controller.results) controller.results.filterText = text
-                Keys.onEscapePressed: {
-                    text = ""
-                    if (controller && controller.results)
-                        controller.results.filterText = ""
-                }
-            }
-            Label {
-                objectName: "narrowCount"
-                text: controller && controller.results
-                      ? (controller.results.count === controller.results.totalCount
-                            ? App.countOf(controller.results.count, "result", "results")
-                            : controller.results.count + " of " + controller.results.totalCount)
-                      : ""
-                color: App.colour.textFaint
-                font.pixelSize: App.smallTextSize
-            }
-
-            Item { Layout.fillWidth: true }
-
-        }
-
-        // Folded away until wanted, so the common case stays one field and one key.
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            ToolButton {
-                objectName: "advancedToggle"
-                text: (advancedArea.visible ? "▾  " : "▸  ") + "More"
-                font.pixelSize: App.secondaryTextSize
-                focusPolicy: Qt.NoFocus
-                onClicked: advancedArea.visible = !advancedArea.visible
-            }
-            Item { Layout.fillWidth: true }
-        }
-
         // The criteria scroll rather than run off the bottom. There are eleven rows
         // behind More now that the name fields joined them (ADR-0067), and in a
         // 900-tall window the last of them sat *under the task strip*: measured,
@@ -295,6 +277,8 @@ Item {
             SearchCriteria {
                 id: advanced
                 controller: view.controller
+                // Kind, date and size are chips over the results. See MOLE-494.
+                answerHasFacets: true
                 width: advancedArea.availableWidth
             }
 
