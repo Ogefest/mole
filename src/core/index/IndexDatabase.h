@@ -112,6 +112,37 @@ struct IndexSearchHit
     /// better match. Empty and 0 otherwise. See MOLE-480.
     QString snippet;
     double rank = 0;
+    /// For a search asking `shows:`: the cosine similarity of the image to the
+    /// description, between -1 and 1. 0 otherwise. See MOLE-481.
+    float similarity = 0;
+};
+
+/// What `shows:` needs from whoever asks the index, and what the index says back.
+///
+/// **Brute force, on purpose.** Every candidate's vector -- after every other
+/// criterion has narrowed them in SQL -- is read and scored by dot product. No
+/// vector index, because at the sizes Mole indexes this is fast enough and needs
+/// nothing new; the measured cost is written in IndexDatabase::search(), and the
+/// number that would change the decision is in ADR-0108. See MOLE-481.
+struct ImageLikeScoring
+{
+    /// The description, embedded by the model `revision` names, at unit length.
+    QList<float> vector;
+    QString revision;
+    /// Below this nothing is an answer: the model's own threshold from its
+    /// manifest parameters, calibrated in ADR-0108.
+    float threshold = 0;
+    /// The most kept, best first.
+    int keep = 500;
+    /// Asked between chunks of rows. Null never cancels.
+    std::function<bool()> cancelled;
+
+    /// Answers. Vectors read at all, which is what "other criteria narrow first"
+    /// is measured by; of those, ones another model made, which were skipped;
+    /// and whether the read stopped because it was cancelled.
+    qint64 vectorsRead = 0;
+    qint64 otherRevision = 0;
+    bool wasCancelled = false;
 };
 
 /// What a scan derived from a file's contents: the text read out of an image,
@@ -404,7 +435,11 @@ public:
     /// Only that part: what the planner could not push down is left to whoever
     /// has the entries, because a criterion the database cannot state is one it
     /// must not silently drop. See SearchPlan.
-    [[nodiscard]] Result<QList<IndexSearchHit>> search(const SearchQuery& query) const;
+    ///
+    /// A query asking `shows:` needs `scoring`, and is answered best first, at
+    /// most `scoring->keep` rows, with nothing below the threshold.
+    [[nodiscard]] Result<QList<IndexSearchHit>> search(
+        const SearchQuery& query, ImageLikeScoring* scoring = nullptr) const;
     /// How many rows a search can currently reach. Rows an unfinished scan has
     /// written are not among them.
     [[nodiscard]] Result<qint64> fileCount(qint64 volumeId = -1) const;

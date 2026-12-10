@@ -135,6 +135,10 @@ struct SearchPredicate
         /// typed; core/search/TextQuery.h turns it into the full-text expression.
         /// See MOLE-480 and ADR-0109.
         ImageText,
+        /// What an image shows, as `shows:` asks for it: `text` is a description
+        /// in any language, embedded once per search and compared with the
+        /// vectors a scan stored. Index only, like ImageText. See MOLE-481.
+        ImageLike,
     };
 
     enum class Match {
@@ -196,9 +200,11 @@ struct SearchPredicate
     static SearchPredicate content(const QString& text, bool asRegex = false, bool caseSensitive = false);
     /// Words read from an image. Index only; a walk answers it with nothing.
     static SearchPredicate imageText(const QString& text);
+    /// What an image shows. Index only; a walk answers it with nothing.
+    static SearchPredicate imageLike(const QString& description);
     /// Whether this criterion can be answered only from the index: a walk that
     /// meets it finds no file matching, rather than every file.
-    bool isIndexOnly() const { return field == Field::ImageText; }
+    bool isIndexOnly() const { return field == Field::ImageText || field == Field::ImageLike; }
     /// A fact the file states about itself, matched as text.
     static SearchPredicate metadataIs(const QString& key, const QString& value);
     /// The same fact as a number, in a range. Either bound on its own.

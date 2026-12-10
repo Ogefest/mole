@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/index/IndexSearchTask.h"
+
 #include "sdk/FeatureController.h"
 #include "sdk/IFeature.h"
 #include "ui/models/FileListModel.h"
@@ -21,6 +23,14 @@ namespace mole {
 class ImageModels;
 
 class IndexSearchTask;
+
+/// What a search tab's index search needs for `shows:`; empty for any other.
+struct ImageLikeSearch
+{
+    IndexSearchTask::TextEmbedder embed;
+    QString revision;
+    float threshold = 0;
+};
 
 /// The search.
 ///
@@ -96,6 +106,9 @@ class LiveSearchController final : public FeatureController
     /// Words read from an image, as `text:` asks for them. Answered from the
     /// index alone. See MOLE-480.
     Q_PROPERTY(QString imageText READ imageText WRITE setImageText NOTIFY criteriaChanged)
+    /// What a picture shows, as `shows:` asks for it, in any language. Answered
+    /// from the index alone. See MOLE-481.
+    Q_PROPERTY(QString imageLike READ imageLike WRITE setImageLike NOTIFY criteriaChanged)
     Q_PROPERTY(bool searchBinary READ searchBinary WRITE setSearchBinary NOTIFY criteriaChanged)
     /// Whether a scan also records what each file says about itself. Off by
     /// default: the cost is bounded per file and unbounded in aggregate, so it
@@ -189,6 +202,12 @@ public:
     void setContentText(const QString& text);
     QString imageText() const { return m_imageText; }
     void setImageText(const QString& text);
+    QString imageLike() const { return m_imageLike; }
+    void setImageLike(const QString& text);
+
+    /// For the tests: what turns a `shows:` description into a vector, which
+    /// revision that is and its threshold, in place of the installed model.
+    void setTextEmbedder(IndexSearchTask::TextEmbedder embed, const QString& revision, float threshold);
     bool contentRegex() const { return m_contentRegex; }
     void setContentRegex(bool asRegex);
     bool searchBinary() const { return m_searchBinary; }
@@ -370,10 +389,11 @@ private:
     /// Asks the index and reports the count through `doneFormat`, which takes
     /// it as %1. Both scopes that reach the index come through here, so the two
     /// differ in what they say and in nothing else.
-    /// `text:`: answered from the index alone, over whatever of this folder is
-    /// indexed, and said plainly when nothing here read images. See MOLE-480.
-    void startImageTextSearch(SearchQuery query);
-    void startIndexSearch(const SearchQuery& query, const QString& doneFormat);
+    /// `text:` and `shows:`: answered from the index alone, over whatever of
+    /// this folder is indexed, and said plainly when nothing here read images.
+    /// See MOLE-480 and MOLE-481.
+    void startIndexOnlySearch(SearchQuery query);
+    void startIndexSearch(const SearchQuery& query, const QString& doneFormat, ImageLikeSearch imageLike = {});
     /// Everything the form is asking for, as one query.
     SearchQuery buildQuery() const;
     /// How to read a file, for the criteria an entry cannot answer. The ceiling
@@ -423,6 +443,10 @@ private:
     QString m_unpushedNote;
     QString m_contentText;
     QString m_imageText;
+    QString m_imageLike;
+    IndexSearchTask::TextEmbedder m_textEmbedder;
+    QString m_embedderRevision;
+    float m_embedderThreshold = 0;
     bool m_contentRegex = false;
     bool m_searchBinary = false;
     bool m_scanReadsMetadata = ScanOptions::dialogDefaults().metadata;

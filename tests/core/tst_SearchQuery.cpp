@@ -941,7 +941,7 @@ void TestSearchQuery::everyFieldAndEveryMatchSurvivesBeingWrittenDown()
 
     SearchQuery query;
     int seed = 1;
-    for (int f = 0; f <= int(Field::ImageText); ++f) {
+    for (int f = 0; f <= int(Field::ImageLike); ++f) {
         for (int m = 0; m <= int(Match::OneOf); ++m) {
             SearchPredicate predicate;
             predicate.field = Field(f);
@@ -961,7 +961,7 @@ void TestSearchQuery::everyFieldAndEveryMatchSurvivesBeingWrittenDown()
             ++seed;
         }
     }
-    QCOMPARE(query.predicates.size(), (int(Field::ImageText) + 1) * (int(Match::OneOf) + 1));
+    QCOMPARE(query.predicates.size(), (int(Field::ImageLike) + 1) * (int(Match::OneOf) + 1));
 
     const std::optional<SearchQuery> back = SearchQuery::fromJson(query.toJson());
     QVERIFY2(back.has_value(), "a query built here has to be one this build can read");
@@ -1101,7 +1101,7 @@ void TestSearchQuery::everyEnumeratorHasAStoredNameAndNoneShareOne()
     using Match = SearchPredicate::Match;
 
     QStringList fieldNames;
-    for (int f = 0; f <= int(Field::ImageText); ++f) {
+    for (int f = 0; f <= int(Field::ImageLike); ++f) {
         const QString name = SearchPredicate::fieldName(Field(f));
         QVERIFY2(!name.isEmpty(), qPrintable(QStringLiteral("Field %1 has no stored name").arg(f)));
         QVERIFY2(!fieldNames.contains(name), qPrintable(name));

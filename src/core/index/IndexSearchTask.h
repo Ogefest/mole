@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "core/index/IndexDatabase.h"
 #include "core/tasks/Task.h"
 #include "core/vfs/FileEntry.h"
@@ -26,6 +28,19 @@ public:
     /// the honest answer for a source that cannot look.
     void setSearchIo(SearchIo io);
 
+    /// Turns a description into a unit vector in the space of the model that
+    /// described the images: true with the vector, or false with a reason.
+    using TextEmbedder = std::function<bool(const QString& text, QList<float>* vector, QString* errorOut)>;
+    /// For `shows:`: how to embed the description, which model revision that is,
+    /// and the model's threshold. Called on the task's own thread, once per run.
+    /// Without it a query asking `shows:` fails with the reason. See MOLE-481.
+    void setImageLike(TextEmbedder embed, QString revision, float threshold);
+
+    /// For `shows:`, after a run: vectors read, and of those, ones made by
+    /// another model and skipped.
+    qint64 vectorsRead() const { return m_vectorsRead; }
+    qint64 otherRevision() const { return m_otherRevision; }
+
     int hitCount() const { return m_hitCount; }
     /// Whether the query came back with as many rows as it was allowed.
     ///
@@ -40,9 +55,11 @@ public:
 signals:
     /// Delivered on the UI thread before finished().
     void resultsReady(const mole::FileEntryList& entries);
-    /// For a search asking `text:`: the rows' uris best first, each with the
-    /// words that matched, delivered after resultsReady(). See MOLE-480.
-    void snippetsReady(const QStringList& uris, const QStringList& snippets);
+    /// For a search asking `text:` or `shows:`: the rows' uris best first, each
+    /// with the words that matched and how alike the image is to the description
+    /// (both may be empty), delivered after resultsReady(). See MOLE-480 and
+    /// MOLE-481.
+    void rankingReady(const QStringList& uris, const QStringList& snippets, const QList<float>& similarities);
 
 protected:
     void run() override;
@@ -51,6 +68,11 @@ private:
     IndexDatabase* m_index = nullptr;
     SearchQuery m_query;
     SearchIo m_io;
+    TextEmbedder m_embed;
+    QString m_revision;
+    float m_threshold = 0;
+    qint64 m_vectorsRead = 0;
+    qint64 m_otherRevision = 0;
     int m_hitCount = 0;
     bool m_truncated = false;
 };

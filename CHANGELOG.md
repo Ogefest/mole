@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-10 #MOLE-481 shows: finds images by what they show, described in any language, in folders indexed with image search; results are ordered by how alike they are.
 2026-12-10 #MOLE-480 text: finds images by the words in them, in folders indexed with text from images; each result shows the words that matched.
 2026-12-10 #MOLE-479 A scan can read the text in images and make images searchable by what they show. Both are off unless chosen in the scan dialog, and each needs a model downloaded once; the indexes tab lists the models and removes them.
 2026-12-10 #MOLE-472 The mouse wheel scrolls a preview as far as it scrolls everything else, three lines a notch, and a touchpad is followed to the pixel.

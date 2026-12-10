@@ -348,6 +348,10 @@ mole_add_test(tst_ModelManifest     SOURCES core/tst_ModelManifest.cpp)
 # Polish endings, phrases, diacritics, and typed operators taken literally. See
 # MOLE-480.
 mole_add_test(tst_TextQuery         SOURCES core/tst_TextQuery.cpp LIBS Qt6::Sql)
+# `shows:` as the index answers it: vectors written straight in, scored against
+# a description supplied through the search task's seam. The 100,000-vector
+# timing runs with MOLE_MEASURE_IMAGE_SEARCH=1. See MOLE-481.
+mole_add_test(tst_ImageLike         SOURCES core/tst_ImageLike.cpp LIBS Qt6::Sql)
 mole_add_test(tst_ScanTask          SOURCES core/tst_ScanTask.cpp)
 mole_add_test(tst_LiveSearchTask    SOURCES core/tst_LiveSearchTask.cpp)
 mole_add_test(tst_SearchQuery       SOURCES core/tst_SearchQuery.cpp)

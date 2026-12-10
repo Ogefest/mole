@@ -86,6 +86,10 @@ namespace {
             // different question and the clause below does not answer it.
             // See MOLE-340.
             return !predicate.negate;
+        case SearchPredicate::Field::ImageLike:
+            // Scored over the stored vectors as the rows are read. Not negatable,
+            // for the same reason text: is not.
+            return !predicate.negate && !predicate.text.trimmed().isEmpty();
         case SearchPredicate::Field::ImageText:
             // The full-text table of transcripts. Not negatable: "no such words
             // on it" over images nobody read would answer for files the index
@@ -384,6 +388,13 @@ SearchPredicate SearchPredicate::typeClasses(const QStringList& classes)
     return predicate;
 }
 
+SearchPredicate SearchPredicate::imageLike(const QString& description)
+{
+    SearchPredicate predicate = imageText(description);
+    predicate.field = Field::ImageLike;
+    return predicate;
+}
+
 SearchPredicate SearchPredicate::imageText(const QString& text)
 {
     SearchPredicate predicate;
@@ -587,6 +598,7 @@ bool SearchPredicate::matches(const FileEntry& entry, const SearchIo& io, Conten
         case Field::Under:
             return isUnder(entry.uri.toString(), text);
         case Field::ImageText:
+        case Field::ImageLike:
             // A walk never reads images to answer a search, so what it meets
             // matches nothing -- and a negation of nothing is not everything,
             // which is why this returns before `negate` is applied.
@@ -594,7 +606,7 @@ bool SearchPredicate::matches(const FileEntry& entry, const SearchIo& io, Conten
         }
         return true;
     }();
-    if (field == Field::ImageText)
+    if (isIndexOnly())
         return false;
 
     return negate ? !hit : hit;
@@ -747,6 +759,7 @@ namespace {
             { Field::Under, "under" },
             // The name saved queries read it back by. See MOLE-163.
             { Field::ImageText, "imageText" },
+            { Field::ImageLike, "imageLike" },
         };
         return names;
     }
@@ -807,6 +820,7 @@ PredicateCost SearchPredicate::costOf(Field field)
     case Field::Content:
         return PredicateCost::Content;
     case Field::ImageText:
+    case Field::ImageLike:
         // Only the index can state it; the plan keeps it out of a walk's reach
         // by the walk matching nothing.
         return PredicateCost::PushedDown;
@@ -1001,6 +1015,7 @@ SearchQuery& SearchQuery::addIfSet(const SearchPredicate& predicate)
         break;
     case SearchPredicate::Field::Content:
     case SearchPredicate::Field::ImageText:
+    case SearchPredicate::Field::ImageLike:
         if (predicate.text.trimmed().isEmpty())
             return *this;
         break;

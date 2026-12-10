@@ -13,6 +13,9 @@
 #include "core/vfs/backends/MemoryFileSystem.h"
 
 #include <QFile>
+#include <QTemporaryDir>
+
+#include <cmath>
 
 using namespace mole;
 using namespace mole::test;
@@ -42,10 +45,23 @@ private slots:
     void aMixedScopeSaysHowManyFoldersWereNotRead();
     void theLineAndASavedSearchKeepIt();
 
+    void showsRanksByLikenessAndSaysHowAlike();
+    void nothingLikeTheDescriptionIsSaid();
+    void anotherModelsImagesAreCountedOnTheStatusLine();
+    void withoutTheModelTheSearchSaysWhatItNeeds();
+    void aFolderNobodyDescribedSaysSo();
+
 private:
     /// A volume at `root`, written directly, with a transcript for each file
     /// when `read` is true and the scan recorded as having read images.
     void addVolume(const QString& root, const QList<QPair<QString, QString>>& files, bool read);
+    /// A volume at `root` whose images were described: each file with its
+    /// vector and the model revision that made it.
+    void addDescribed(const QString& root, const QList<std::tuple<QString, QList<float>, QString>>& files);
+    /// The search tab with a stand-in model: every description is the first
+    /// axis, the revision is "m1" and the threshold 0.3.
+    void standInModel(LiveSearchController* search);
+    static QList<float> at(double angle);
     LiveSearchController* searchOver(const QString& root);
     bool runToEnd(LiveSearchController* search);
     QStringList namesInOrder(const FileListModel* results) const;
@@ -134,6 +150,62 @@ void TestTextSearch::addVolume(const QString& root, const QList<QPair<QString, Q
     if (read)
         QVERIFY(index->writeDerived(transcripts).ok());
     QVERIFY(refreshIndexSummary(m_app->services().indexSummary));
+}
+
+QList<float> TestTextSearch::at(double angle)
+{
+    QList<float> v(8, 0.0f);
+    v[0] = static_cast<float>(std::cos(angle));
+    v[1] = static_cast<float>(std::sin(angle));
+    return v;
+}
+
+void TestTextSearch::addDescribed(const QString& root, const QList<std::tuple<QString, QList<float>, QString>>& files)
+{
+    IndexDatabase* index = m_app->services().index;
+    UsingTheIndexOnPurpose direct(index);
+    const QString rootPath = VfsUri::fromString(root).path();
+    const Result<qint64> volume = index->upsertVolume(VfsUri::fromString(root), rootPath.section('/', -1));
+    QVERIFY(volume.ok());
+    const Result<qint64> scan = index->beginScan(volume.value());
+    QVERIFY(scan.ok());
+    QList<IndexedFile> rows;
+    QList<DerivedResult> vectors;
+    for (const auto& [name, vector, revision] : files) {
+        IndexedFile row;
+        row.name = name;
+        row.parentPath = rootPath;
+        row.path = rootPath + QLatin1Char('/') + name;
+        row.extension = name.section('.', -1);
+        row.size = 100;
+        row.modifiedEpoch = 1700000000;
+        rows.append(row);
+        DerivedResult result;
+        result.volumeId = volume.value();
+        result.path = row.path;
+        result.size = row.size;
+        result.modifiedEpoch = row.modifiedEpoch;
+        result.kind = DerivedKind::Vector;
+        result.revision = revision;
+        result.vector = vector;
+        vectors.append(result);
+    }
+    QVERIFY(index->insertBatch(volume.value(), scan.value(), rows).ok());
+    ScanOptions options;
+    options.imageSearch = true;
+    QVERIFY(index->commitScan(volume.value(), scan.value(), QDateTime::currentDateTime(), options).ok());
+    QVERIFY(index->writeDerived(vectors).ok());
+    QVERIFY(refreshIndexSummary(m_app->services().indexSummary));
+}
+
+void TestTextSearch::standInModel(LiveSearchController* search)
+{
+    search->setTextEmbedder(
+        [](const QString&, QList<float>* vector, QString*) {
+            *vector = at(0);
+            return true;
+        },
+        QStringLiteral("m1"), 0.3f);
 }
 
 LiveSearchController* TestTextSearch::searchOver(const QString& root)
@@ -287,6 +359,92 @@ void TestTextSearch::theLineAndASavedSearchKeepIt()
     // A field set by hand reaches the line.
     again->setImageText(QStringLiteral("faktura"));
     QVERIFY2(again->queryLine().contains(QStringLiteral("text:faktura")), qPrintable(again->queryLine()));
+}
+
+void TestTextSearch::showsRanksByLikenessAndSaysHowAlike()
+{
+    addDescribed(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("aaa-far.jpg"), at(1.0), QStringLiteral("m1") }, // cos 0.54
+            { QStringLiteral("zzz-close.jpg"), at(0.2), QStringLiteral("m1") }, // cos 0.98
+            { QStringLiteral("mmm-unlike.jpg"), at(1.5), QStringLiteral("m1") } }); // cos 0.07
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    standInModel(search);
+    search->setQueryLine(QStringLiteral("shows:\"pies na plaży\""));
+    QVERIFY2(search->queryLineError().isEmpty(), qPrintable(search->queryLineError()));
+    QCOMPARE(search->imageLike(), QStringLiteral("pies na plaży"));
+    QVERIFY(runToEnd(search));
+
+    QCOMPARE(namesInOrder(search->results()),
+        (QStringList { QStringLiteral("zzz-close.jpg"), QStringLiteral("aaa-far.jpg") }));
+    QCOMPARE(matchLineOf(search->results(), QStringLiteral("zzz-close.jpg")), QStringLiteral("98% alike"));
+    QCOMPARE(matchLineOf(search->results(), QStringLiteral("aaa-far.jpg")), QStringLiteral("54% alike"));
+    QVERIFY2(search->statusText().contains(QStringLiteral("from the index")), qPrintable(search->statusText()));
+}
+
+void TestTextSearch::nothingLikeTheDescriptionIsSaid()
+{
+    addDescribed(QStringLiteral("mem:///shots"), { { QStringLiteral("unlike.jpg"), at(1.5), QStringLiteral("m1") } });
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    standInModel(search);
+    search->setQueryLine(QStringLiteral("shows:dog"));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(search->results()->rowCount(), 0);
+    QCOMPARE(search->statusText(), QStringLiteral("Nothing looked enough like that"));
+}
+
+void TestTextSearch::anotherModelsImagesAreCountedOnTheStatusLine()
+{
+    addDescribed(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("mine.jpg"), at(0.1), QStringLiteral("m1") },
+            { QStringLiteral("old-a.jpg"), at(0.1), QStringLiteral("m0") },
+            { QStringLiteral("old-b.jpg"), at(0.1), QStringLiteral("m0") } });
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    standInModel(search);
+    search->setQueryLine(QStringLiteral("shows:dog"));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("mine.jpg") });
+    QVERIFY2(search->statusText().contains(
+                 QStringLiteral("2 images described by another model were skipped; a rescan describes them again")),
+        qPrintable(search->statusText()));
+}
+
+void TestTextSearch::withoutTheModelTheSearchSaysWhatItNeeds()
+{
+    addDescribed(QStringLiteral("mem:///shots"), { { QStringLiteral("mine.jpg"), at(0.1), QStringLiteral("m1") } });
+    // Nothing installed: the models directory is an empty one of the test's own.
+    QTemporaryDir models;
+    qputenv("MOLE_MODELS_PATH", models.path().toLocal8Bit());
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("shows:dog"));
+    search->start();
+    qunsetenv("MOLE_MODELS_PATH");
+    QVERIFY(!search->isRunning());
+    QVERIFY2(search->statusText().contains(QStringLiteral("needs the image-search model")),
+        qPrintable(search->statusText()));
+}
+
+void TestTextSearch::aFolderNobodyDescribedSaysSo()
+{
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///plain"));
+    QVERIFY(search);
+    standInModel(search);
+    search->setQueryLine(QStringLiteral("shows:dog"));
+    search->start();
+    QCOMPARE(search->statusText(), QStringLiteral("Images are searched by what they show only in indexed folders"));
+
+    // A volume that read text but did not describe images is named.
+    addVolume(QStringLiteral("mem:///shots"), { { QStringLiteral("a.png"), QStringLiteral("x") } }, true);
+    LiveSearchController* shots = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(shots);
+    standInModel(shots);
+    shots->setQueryLine(QStringLiteral("shows:dog"));
+    shots->start();
+    QVERIFY2(shots->statusText().contains(QStringLiteral("was indexed without describing images")),
+        qPrintable(shots->statusText()));
 }
 
 MOLE_TEST_MAIN(TestTextSearch)

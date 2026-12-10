@@ -19,6 +19,8 @@
 #include "core/vfs/PathWords.h"
 #include "core/vfs/VfsManager.h"
 #include "core/vision/ModelManifest.h"
+#include "sdk/VisionModuleLoader.h"
+#include "core/vision/ModelStore.h"
 
 #include <QDesktopServices>
 #include <QIODevice>
@@ -601,6 +603,7 @@ MOLE_SEARCH_SETTER(setMaxDepth, m_maxDepth, int)
 MOLE_SEARCH_SETTER(setExcluded, m_excluded, const QString&)
 MOLE_SEARCH_SETTER(setContentText, m_contentText, const QString&)
 MOLE_SEARCH_SETTER(setImageText, m_imageText, const QString&)
+MOLE_SEARCH_SETTER(setImageLike, m_imageLike, const QString&)
 MOLE_SEARCH_SETTER(setContentRegex, m_contentRegex, bool)
 MOLE_SEARCH_SETTER(setSearchBinary, m_searchBinary, bool)
 MOLE_SEARCH_SETTER(setScanReadsMetadata, m_scanReadsMetadata, bool)
@@ -663,6 +666,7 @@ SearchQuery LiveSearchController::buildQuery() const
     for (auto it = m_factCriteria.cbegin(); it != m_factCriteria.cend(); ++it)
         query.addIfSet(SearchPredicate::metadataIs(it.key(), it.value().toString().trimmed()));
     query.addIfSet(SearchPredicate::imageText(m_imageText));
+    query.addIfSet(SearchPredicate::imageLike(m_imageLike));
 
     query.excluded = splitList(m_excluded);
     query.maxDepth = m_maxDepth;
@@ -739,6 +743,7 @@ namespace {
             // to mean "or a transcript, if one exists" would give one word two
             // engines with two freshnesses -- what ADR-0005 refused. See MOLE-480.
             { QStringLiteral("text"), QStringLiteral("words read from an image") },
+            { QStringLiteral("shows"), QStringLiteral("what a picture shows, in any language") },
             { QStringLiteral("kind"), QStringLiteral("file or folder") },
             { QStringLiteral("hidden"), QStringLiteral("yes or no") },
             { QStringLiteral("depth"), QStringLiteral("0 for this folder alone") },
@@ -818,6 +823,7 @@ void LiveSearchController::setQueryLine(const QString& text)
     QStringList names;
     QStringList content;
     QStringList imageText;
+    QStringList imageLike;
     QStringList paths;
     QVariantMap facts;
     m_extension.clear();
@@ -942,6 +948,8 @@ void LiveSearchController::setQueryLine(const QString& text)
             // Quoted inside the value -- text:'"wyniki kwartalne"' -- is a phrase,
             // and the double quotes travel to the expression as they are.
             imageText.append(value);
+        } else if (key == QLatin1String("shows")) {
+            imageLike.append(value);
         } else if (key == QLatin1String("kind")) {
             m_kindMode = value.startsWith(QLatin1String("f"), Qt::CaseInsensitive)
                     && !value.startsWith(QLatin1String("fo"), Qt::CaseInsensitive)
@@ -966,6 +974,7 @@ void LiveSearchController::setQueryLine(const QString& text)
     m_pathText = paths.join(QLatin1Char(' '));
     m_contentText = content.join(QLatin1Char(' '));
     m_imageText = imageText.join(QLatin1Char(' '));
+    m_imageLike = imageLike.join(QLatin1Char(' '));
     m_factCriteria = facts;
     // Through the setter, so the subtitle and the coverage note follow it. The
     // rewrite it asks for is suppressed while m_rewriting is set, which is what
@@ -1023,6 +1032,7 @@ void LiveSearchController::rewriteQueryLine()
     add(QStringLiteral("path"), m_pathText, QueryTerm::Op::Is, m_excludePath);
     add(QStringLiteral("content"), m_contentText);
     add(QStringLiteral("text"), m_imageText);
+    add(QStringLiteral("shows"), m_imageLike);
     if (m_kindMode == 1)
         add(QStringLiteral("kind"), QStringLiteral("file"));
     else if (m_kindMode == 2)
@@ -1217,32 +1227,51 @@ void LiveSearchController::notePlan(const SearchQuery& query, SearchSource sourc
               .arg(said.join(QStringLiteral(", ")));
 }
 
-void LiveSearchController::startImageTextSearch(SearchQuery query)
+void LiveSearchController::setTextEmbedder(
+    IndexSearchTask::TextEmbedder embed, const QString& revision, float threshold)
 {
+    m_textEmbedder = std::move(embed);
+    m_embedderRevision = revision;
+    m_embedderThreshold = threshold;
+}
+
+void LiveSearchController::startIndexOnlySearch(SearchQuery query)
+{
+    const bool text = !m_imageText.trimmed().isEmpty();
+    const bool shows = !m_imageLike.trimmed().isEmpty();
+    // Said in the terms of what was asked. With both, what an image shows comes
+    // first, as it does in the order of the rows.
+    const QString what = shows ? QStringLiteral("Images are searched by what they show")
+                               : QStringLiteral("Text in images is searched");
+    const QString read = shows ? QStringLiteral("describe images") : QStringLiteral("read text in images");
+    const QString readPast = shows ? QStringLiteral("describing images") : QStringLiteral("reading text in images");
+
     // The index whether or not it was switched off for this tab: there is no
     // other engine for this question, and turning the index off means "do not
     // answer from memory what a walk could answer live" -- which this is not.
     const std::optional<IndexVolume> whole = coveringVolume();
     const QList<IndexVolume> volumes = whole ? QList<IndexVolume> { *whole } : volumesInsideRoot();
     if (volumes.isEmpty()) {
-        setStatusText(QStringLiteral("Text in images is searched only in indexed folders"));
+        setStatusText(what + QStringLiteral(" only in indexed folders"));
         return;
     }
 
     // A volume whose scan did not read images -- or was made before the index
-    // could record that it had -- has no transcripts, and saying nothing would
-    // read as "no image here says that".
+    // could record that it had -- has nothing to answer with, and saying nothing
+    // would read as "no image here is like that".
     QStringList unread;
     for (const IndexVolume& volume : volumes) {
-        if (!volume.imageOptionsKnown || !volume.scan || !volume.scan->imageText)
+        const bool known = volume.imageOptionsKnown && volume.scan;
+        const bool hasText = known && volume.scan->imageText;
+        const bool hasVectors = known && volume.scan->imageSearch;
+        if ((text && !hasText) || (shows && !hasVectors))
             unread.append(volume.label.isEmpty() ? volume.rootUri : volume.label);
     }
 
     QString done = QStringLiteral("%1 from the index");
     if (whole && !unread.isEmpty()) {
-        setStatusText(QStringLiteral("Text in images is searched only in folders indexed with it — %1 was "
-                                     "indexed without reading text in images")
-                          .arg(unread.first()));
+        setStatusText(what + QStringLiteral(" only in folders indexed with it — %1 was indexed without %2")
+                          .arg(unread.first(), readPast));
         return;
     }
     if (whole) {
@@ -1252,24 +1281,53 @@ void LiveSearchController::startImageTextSearch(SearchQuery query)
         query.volumeId = -1; // the volumes inside, narrowed to the folder by its path
         done += QStringLiteral(" — the rest of this folder is not indexed");
         if (unread.size() == volumes.size()) {
-            setStatusText(QStringLiteral("Text in images is searched only in folders indexed with it — none "
-                                         "of the %1 indexed here read text in images")
-                              .arg(volumes.size()));
+            setStatusText(what + QStringLiteral(" only in folders indexed with it — none of the %1 indexed here %2")
+                              .arg(QString::number(volumes.size()), read == QStringLiteral("describe images")
+                                      ? QStringLiteral("described images")
+                                      : QStringLiteral("read text in images")));
             return;
         }
         if (!unread.isEmpty()) {
-            done += QStringLiteral(", and %1 of the %2 indexed folders here did not read text in images")
-                        .arg(unread.size())
-                        .arg(volumes.size());
+            done += QStringLiteral(", and %1 of the %2 indexed folders here did not %3")
+                        .arg(QString::number(unread.size()), QString::number(volumes.size()), read);
         }
     }
+
+    // The model that turns a description into the images' space. Installed
+    // or not is known before the search starts, so it is said before it does.
+    IndexSearchTask::TextEmbedder embed = m_textEmbedder;
+    QString revision = m_embedderRevision;
+    float threshold = m_embedderThreshold;
+    if (shows && !embed) {
+        const ModelStore store(ModelStore::defaultDirectory());
+        const std::optional<InstalledModel> model
+            = visionModule::isAvailable() ? store.forRole(modelManifest::imageSearchRole()) : std::nullopt;
+        if (!model) {
+            setStatusText(QStringLiteral("Searching by what an image shows needs the image-search model, which "
+                                         "is not installed — the scan dialog offers it"));
+            return;
+        }
+        revision = model->entry.revision;
+        threshold = static_cast<float>(model->entry.parameters.value(QStringLiteral("threshold")).toDouble());
+        // Held while the search has it, so the indexes tab cannot take the files
+        // away from under a session that has them open.
+        auto hold = std::make_shared<ModelStore::Hold>(store.hold(revision));
+        embed = [model = *model, hold](const QString& description, QList<float>* vector, QString* errorOut) {
+            std::unique_ptr<VisionSession> session = visionModule::open(model, 1, errorOut);
+            return session && session->embedText(description, vector, errorOut);
+        };
+    }
+
     notePlan(query, SearchSource::Index);
-    startIndexSearch(query, done);
+    startIndexSearch(query, done, shows ? ImageLikeSearch { std::move(embed), revision, threshold } : ImageLikeSearch {});
 }
 
-void LiveSearchController::startIndexSearch(const SearchQuery& query, const QString& doneFormat)
+void LiveSearchController::startIndexSearch(const SearchQuery& query, const QString& doneFormat, ImageLikeSearch imageLike)
 {
     auto* indexTask = new IndexSearchTask(m_services.index, query);
+    const bool byImage = static_cast<bool>(imageLike.embed);
+    if (byImage)
+        indexTask->setImageLike(std::move(imageLike.embed), imageLike.revision, imageLike.threshold);
     // What a row cannot say about a file, read from the file. Only reached by
     // hits that survived everything the database could state.
     if (planSearch(query, SearchSource::Index).needsFile() && m_services.vfs) {
@@ -1286,25 +1344,32 @@ void LiveSearchController::startIndexSearch(const SearchQuery& query, const QStr
         if (m_indexTask == indexTask)
             m_results->setEntries(hits);
     });
-    // `text:` -- best match first, and the words that matched under each row,
-    // where content: puts its line. A snippet has no line number, which is how
-    // the row knows to print none. See MOLE-480.
-    connect(indexTask, &IndexSearchTask::snippetsReady, this,
-        [this, indexTask](const QStringList& uris, const QStringList& snippets) {
+    // `text:` and `shows:` -- best first, and under each row the words that
+    // matched and how alike the image is, where content: puts its line. Neither
+    // has a line number, which is how the row knows to print none. The
+    // similarity is a plain percentage of the cosine, so a weak match looks
+    // weak. See MOLE-480 and MOLE-481.
+    connect(indexTask, &IndexSearchTask::rankingReady, this,
+        [this, indexTask](const QStringList& uris, const QStringList& snippets, const QList<float>& similarities) {
             if (m_indexTask != indexTask)
                 return;
             QHash<QString, int> ranking;
             for (qsizetype i = 0; i < uris.size(); ++i) {
                 ranking.insert(uris.at(i), static_cast<int>(i));
+                QStringList parts;
+                if (i < similarities.size())
+                    parts.append(QStringLiteral("%1% alike").arg(qRound(similarities.at(i) * 100)));
+                if (!snippets.value(i).isEmpty())
+                    parts.append(snippets.value(i));
                 ContentMatch match;
-                match.line = snippets.value(i);
+                match.line = parts.join(QStringLiteral(" · "));
                 match.lineNumber = 0;
                 match.length = 0;
                 m_results->setContentMatch(uris.at(i), match);
             }
             m_results->setRanking(std::move(ranking));
         });
-    connect(indexTask, &Task::finished, this, [this, indexTask, doneFormat] {
+    connect(indexTask, &Task::finished, this, [this, indexTask, doneFormat, byImage] {
         if (m_indexTask != indexTask)
             return;
         setRunning(false);
@@ -1313,9 +1378,25 @@ void LiveSearchController::startIndexSearch(const SearchQuery& query, const QStr
         // list that reads as complete is the one outcome SearchQuery.h forbids.
         // See MOLE-371.
         m_truncated = indexTask->truncated();
-        setStatusText(indexTask->state() == Task::State::Failed
-                ? indexTask->error().message
-                : doneFormat.arg(QLocale().toString(m_results->totalCount())));
+        QString status = indexTask->state() == Task::State::Failed
+            ? indexTask->error().message
+            : doneFormat.arg(QLocale().toString(m_results->totalCount()));
+        if (byImage && indexTask->state() != Task::State::Failed) {
+            // An empty answer is said, rather than the least bad images shown
+            // as if they were answers -- the threshold already kept them out.
+            if (m_results->totalCount() == 0)
+                status = QStringLiteral("Nothing looked enough like that");
+            // Another model's vectors are in another space and were not
+            // compared; how many is said, and what brings them back.
+            if (const qint64 other = indexTask->otherRevision(); other > 0) {
+                status += other == 1
+                    ? QStringLiteral(" — 1 image described by another model was skipped; a rescan describes it again")
+                    : QStringLiteral(" — %1 images described by another model were skipped; a rescan describes "
+                                     "them again")
+                          .arg(QLocale().toString(other));
+            }
+        }
+        setStatusText(status);
         m_indexTask.clear();
     });
 
@@ -1396,8 +1477,8 @@ void LiveSearchController::start()
 
     // Words read from an image are only in the index, so the walk is never the
     // engine for them -- a walk would answer "nothing" for images nobody read.
-    if (!m_imageText.trimmed().isEmpty()) {
-        startImageTextSearch(std::move(query));
+    if (!m_imageText.trimmed().isEmpty() || !m_imageLike.trimmed().isEmpty()) {
+        startIndexOnlySearch(std::move(query));
         return;
     }
 
@@ -1617,6 +1698,7 @@ QVariantMap LiveSearchController::saveState() const
         { QStringLiteral("excluded"), m_excluded },
         { QStringLiteral("contentText"), m_contentText },
         { QStringLiteral("imageText"), m_imageText },
+        { QStringLiteral("imageLike"), m_imageLike },
         { QStringLiteral("contentRegex"), m_contentRegex },
         { QStringLiteral("searchBinary"), m_searchBinary },
         { QStringLiteral("factCriteria"), m_factCriteria },
@@ -1660,6 +1742,7 @@ void LiveSearchController::restoreState(const QVariantMap& state)
     setExcluded(state.value(QStringLiteral("excluded")).toString());
     setContentText(state.value(QStringLiteral("contentText")).toString());
     setImageText(state.value(QStringLiteral("imageText")).toString());
+    setImageLike(state.value(QStringLiteral("imageLike")).toString());
     setContentRegex(state.value(QStringLiteral("contentRegex"), false).toBool());
     setSearchBinary(state.value(QStringLiteral("searchBinary"), false).toBool());
     setFactCriteria(state.value(QStringLiteral("factCriteria")).toMap());

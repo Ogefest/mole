@@ -338,6 +338,13 @@ the engine.
   second an image for text; 755 MB and about a tenth of a second an image for
   image search, on four threads.
 - MOLE-481 brute-forces 768-dimensional half-precision vectors. That is 1,536
-  bytes an image, so 150 MB for 100,000 images.
+  bytes an image, so 150 MB for 100,000 images. **Measured on 2026-12-10**: 100,000
+  of them read out of the index and scored on one core of an i7-12700K in 0.49 s,
+  the 500 best kept (`tst_ImageLike`, with `MOLE_MEASURE_IMAGE_SEARCH=1`, on a
+  release build). The line past which a vector index such as sqlite-vec would be
+  worth its cost was two seconds; that is about 400,000 images on this machine.
+  The first measurement was 10.5 s for 10,000, because the join to each file
+  walked its volume; MOLE-484 fixed that, and without it no vector index would
+  have helped.
 - The model halves are downloaded from Hugging Face at pinned commits. Moving a
   model is a commit to the manifest (ADR to come with MOLE-475), not a release.

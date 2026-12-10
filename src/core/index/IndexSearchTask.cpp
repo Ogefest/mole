@@ -27,6 +27,13 @@ void IndexSearchTask::setSearchIo(SearchIo io)
     m_io = std::move(io);
 }
 
+void IndexSearchTask::setImageLike(TextEmbedder embed, QString revision, float threshold)
+{
+    m_embed = std::move(embed);
+    m_revision = std::move(revision);
+    m_threshold = threshold;
+}
+
 void IndexSearchTask::run()
 {
     if (!m_index) {
@@ -41,7 +48,35 @@ void IndexSearchTask::run()
     // down. See MOLE-376.
     m_io.cancelled = [this] { return isCancelRequested(); };
 
-    Result<QList<IndexSearchHit>> hits = m_index->search(m_query);
+    // `shows:`: the description embedded once, here rather than on the thread
+    // that draws, since a model takes tens of milliseconds to answer.
+    std::optional<ImageLikeScoring> scoring;
+    for (const SearchPredicate& predicate : m_query.predicates) {
+        if (predicate.field != SearchPredicate::Field::ImageLike || scoring)
+            continue;
+        if (!m_embed) {
+            fail(VfsError::make(VfsError::NotSupported,
+                QStringLiteral("Searching by what an image shows needs the image-search model")));
+            return;
+        }
+        scoring.emplace();
+        QString why;
+        if (!m_embed(predicate.text, &scoring->vector, &why) || scoring->vector.isEmpty()) {
+            fail(VfsError::make(VfsError::IoError, QStringLiteral("Could not read the description: %1").arg(why)));
+            return;
+        }
+        scoring->revision = m_revision;
+        scoring->threshold = m_threshold;
+        scoring->cancelled = [this] { return isCancelRequested(); };
+    }
+
+    Result<QList<IndexSearchHit>> hits = m_index->search(m_query, scoring ? &*scoring : nullptr);
+    if (scoring) {
+        m_vectorsRead = scoring->vectorsRead;
+        m_otherRevision = scoring->otherRevision;
+        if (scoring->wasCancelled)
+            return;
+    }
     if (!hits.ok()) {
         fail(hits.error());
         return;
@@ -56,6 +91,7 @@ void IndexSearchTask::run()
     const SearchPlan plan = planSearch(m_query, SearchSource::Index);
     QStringList rankedUris;
     QStringList snippets;
+    QList<float> similarities;
     FileEntryList entries;
     entries.reserve(hits.value().size());
     for (const IndexSearchHit& hit : hits.value()) {
@@ -74,9 +110,11 @@ void IndexSearchTask::run()
         if (!plan.matches(entry, m_io))
             continue;
         entries.append(entry);
-        if (!hit.snippet.isEmpty() || hit.rank != 0) {
+        if (scoring || !hit.snippet.isEmpty() || hit.rank != 0) {
             rankedUris.append(hit.uri);
             snippets.append(hit.snippet);
+            if (scoring)
+                similarities.append(hit.similarity);
         }
     }
 
@@ -86,12 +124,12 @@ void IndexSearchTask::run()
     // rows and not from the entries, because the criteria applied above are
     // exactly what makes the two counts differ.
     const int allowed = m_query.effectiveLimit();
-    m_truncated = hits.value().size() >= allowed;
+    m_truncated = scoring ? hits.value().size() >= scoring->keep : hits.value().size() >= allowed;
 
     m_hitCount = static_cast<int>(entries.size());
     emit resultsReady(entries);
     if (!rankedUris.isEmpty())
-        emit snippetsReady(rankedUris, snippets);
+        emit rankingReady(rankedUris, snippets, similarities);
 
     setProgress(100);
     setStatusText(m_truncated

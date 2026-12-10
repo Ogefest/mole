@@ -4,6 +4,7 @@
 #include "core/index/IndexDatabase.h"
 #include "core/index/ScanTask.h"
 #include "core/tasks/TaskManager.h"
+#include "core/search/SearchQuery.h"
 #include "core/vfs/backends/LocalFileSystem.h"
 #include "core/vision/ModelManifest.h"
 #include "core/vision/ModelStore.h"
@@ -99,6 +100,7 @@ class TestImageScan : public QObject
 private slots:
     void initTestCase();
     void aScanWithBothOptionsDescribesEveryImageAndNothingElse();
+    void thePhotographsAnswerTheirDescriptionsThroughTheIndex();
 
 private:
     QTemporaryDir m_models;
@@ -182,6 +184,74 @@ void TestImageScan::aScanWithBothOptionsDescribesEveryImageAndNothingElse()
     // While the scan ran, the models were held: none could be removed under it.
     // Afterwards they are free again.
     QVERIFY(!ModelStore(m_models.path()).isHeld(QStringLiteral("ppocr-tiny-1")));
+}
+
+void TestImageScan::thePhotographsAnswerTheirDescriptionsThroughTheIndex()
+{
+    // MOLE-481's end to end: the photographs scanned with the real image-search
+    // model, and each description in Polish, English and German asked through
+    // IndexDatabase::search() -- the path `shows:` takes -- with the model's own
+    // threshold. ADR-0108 records recall@5 100% and recall@1 at least 96%.
+    const QString directory = qEnvironmentVariable("MOLE_TEST_MODELS");
+    if (directory.isEmpty())
+        QSKIP("MOLE_TEST_MODELS names no directory of installed models");
+    if (!visionModule::isAvailable())
+        QSKIP("this build has no vision module");
+    const std::optional<InstalledModel> model = ModelStore(directory).forRole(modelManifest::imageSearchRole());
+    QVERIFY(model);
+
+    const QDir photos(QStringLiteral(MOLE_SOURCE_ROOT "/tests/data/vision/photos"));
+    QFile queriesFile(photos.filePath(QStringLiteral("queries.json")));
+    QVERIFY(queriesFile.open(QIODevice::ReadOnly));
+    const QJsonObject queries = QJsonDocument::fromJson(queriesFile.readAll()).object();
+
+    QTemporaryDir indexDir;
+    IndexDatabase index(QDir(indexDir.path()).filePath(QStringLiteral("index.sqlite")));
+    QVERIFY(index.open().ok());
+    TaskManager tasks;
+    const VfsUri root = VfsUri::fromLocalPath(photos.absolutePath());
+    auto fs = std::make_shared<LocalFileSystem>();
+    auto* task = new ScanTask(fs, root, QStringLiteral("photos"), &index);
+    ScanOptions options;
+    options.imageSearch = true;
+    qputenv("MOLE_MODELS_PATH", directory.toLocal8Bit());
+    applyScanOptions(*task, options, PluginServices {}, fs, root);
+    tasks.submit(task);
+    QVERIFY(waitForTask(task, 300000));
+    qputenv("MOLE_MODELS_PATH", m_models.path().toLocal8Bit());
+    QCOMPARE(task->state(), Task::State::Succeeded);
+    QCOMPARE(task->imagesDescribed(), queries.size());
+
+    QString error;
+    std::unique_ptr<VisionSession> session = visionModule::open(*model, 4, &error);
+    QVERIFY2(session, qPrintable(error));
+    const float threshold = static_cast<float>(model->entry.parameters.value(QStringLiteral("threshold")).toDouble());
+    for (const QString language : { QStringLiteral("pl"), QStringLiteral("en"), QStringLiteral("de") }) {
+        int first = 0;
+        int five = 0;
+        for (const QString& name : queries.keys()) {
+            SearchQuery query;
+            query.addIfSet(SearchPredicate::imageLike(queries.value(name).toObject().value(language).toString()));
+            ImageLikeScoring scoring;
+            QVERIFY2(session->embedText(query.predicates.first().text, &scoring.vector, &error), qPrintable(error));
+            scoring.revision = model->entry.revision;
+            scoring.threshold = threshold;
+            const Result<QList<IndexSearchHit>> hits = index.search(query, &scoring);
+            QVERIFY(hits.ok());
+            QCOMPARE(scoring.otherRevision, 0);
+            const QString wanted = name + QStringLiteral(".jpg");
+            for (int rank = 0; rank < hits.value().size() && rank < 5; ++rank) {
+                if (hits.value().at(rank).name == wanted) {
+                    first += rank == 0;
+                    ++five;
+                }
+            }
+        }
+        qInfo("%s through the index: recall@1 %d/%d, recall@5 %d/%d", qPrintable(language), first,
+            int(queries.size()), five, int(queries.size()));
+        QCOMPARE(five, int(queries.size()));
+        QVERIFY(first * 100 >= 96 * queries.size());
+    }
 }
 
 MOLE_TEST_MAIN(TestImageScan)
