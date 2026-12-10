@@ -14,7 +14,6 @@ scripts write out step for step, so that what is measured is what ships.
 | Script | Answers |
 |---|---|
 | `measure_ocr.py` | Character error rate, words found and time per image for a detection and recognition pair, on `tests/data/vision/text`. `--boxes axis` measures axis-aligned rectangles instead of oriented ones. |
-| `measure_tesseract.py` | The same scores for Tesseract, the yardstick. Needs `tesseract` with the `pol` and `eng` data on the `PATH`. |
 | `measure_embedding.py` | recall@1 and recall@5 per language, time per image and per query, and the similarity of matching, other and unrelated pairs, on `tests/data/vision/photos`. It also gives the threshold that keeps 95% of real matches. |
 | `check_gemma_tokenizer.py` | Whether the in-tree SentencePiece BPE (from `tokenizer.model` alone) gives the same ids as Hugging Face's `tokenizers`. |
 

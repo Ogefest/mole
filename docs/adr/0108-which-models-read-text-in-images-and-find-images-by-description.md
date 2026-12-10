@@ -311,15 +311,14 @@ rectangles from moments cost nothing measurable over axis-aligned boxes and turn
 "tilted text is unreadable" into "tilted text up to 30° is read as well as
 straight". A phone photograph of a page is always a few degrees off.
 
-**Why Tesseract was only a yardstick.** It is a second engine, and it would be
-either a system package or a three-platform build. ONNX Runtime runs both halves
-of this epic. **The yardstick has not been run yet.** The measuring machine had
-no Tesseract, and installing a system package was left to the author.
-`scripts/vision/measure_tesseract.py` runs it over the same fixtures with the
-same scores, and MOLE-473 stays open until its row is added below the OCR table.
-Nothing above depends on it. A clearly better Tesseract reading of Polish would
-be a reason to tell the author before the rest is built, not a reason to change
-the engine.
+**Why Tesseract was only a yardstick, and why it was never run.** It is a second
+engine, and it would be either a system package or a three-platform build. ONNX
+Runtime runs both halves of this epic. The yardstick was meant to warn the author
+early if PaddleOCR read Polish clearly worse than Tesseract does. **On 2026-12-10
+the author dropped it**: the decision above does not depend on it, the fixtures
+are read at 0.21% CER, and a comparison with an engine Mole will not ship
+answers nothing that is still open. The script that would have run it was
+removed with that decision.
 
 ## Consequences
 
