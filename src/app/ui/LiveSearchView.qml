@@ -379,7 +379,13 @@ Item {
             keyboardOn: "none"
         }
 
-        onOpened: scanPath.forceActiveFocus()
+        // The list of models is asked for here, when somebody is looking at the
+        // question, and at no other time. See ADR-0110.
+        onOpened: {
+            scanPath.forceActiveFocus()
+            if (controller)
+                controller.refreshModels()
+        }
 
         // What was typed, as a uri. A bare path is a local one, and every
         // control in here has to agree about that -- the picker asking what a
@@ -439,14 +445,44 @@ Item {
                 checked: controller ? controller.scanReadsMetadata : false
                 onToggled: if (controller) controller.scanReadsMetadata = checked
             }
+            // Reading images, the same way: off unless chosen, and what it costs
+            // said under each tick before anything runs. See MOLE-479.
+            ImageScanOption {
+                Layout.fillWidth: true
+                controller: view.controller
+                role: "image-text"
+                namePrefix: "scanImageText"
+                text: "Also read the text in images"
+                folderUri: scanDialog.scanUri()
+                checked: controller ? controller.scanReadsImageText : false
+                onToggled: function(on) { if (controller) controller.scanReadsImageText = on }
+            }
+            ImageScanOption {
+                Layout.fillWidth: true
+                controller: view.controller
+                role: "image-search"
+                namePrefix: "scanImageSearch"
+                text: "Also make images searchable by what they show"
+                folderUri: scanDialog.scanUri()
+                checked: controller ? controller.scanDescribesImages : false
+                onToggled: function(on) { if (controller) controller.scanDescribesImages = on }
+            }
             // A re-scan keeps what has not changed, which is the difference
             // between minutes and hours on the trees this exists for. The full
             // one is what somebody reaches for when they suspect the index.
+            // "Keep nothing" stopped being true when images could be read: a
+            // transcript or a description is kept for every file whose name, size
+            // and date have not changed, because throwing away an hour of reading
+            // because somebody suspected the file list is the wrong trade.
             CheckBox {
                 objectName: "fullRescanToggle"
                 id: fullRescan
-                text: "Full rescan — walk everything, keep nothing"
+                text: "Full rescan — walk every folder again"
                 font.pixelSize: App.secondaryTextSize
+                ToolTip.visible: hovered
+                ToolTip.text: "Every folder is listed afresh and nothing is taken from the last scan's list. "
+                              + "Text read from images and what they were found to show are still kept for "
+                              + "every file whose name, size and date are unchanged, so those are not read again."
             }
             // How often, and *whether* -- the same picker the report tab puts a
             // scan on a clock with, and the same words. It was a checkbox that

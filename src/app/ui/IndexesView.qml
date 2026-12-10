@@ -184,6 +184,20 @@ Item {
                             wrapMode: Text.WordWrap
                         }
 
+                        // What it holds of its images: how many were read for
+                        // their text and how many described, or that a scan asked
+                        // and had no model to do it with. Nothing for a volume
+                        // never asked. See MOLE-479.
+                        Label {
+                            objectName: "indexImagesText"
+                            Layout.fillWidth: true
+                            visible: (modelData.imagesText || "").length > 0
+                            text: modelData.imagesText || ""
+                            color: App.colour.textMuted
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+
                         // What can be done to it, on the row rather than in a
                         // menu somewhere: re-indexing a tree used to mean typing
                         // its path back into the index dialog from memory.
@@ -302,6 +316,59 @@ Item {
                 // action means there is one route, and the test that walks the action
                 // registry covers this button without knowing it exists. See MOLE-259.
                 onClicked: App.triggerAction("mole.tools.automation")
+            }
+        }
+
+        // The models that read images, below the volumes: each with what it is
+        // for, what it occupies, and a way to take it off the disk. A model the
+        // list no longer offers is marked and keeps working. See MOLE-479.
+        ColumnLayout {
+            objectName: "installedModels"
+            Layout.fillWidth: true
+            visible: controller && controller.models.length > 0
+            spacing: 4
+
+            Label {
+                text: "Models for reading images"
+                font.bold: true
+                font.pixelSize: App.secondaryTextSize
+            }
+
+            Repeater {
+                model: controller ? controller.models : []
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Label {
+                        objectName: "installedModel"
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 11
+                        color: App.colour.textMuted
+                        text: modelData.title + " — " + modelData.roleText + " · " + modelData.sizeText
+                              + " · " + modelData.licence + (modelData.retired ? " · no longer offered" : "")
+                    }
+                    Button {
+                        objectName: "removeModelButton"
+                        text: "Remove"
+                        flat: true
+                        font.pixelSize: App.smallTextSize
+                        onClicked: modelProblem.text = controller ? controller.removeModel(modelData.revision) : ""
+                    }
+                }
+            }
+
+            // Why a model could not be removed: a scan is using it.
+            Label {
+                id: modelProblem
+                objectName: "removeModelProblem"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                wrapMode: Text.WordWrap
+                color: App.colour.warn
+                font.pixelSize: 11
             }
         }
     }

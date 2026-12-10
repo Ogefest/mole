@@ -18,6 +18,8 @@
 
 namespace mole {
 
+class ImageModels;
+
 class IndexSearchTask;
 
 /// The search.
@@ -97,6 +99,19 @@ class LiveSearchController final : public FeatureController
     /// is a choice made per scan with the number of files in front of it.
     Q_PROPERTY(
         bool scanReadsMetadata READ scanReadsMetadata WRITE setScanReadsMetadata NOTIFY criteriaChanged)
+    /// Whether a scan also reads the text in images, and whether it describes
+    /// what they show. Off by default, the cost and the model said before the
+    /// scan starts. See MOLE-479.
+    Q_PROPERTY(bool scanReadsImageText READ scanReadsImageText WRITE setScanReadsImageText NOTIFY criteriaChanged)
+    Q_PROPERTY(
+        bool scanDescribesImages READ scanDescribesImages WRITE setScanDescribesImages NOTIFY criteriaChanged)
+    /// Whether this build can read images at all; when it cannot, the two ticks
+    /// are shown disabled with the reason rather than hidden.
+    Q_PROPERTY(bool visionAvailable READ visionAvailable CONSTANT)
+    Q_PROPERTY(QString visionUnavailableReason READ visionUnavailableReason CONSTANT)
+    /// Moves whenever a model is installed, removed, offered or downloading, so a
+    /// binding on imageScanLine() is asked again.
+    Q_PROPERTY(int modelsRevision READ modelsRevision NOTIFY modelsChanged)
     /// True while the search is one that opens files, so the form can say what
     /// it is about to cost before it starts rather than after.
     Q_PROPERTY(bool readsFileContents READ readsFileContents NOTIFY criteriaChanged)
@@ -178,6 +193,37 @@ public:
     void setScanReadsMetadata(bool read);
     bool scanOpensArchives() const { return m_scanOpensArchives; }
     void setScanOpensArchives(bool open);
+    bool scanReadsImageText() const { return m_scanReadsImageText; }
+    void setScanReadsImageText(bool read);
+    bool scanDescribesImages() const { return m_scanDescribesImages; }
+    void setScanDescribesImages(bool describe);
+    bool visionAvailable() const;
+    QString visionUnavailableReason() const;
+    int modelsRevision() const { return m_modelsRevision; }
+
+    /// What the scan dialog says under one of the two ticks, for `role`
+    /// (`image-text` or `image-search`) and the folder about to be scanned:
+    ///
+    ///   cost         "About 2,268 images · roughly 8–20 minutes the first time,
+    ///                 seconds after that · the index grows by about 5 MB"
+    ///   model        "Needs a model: <title>, 13 MB, Apache-2.0", or empty when
+    ///                one is installed, or what is wrong with the list
+    ///   licenceUrl   where the licence can be read
+    ///   canDownload  a Download button belongs beside the line
+    ///   downloading  "Downloading: 45%", or empty
+    Q_INVOKABLE QVariantMap imageScanLine(const QString& role, const QString& folderUri) const;
+    /// Asks for the list of models -- called when the scan dialog opens, and at
+    /// no other time.
+    Q_INVOKABLE void refreshModels();
+    /// Starts downloading the model offered for `role`. The button is the
+    /// consent: nothing downloads because a box was ticked.
+    Q_INVOKABLE bool downloadModel(const QString& role);
+    /// Opens the licence of the model offered for `role`. The address is the
+    /// manifest's own field, opened verbatim and never assembled in QML -- the
+    /// rule the release page follows.
+    Q_INVOKABLE bool openModelLicence(const QString& role);
+    /// The helper behind the four calls above, for the tests.
+    ImageModels* imageModels() const { return m_models; }
 
     QString queryLine() const { return m_queryLine; }
     void setQueryLine(const QString& text);
@@ -289,6 +335,7 @@ signals:
     void rootUriChanged();
     void queryTextChanged();
     void criteriaChanged();
+    void modelsChanged();
     void runningChanged();
     void statusChanged();
     void scopeChanged();
@@ -371,6 +418,10 @@ private:
     bool m_searchBinary = false;
     bool m_scanReadsMetadata = ScanOptions::dialogDefaults().metadata;
     bool m_scanOpensArchives = ScanOptions::dialogDefaults().archives;
+    bool m_scanReadsImageText = ScanOptions::dialogDefaults().imageText;
+    bool m_scanDescribesImages = ScanOptions::dialogDefaults().imageSearch;
+    ImageModels* m_models = nullptr;
+    int m_modelsRevision = 0;
     QVariantMap m_factCriteria;
     QString m_blockedReason;
     QString m_queryLine;

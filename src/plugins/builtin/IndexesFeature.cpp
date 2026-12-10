@@ -1,5 +1,10 @@
 #include "plugins/builtin/IndexesFeature.h"
 
+#include "plugins/builtin/ImageModels.h"
+
+#include "core/text/SizeWords.h"
+#include "core/vision/ModelManifest.h"
+
 #include "plugins/builtin/IndexScanJob.h"
 #include "sdk/ScanReaders.h"
 #include "ui/TimeWords.h"
@@ -41,6 +46,33 @@ namespace {
         return parts.join(QStringLiteral(", "));
     }
 
+    /// What a volume holds of its images, or nothing when its scans were never
+    /// asked about them -- including a volume from before they could be. A scan
+    /// that was asked and had no model to do it with says so, because an empty
+    /// answer there would read as "no text in these images". See MOLE-479.
+    QString imagesInWords(const IndexVolume& volume)
+    {
+        if (!volume.imageOptionsKnown || !volume.scan)
+            return {};
+        const QLocale locale;
+        QStringList parts;
+        if (volume.scan->imageText)
+            parts.append(QStringLiteral("text read from %1 images").arg(locale.toString(volume.transcripts)));
+        else if (volume.imageTextSkipped)
+            parts.append(QStringLiteral("text in images not read: no model was installed"));
+        if (volume.scan->imageSearch)
+            parts.append(QStringLiteral("%1 images searchable by what they show").arg(locale.toString(volume.descriptions)));
+        else if (volume.imageSearchSkipped)
+            parts.append(QStringLiteral("images not described: no model was installed"));
+        return parts.join(QStringLiteral(" · "));
+    }
+
+    QString roleInWords(const QString& role)
+    {
+        return role == modelManifest::imageTextRole() ? QStringLiteral("reads the text in images")
+                                                      : QStringLiteral("finds images by what they show");
+    }
+
     /// The bit of a uri worth reading. A column of identical prefixes tells
     /// nobody which tree is which.
     QString shortLabel(const QString& rootUri)
@@ -56,6 +88,8 @@ IndexesController::IndexesController(PluginServices services, QObject* parent)
     : FeatureController(QStringLiteral("Indexes"), parent)
     , m_services(services)
 {
+    m_models = new ImageModels(m_services, this);
+    connect(m_models, &ImageModels::changed, this, &IndexesController::modelsChanged);
     // A scan that finishes anywhere -- a search tab, the folder menu, the
     // nightly rule -- shows up here without the tab being reopened.
     // Followed through the snapshot and not through indexUpdated directly: the
@@ -111,6 +145,10 @@ ScanOptions IndexesController::optionsFor(const IndexVolume& volume, bool full) 
     // poorer one. A volume from before the options were recorded gets what the
     // index dialog opens on, which is the honest guess and is said in the tab.
     ScanOptions options = volume.scan.value_or(ScanOptions::dialogDefaults());
+    // What it was asked for, which for the images is more than what it did when
+    // there was no model: a rescan after the model has arrived reads them.
+    options.imageText = options.imageText || volume.imageTextSkipped;
+    options.imageSearch = options.imageSearch || volume.imageSearchSkipped;
     // Nothing kept and everything walked, which is what "full" means here and in
     // the dialog.
     options.incremental = !full;
@@ -278,6 +316,32 @@ std::optional<ScheduleRule> IndexesController::ruleFor(const QString& rootUri) c
     return std::nullopt;
 }
 
+QVariantList IndexesController::models() const
+{
+    QVariantList out;
+    for (const InstalledModel& model : m_models->installedModels()) {
+        // Offered or not by the copy of the list in force; a model the list has
+        // retired keeps working and is only marked.
+        const std::optional<ModelEntry> offered = m_models->offered(model.entry.role);
+        const bool retired = m_models->hasCatalogue() && (!offered || offered->revision != model.entry.revision);
+        out.append(QVariantMap {
+            { QStringLiteral("revision"), model.entry.revision },
+            { QStringLiteral("title"), model.entry.title },
+            { QStringLiteral("roleText"), roleInWords(model.entry.role) },
+            { QStringLiteral("sizeText"), sizeInWords(model.sizeOnDisk) },
+            { QStringLiteral("licence"), model.entry.licence },
+            { QStringLiteral("retired"), retired },
+        });
+    }
+    return out;
+}
+
+QString IndexesController::removeModel(const QString& revision)
+{
+    const Result<void> removed = m_models->remove(revision);
+    return removed.ok() ? QString() : removed.error().message;
+}
+
 QVariantList IndexesController::volumes() const
 {
     QVariantList out;
@@ -314,6 +378,7 @@ QVariantList IndexesController::volumes() const
             { QStringLiteral("kindKnown"), volume.scan.has_value() },
             { QStringLiteral("hasMetadata"), volume.scan && volume.scan->metadata },
             { QStringLiteral("hasArchives"), volume.scan && volume.scan->archives },
+            { QStringLiteral("imagesText"), imagesInWords(volume) },
             { QStringLiteral("running"), running != nullptr },
             // What it has covered so far, which is the scan's own line: a count
             // of entries, what it kept, and what it could not read.

@@ -13,6 +13,8 @@ add_library(mole_builtin STATIC
     builtin/AnalysisFeature.cpp
     builtin/AnalysisJob.h
     builtin/AnalysisJob.cpp
+    builtin/ImageModels.h
+    builtin/ImageModels.cpp
     builtin/IndexScanJob.h
     builtin/IndexScanJob.cpp
     builtin/AutomationFeature.h

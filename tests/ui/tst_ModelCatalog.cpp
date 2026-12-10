@@ -93,6 +93,7 @@ private slots:
     void withNoCopyAndNoNetworkNothingIsOfferedAndNothingIsSaid();
     void theRequestSaysNothingAboutTheMachine();
     void theListCanBePointedSomewhereElseFromTheEnvironment();
+    void readmeStatesWhatLeavesTheMachine();
 
 private:
     std::unique_ptr<ModelCatalog> catalogueAgainst(const ScriptedHttpServer& server) const;
@@ -312,6 +313,22 @@ void TestModelCatalog::theListCanBePointedSomewhereElseFromTheEnvironment()
     // binary carries.
     QCOMPARE(ModelCatalog::defaultManifestUrl().toString(),
         QStringLiteral("https://raw.githubusercontent.com/Ogefest/mole/main/models.json"));
+}
+
+/// The README is where somebody decides whether they are comfortable with a
+/// request made on their behalf, so the address and the headers it promises are
+/// held to the ones this class sends -- as tst_UpdateCheck holds the version
+/// check's. See MOLE-479.
+void TestModelCatalog::readmeStatesWhatLeavesTheMachine()
+{
+    QFile readme(QStringLiteral(MOLE_SOURCE_ROOT "/README.md"));
+    QVERIFY2(readme.open(QIODevice::ReadOnly), qPrintable(readme.fileName()));
+    const QString said = QString::fromUtf8(readme.readAll()).simplified();
+    const QString url = ModelCatalog::defaultManifestUrl().toString();
+    QVERIFY2(said.contains(url), qPrintable(QStringLiteral("README.md does not state %1").arg(url)));
+    QVERIFY(said.contains(QLatin1String("User-Agent: Mole")));
+    QVERIFY(said.contains(QLatin1String("Accept-Language: en")));
+    QVERIFY(said.contains(QLatin1String("SHA-256")));
 }
 
 MOLE_TEST_MAIN(TestModelCatalog)

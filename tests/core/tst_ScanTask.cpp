@@ -1057,6 +1057,10 @@ void TestScanTask::withNoModelTheScanCompletesSaysWhatItSkippedAndRecordsIt()
     QVERIFY(volume.imageOptionsKnown);
     QVERIFY(volume.scan->imageText);
     QVERIFY2(!volume.scan->imageSearch, "a volume must not claim descriptions nothing wrote");
+    // And it remembers it was asked, so the indexes tab can say why and a rescan
+    // asks again.
+    QVERIFY(volume.imageSearchSkipped);
+    QVERIFY(!volume.imageTextSkipped);
 
     // And a build with no reader at all says so, and records neither.
     ScanTask* bare = scanImages(readingImages(), nullptr);

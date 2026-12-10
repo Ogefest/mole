@@ -1,7 +1,9 @@
 #include "plugins/builtin/SearchFeatures.h"
 
+#include "plugins/builtin/ImageModels.h"
 #include "plugins/builtin/IndexScanJob.h"
 #include "sdk/ScanReaders.h"
+#include "ui/ModelDownloadTask.h"
 #include "ui/TimeWords.h"
 #include "ui/models/FileListModel.h"
 
@@ -16,8 +18,11 @@
 #include "core/text/SizeWords.h"
 #include "core/vfs/PathWords.h"
 #include "core/vfs/VfsManager.h"
+#include "core/vision/ModelManifest.h"
 
+#include <QDesktopServices>
 #include <QIODevice>
+#include <QJsonArray>
 #include <QLocale>
 #include <QRegularExpression>
 #include <QUrl>
@@ -46,7 +51,132 @@ LiveSearchController::LiveSearchController(PluginServices services, QString root
         if (m_services.indexSummary)
             connect(m_services.indexSummary, &IndexSummary::changed, this, [this] { refreshVolumes(); });
 
+    m_models = new ImageModels(m_services, this);
+    connect(m_models, &ImageModels::changed, this, [this] {
+        ++m_modelsRevision;
+        emit modelsChanged();
+    });
+
     refreshVolumes();
+}
+
+bool LiveSearchController::visionAvailable() const
+{
+    return ImageModels::visionAvailable();
+}
+
+QString LiveSearchController::visionUnavailableReason() const
+{
+    return ImageModels::visionUnavailableReason();
+}
+
+void LiveSearchController::refreshModels()
+{
+    m_models->refresh();
+}
+
+bool LiveSearchController::downloadModel(const QString& role)
+{
+    return m_models->download(role);
+}
+
+bool LiveSearchController::openModelLicence(const QString& role)
+{
+    const std::optional<ModelEntry> offered = m_models->offered(role);
+    if (!offered || offered->licenceUrl.scheme() != QLatin1String("https"))
+        return false;
+    return QDesktopServices::openUrl(offered->licenceUrl);
+}
+
+namespace {
+
+    /// "8–20 minutes", "under a minute", "2–5 hours": a range a person can plan
+    /// around, from seconds.
+    QString durationRange(double low, double high)
+    {
+        if (high < 60)
+            return QStringLiteral("under a minute");
+        if (high < 3 * 3600) {
+            const qint64 a = std::max<qint64>(1, qint64(low / 60 + 0.5));
+            const qint64 b = std::max<qint64>(a, qint64(high / 60 + 0.5));
+            return a == b ? QStringLiteral("about %1 minutes").arg(a) : QStringLiteral("%1–%2 minutes").arg(a).arg(b);
+        }
+        const auto hours = [](double s) { return QLocale::c().toString(s / 3600, 'f', s < 36000 ? 1 : 0); };
+        return QStringLiteral("%1–%2 hours").arg(hours(low), hours(high));
+    }
+
+} // namespace
+
+QVariantMap LiveSearchController::imageScanLine(const QString& role, const QString& folderUri) const
+{
+    QVariantMap out;
+    const bool text = role == modelManifest::imageTextRole();
+    const std::optional<InstalledModel> installed = m_models->installed(role);
+    const std::optional<ModelEntry> offered = m_models->offered(role);
+    const QJsonObject parameters
+        = installed ? installed->entry.parameters : (offered ? offered->parameters : QJsonObject());
+
+    // How many images, if an index already knows: the folder is a volume's root.
+    qint64 images = -1;
+    if (m_services.indexSummary) {
+        for (const IndexVolume& volume : m_services.indexSummary->volumes()) {
+            if (volume.rootUri == folderUri)
+                images = volume.images;
+        }
+    }
+    // What a result costs the index: a transcript of a screenshot is a kilobyte
+    // or two (ADR-0109), a vector two bytes a dimension and a row.
+    const qint64 perImage = text ? 2000 : parameters.value(QStringLiteral("dimension")).toInt(768) * 2 + 100;
+    const QJsonArray seconds = parameters.value(QStringLiteral("secondsPerImage")).toArray();
+    QStringList cost;
+    if (images >= 0) {
+        cost.append(images == 1 ? QStringLiteral("About 1 image")
+                                : QStringLiteral("About %1 images").arg(QLocale().toString(images)));
+        if (seconds.size() == 2) {
+            cost.append(QStringLiteral("roughly %1 the first time, seconds after that")
+                            .arg(durationRange(images * seconds.at(0).toDouble(), images * seconds.at(1).toDouble())));
+        }
+        cost.append(QStringLiteral("the index grows by about %1").arg(sizeInWords(images * perImage)));
+    } else {
+        cost.append(QStringLiteral("Every image in the folder"));
+        if (seconds.size() == 2) {
+            cost.append(QStringLiteral("roughly %1–%2 s an image the first time, nothing after that")
+                            .arg(QLocale::c().toString(seconds.at(0).toDouble(), 'f', 2),
+                                QLocale::c().toString(seconds.at(1).toDouble(), 'f', 2)));
+        }
+        cost.append(QStringLiteral("the index grows by about %1 an image").arg(sizeInWords(perImage)));
+    }
+    out.insert(QStringLiteral("cost"), cost.join(QStringLiteral(" · ")));
+
+    QString model;
+    bool canDownload = false;
+    if (!installed) {
+        if (offered) {
+            model = QStringLiteral("Needs a model: %1, %2, %3")
+                        .arg(offered->title, sizeInWords(offered->totalSize()), offered->licence);
+            // A list the server has not confirmed for a while -- offline, or
+            // GitHub unreachable -- is still offered, and says how old it is.
+            const QDateTime checked = m_models->catalogueCheckedAt();
+            if (checked.isValid() && checked.secsTo(QDateTime::currentDateTime()) > 24 * 3600)
+                model += QStringLiteral(" · from a list checked %1").arg(ageInWords(checked));
+            out.insert(QStringLiteral("licenceUrl"), offered->licenceUrl.toString());
+            canDownload = true;
+        } else if (!m_models->hasCatalogue()) {
+            model = QStringLiteral("No model list could be fetched; check the connection");
+        } else {
+            model = QStringLiteral("No model is offered for this yet");
+        }
+    }
+    QString downloading;
+    if (ModelDownloadTask* task = m_models->downloading(role)) {
+        canDownload = false;
+        const int percent = task->bytesTotal() > 0 ? int(100 * task->bytesDone() / task->bytesTotal()) : 0;
+        downloading = QStringLiteral("Downloading: %1%").arg(percent);
+    }
+    out.insert(QStringLiteral("model"), model);
+    out.insert(QStringLiteral("canDownload"), canDownload);
+    out.insert(QStringLiteral("downloading"), downloading);
+    return out;
 }
 
 LiveSearchController::~LiveSearchController()
@@ -220,6 +350,8 @@ ScanOptions LiveSearchController::scanOptions(bool incremental) const
     options.incremental = incremental;
     options.metadata = m_scanReadsMetadata;
     options.archives = m_scanOpensArchives;
+    options.imageText = m_scanReadsImageText;
+    options.imageSearch = m_scanDescribesImages;
     return options;
 }
 
@@ -472,6 +604,8 @@ MOLE_SEARCH_SETTER(setContentRegex, m_contentRegex, bool)
 MOLE_SEARCH_SETTER(setSearchBinary, m_searchBinary, bool)
 MOLE_SEARCH_SETTER(setScanReadsMetadata, m_scanReadsMetadata, bool)
 MOLE_SEARCH_SETTER(setScanOpensArchives, m_scanOpensArchives, bool)
+MOLE_SEARCH_SETTER(setScanReadsImageText, m_scanReadsImageText, bool)
+MOLE_SEARCH_SETTER(setScanDescribesImages, m_scanDescribesImages, bool)
 
 #undef MOLE_SEARCH_SETTER
 
@@ -1367,6 +1501,8 @@ QVariantMap LiveSearchController::saveState() const
         { QStringLiteral("useIndex"), m_useIndex },
         { QStringLiteral("scanReadsMetadata"), m_scanReadsMetadata },
         { QStringLiteral("scanOpensArchives"), m_scanOpensArchives },
+        { QStringLiteral("scanReadsImageText"), m_scanReadsImageText },
+        { QStringLiteral("scanDescribesImages"), m_scanDescribesImages },
         { QStringLiteral("nameMode"), m_nameMode },
         { QStringLiteral("wholeWord"), m_wholeWord },
         { QStringLiteral("excludeName"), m_excludeName },
@@ -1456,6 +1592,10 @@ void LiveSearchController::restoreState(const QVariantMap& state)
         state.value(QStringLiteral("scanReadsMetadata"), ScanOptions::dialogDefaults().metadata).toBool());
     setScanOpensArchives(
         state.value(QStringLiteral("scanOpensArchives"), ScanOptions::dialogDefaults().archives).toBool());
+    setScanReadsImageText(
+        state.value(QStringLiteral("scanReadsImageText"), ScanOptions::dialogDefaults().imageText).toBool());
+    setScanDescribesImages(
+        state.value(QStringLiteral("scanDescribesImages"), ScanOptions::dialogDefaults().imageSearch).toBool());
 }
 
 void LiveSearchController::setRunning(bool running)

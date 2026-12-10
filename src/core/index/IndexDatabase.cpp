@@ -816,8 +816,15 @@ Result<qint64> IndexDatabase::carryForward(qint64 volumeId, qint64 generation, c
     return carried;
 }
 
-Result<void> IndexDatabase::commitScan(
-    qint64 volumeId, qint64 generation, const QDateTime& when, const ScanOptions& options)
+QStringList IndexDatabase::imageSuffixes()
+{
+    return { QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("gif"),
+        QStringLiteral("bmp"), QStringLiteral("webp"), QStringLiteral("tif"), QStringLiteral("tiff"),
+        QStringLiteral("heic"), QStringLiteral("heif"), QStringLiteral("avif"), QStringLiteral("jxl") };
+}
+
+Result<void> IndexDatabase::commitScan(qint64 volumeId, qint64 generation, const QDateTime& when,
+    const ScanOptions& options, const std::optional<ScanOptions>& asked)
 {
     checkNotOnTheDrawingThread("commitScan()");
     QMutexLocker lock(&m_writers);
@@ -878,8 +885,11 @@ Result<void> IndexDatabase::commitScan(
     swap.addBindValue(options.incremental ? 1 : 0);
     swap.addBindValue(options.metadata ? 1 : 0);
     swap.addBindValue(options.archives ? 1 : 0);
-    swap.addBindValue(options.imageText ? 1 : 0);
-    swap.addBindValue(options.imageSearch ? 1 : 0);
+    // 1 done, 0 not asked, 2 asked for and skipped -- in the column that already
+    // says which, so a volume needs no second pair to say why it holds nothing.
+    const auto recorded = [](bool done, bool wanted) { return done ? 1 : (wanted ? 2 : 0); };
+    swap.addBindValue(recorded(options.imageText, asked ? asked->imageText : options.imageText));
+    swap.addBindValue(recorded(options.imageSearch, asked ? asked->imageSearch : options.imageSearch));
     swap.addBindValue(volumeId);
     swap.addBindValue(generation);
     swap.addBindValue(volumeId);
@@ -974,10 +984,25 @@ Result<QList<IndexVolume>> IndexDatabase::volumes() const
     if (!db.isOpen())
         return noConnection().error();
     QSqlQuery query(db);
-    if (!query.exec(QStringLiteral("SELECT id, root_uri, label, last_scan, file_count, "
-                                   "scan_incremental, scan_metadata, scan_archives, "
-                                   "scan_image_text, scan_image_search "
-                                   "FROM volumes ORDER BY label")))
+    // The counts beside the volume, in the same statement, because this is what
+    // the snapshot reads on a pool thread (ADR-0066) and the indexes tab and the
+    // scan dialog have no other way to ask. A transcript or a vector counts only
+    // while its file is unchanged in the current scan, the same rule a search uses.
+    QStringList suffixes;
+    for (const QString& suffix : imageSuffixes())
+        suffixes.append(QLatin1Char('\'') + suffix + QLatin1Char('\''));
+    const QString current = QStringLiteral(
+        "(SELECT COUNT(*) FROM derived d JOIN files f ON f.volume_id = d.volume_id AND f.path = d.path "
+        "AND f.size = d.size AND f.mtime = d.modified AND f.generation = v.generation "
+        "WHERE d.volume_id = v.id AND d.kind = '%1')");
+    if (!query.exec(QStringLiteral("SELECT v.id, v.root_uri, v.label, v.last_scan, v.file_count, "
+                                   "v.scan_incremental, v.scan_metadata, v.scan_archives, "
+                                   "v.scan_image_text, v.scan_image_search, "
+                                   "(SELECT COUNT(*) FROM files f WHERE f.volume_id = v.id AND f.generation = v.generation "
+                                   "AND f.is_dir = 0 AND f.extension IN (%1)), %2, %3 "
+                                   "FROM volumes v ORDER BY v.label")
+                        .arg(suffixes.join(QLatin1Char(',')), current.arg(QStringLiteral("text")),
+                            current.arg(QStringLiteral("vector")))))
         return sqlError(query, QStringLiteral("Listing volumes")).error();
 
     QList<IndexVolume> out;
@@ -1000,10 +1025,15 @@ Result<QList<IndexVolume>> IndexDatabase::volumes() const
             // Written by every scan since schema 7 and by none before it, so a
             // null here is a scan from before images could be asked about.
             v.imageOptionsKnown = !query.value(8).isNull();
-            asked.imageText = query.value(8).toBool();
-            asked.imageSearch = query.value(9).toBool();
+            asked.imageText = query.value(8).toInt() == 1;
+            asked.imageSearch = query.value(9).toInt() == 1;
+            v.imageTextSkipped = query.value(8).toInt() == 2;
+            v.imageSearchSkipped = query.value(9).toInt() == 2;
             v.scan = asked;
         }
+        v.images = query.value(10).toLongLong();
+        v.transcripts = query.value(11).toLongLong();
+        v.descriptions = query.value(12).toLongLong();
         out.append(v);
     }
     return out;

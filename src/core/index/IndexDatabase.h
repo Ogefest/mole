@@ -81,6 +81,21 @@ struct IndexVolume
     /// `scan` itself draws. Either way nothing was read, so a search treats it as
     /// not covered. See ADR-0109.
     bool imageOptionsKnown = false;
+    /// Asked for and not done: the scan was asked to read images and had no
+    /// model, no module, or no full-text search to do it with. `scan` says false
+    /// for these, because nothing was recorded; this is how the indexes tab says
+    /// why, and how a rescan knows to ask again. See MOLE-479.
+    bool imageTextSkipped = false;
+    bool imageSearchSkipped = false;
+
+    /// Files the current scan holds that are images by their suffix -- what the
+    /// scan dialog says a rescan would read. Counted by name, so a screenshot
+    /// saved without one is not among them.
+    qint64 images = 0;
+    /// Files of the current scan with a current transcript, and with a current
+    /// vector of any model.
+    qint64 transcripts = 0;
+    qint64 descriptions = 0;
 };
 
 struct IndexSearchHit
@@ -293,8 +308,15 @@ public:
     /// here and not at beginScan(), because only a finished scan's options
     /// describe what the volume holds -- an abandoned one leaves them alone the
     /// way it already leaves `last_scan` alone.
-    [[nodiscard]] Result<void> commitScan(
-        qint64 volumeId, qint64 generation, const QDateTime& when, const ScanOptions& options);
+    ///
+    /// `asked`, when given, is what the scan was asked for where that differs
+    /// from what it did: an image option asked for and not done is recorded as
+    /// skipped rather than as not asked.
+    [[nodiscard]] Result<void> commitScan(qint64 volumeId, qint64 generation, const QDateTime& when,
+        const ScanOptions& options, const std::optional<ScanOptions>& asked = std::nullopt);
+
+    /// The suffixes counted as images for IndexVolume::images.
+    static QStringList imageSuffixes();
 
     /// Every directory the volume's last finished scan recorded, by path,
     /// against the time it was last changed.

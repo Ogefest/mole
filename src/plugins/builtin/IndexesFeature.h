@@ -12,6 +12,8 @@
 
 namespace mole {
 
+class ImageModels;
+
 /// Every index that exists, in one place.
 ///
 /// An index is a claim about a tree that goes quietly out of date, and until
@@ -37,6 +39,10 @@ class IndexesController final : public FeatureController
     /// scan and no newer.
     Q_PROPERTY(int scheduledCount READ scheduledCount NOTIFY volumesChanged)
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+    /// The models installed for reading images, each with its title, what it is
+    /// for, its size on disk, and whether the list of models still offers it. See
+    /// MOLE-479.
+    Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
 
 public:
     explicit IndexesController(PluginServices services, QObject* parent = nullptr);
@@ -80,12 +86,18 @@ public:
     /// was, which the generation swap already guarantees.
     Q_INVOKABLE bool stopScan(qint64 volumeId);
 
+    QVariantList models() const;
+    /// Removes an installed model, and answers why not when it cannot be: a scan
+    /// is using it. Empty means it is gone.
+    Q_INVOKABLE QString removeModel(const QString& revision);
+
     QVariantMap saveState() const override;
     void restoreState(const QVariantMap& state) override;
 
 signals:
     void volumesChanged();
     void filterChanged();
+    void modelsChanged();
 
 private:
     /// Emits volumesChanged() on the next turn of the event loop, never straight
@@ -115,6 +127,7 @@ private:
     std::optional<ScheduleRule> ruleFor(const QString& rootUri) const;
 
     PluginServices m_services;
+    ImageModels* m_models = nullptr;
     QList<IndexVolume> m_volumes;
     QString m_filter;
 };

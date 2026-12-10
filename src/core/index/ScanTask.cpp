@@ -318,7 +318,8 @@ void ScanTask::run()
     ScanOptions done = m_options;
     done.imageText = readText;
     done.imageSearch = describe;
-    if (Result<void> committed = m_index->commitScan(volumeId, generation, QDateTime::currentDateTime(), done);
+    if (Result<void> committed
+        = m_index->commitScan(volumeId, generation, QDateTime::currentDateTime(), done, m_options);
         !committed.ok()) {
         giveUp(committed.error());
         return;

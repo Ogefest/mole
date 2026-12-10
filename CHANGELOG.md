@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-10 #MOLE-479 A scan can read the text in images and make images searchable by what they show. Both are off unless chosen in the scan dialog, and each needs a model downloaded once; the indexes tab lists the models and removes them.
 2026-12-10 #MOLE-472 The mouse wheel scrolls a preview as far as it scrolls everything else, three lines a notch, and a touchpad is followed to the pixel.
 2026-11-25 #MOLE-431 A drive unplugged while Mole is using it says so instead of looking like an empty folder, and a folder on it comes back when the drive does, even at another mount point.
 2026-11-25 #MOLE-431 A copy from or to a drive that is unplugged stops and says the drive went away, instead of listing every file after it as unreadable.

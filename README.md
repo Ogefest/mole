@@ -373,6 +373,33 @@ session log above debug level, or a delay you would notice. A machine that canno
 reach GitHub behaves exactly like one that is up to date. `MOLE_LOG=update mole` says
 what happened, if you want to know.
 
+### Models for reading images
+
+A scan can read the text in images and describe what they show, and both need a
+model Mole does not ship. **Nothing about it touches the network until you open the
+dialog that offers it**, and then only this:
+
+```
+https://raw.githubusercontent.com/Ogefest/mole/main/models.json
+```
+
+one conditional `GET` of the list of models, with the same headers as the version
+check above — `User-Agent: Mole`, `Accept-Language: en`, and `If-None-Match` with
+GitHub's tag for the copy already kept — and nothing else. The list is kept beside
+the models, so with no network the dialog shows the last one and says how old it is.
+
+**A model is downloaded only when you press Download**, after the dialog has shown
+its size and its licence; ticking a box downloads nothing. Its files come from the
+addresses the list names, Hugging Face at a pinned commit, and each one is checked
+against the SHA-256 the list gives before it is installed, so a file that has been
+changed is thrown away rather than used. The list lives in this repository, so a
+model that moves is a commit rather than a new release
+([ADR-0110](docs/adr/0110-models-are-named-by-a-manifest-on-main.md)).
+
+**Once a model is installed, nothing about scanning or searching uses the network.**
+The indexes tab lists the installed models with their size and removes them.
+`MOLE_LOG=model mole` says what the list held and what every download did.
+
 ### Make targets
 
 | Target | Does |

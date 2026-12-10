@@ -703,6 +703,21 @@ mole_add_test(tst_PreviewScrolling  SOURCES app/tst_PreviewScrolling.cpp LIBS mo
 # walkthrough's narrative would have to step around.
 mole_add_test(tst_Sidebar           SOURCES app/tst_Sidebar.cpp         LIBS mole_qml_harness)
 
+# The scan dialog's two ticks for reading images, the cost under each, the model
+# each needs and the button that fetches it, and the indexes tab's account of what
+# each volume holds and which models are installed. Against a list of models served
+# locally; nothing downloads. Built twice: the second time with the vision module
+# made absent, where both ticks have to be shown disabled with the reason rather
+# than hidden. See MOLE-479.
+mole_add_test(tst_ScanDialog        SOURCES app/tst_ScanDialog.cpp      LIBS mole_qml_harness mole_builtin)
+mole_add_test(tst_ScanDialogWithoutVision SOURCES app/tst_ScanDialog.cpp LIBS mole_qml_harness mole_builtin)
+target_compile_definitions(tst_ScanDialogWithoutVision PRIVATE MOLE_TEST_WITHOUT_VISION)
+set_property(TEST tst_ScanDialogWithoutVision APPEND PROPERTY
+    ENVIRONMENT_MODIFICATION "MOLE_VISION_MODULE=set:/nonexistent/mole-vision.so")
+if(TARGET mole_vision)
+    add_dependencies(tst_ScanDialog mole_vision)
+endif()
+
 # Show hidden files with a window behind it: the Hidden checkbox and the View
 # menu entry are one setting, and each shows what the other set. tst_AppIntegration
 # holds the rest of MOLE-441 headless.
