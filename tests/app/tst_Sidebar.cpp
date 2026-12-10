@@ -335,14 +335,26 @@ void TestSidebar::aWrongPassphraseSaysSoAndConnectsNothing()
 
     m_harness->app()->requestCredentials();
     QVERIFY(m_harness->until([this] { return unlockDialogIsUp(); }));
+    QSignalSpy attempted(m_harness->app(), &AppController::credentialsAttempted);
     answerUnlockDialog(QStringLiteral("not the passphrase"));
 
     // The derivation runs on a task, so the refusal arrives when it arrives --
-    // waited for on the answer rather than on a clock. See MOLE-343.
+    // waited for on the answer itself rather than on a clock. See MOLE-343.
+    QVERIFY(attempted.count() > 0 || attempted.wait(30000));
+    QCOMPARE(attempted.first().first().toBool(), false);
+
+    // And what it says is still there once the dialog has finished opening. The
+    // dialog is answered the moment it is visible, while its enter transition
+    // runs, and a refusal is quicker than the transition: about 60 ms against
+    // about 70. The dialog used to clear its error when the transition ended, so
+    // the refusal was shown for a few milliseconds and then wiped -- and this
+    // case passed only when its polling happened to land inside them. Asserted
+    // on the settled dialog, never on a moment. See MOLE-471.
+    QVERIFY(m_harness->until([this] { return unlockDialog()->property("opened").toBool(); }));
+    m_harness->settle(4);
     QQuickItem* error = m_harness->item(QStringLiteral("unlockError"));
     QVERIFY(error);
-    QVERIFY2(m_harness->until([error] { return !error->property("text").toString().isEmpty(); }),
-        "a refused passphrase has to say so");
+    QVERIFY2(!error->property("text").toString().isEmpty(), "a refused passphrase has to say so");
     QVERIFY2(unlockDialogIsUp(), "and it has to say so where it was asked, so the dialog stays up");
     QCOMPARE(stateOfDrive(QStringLiteral("Locked NAS")), DriveListModel::State::Locked);
     QVERIFY(m_harness->app()->credentialsNeeded());

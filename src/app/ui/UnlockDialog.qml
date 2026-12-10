@@ -36,11 +36,16 @@ MoleDialog {
         keyboardOn: "none"
     }
 
-    onOpened: {
+    // Cleared before the enter transition, not after it. `opened` fires when the
+    // transition ends, and the dialog can already be answered while it runs: a
+    // refusal arrives in about 60 ms against a transition of about 70, so
+    // clearing here wiped the error a few milliseconds after it was shown.
+    // See MOLE-471.
+    onAboutToShow: {
         unlockError.text = ""
         passphraseField.text = ""
-        passphraseField.forceActiveFocus()
     }
+    onOpened: passphraseField.forceActiveFocus()
 
     // Started, not done. The derivation runs on a task so the window stays live,
     // and the answer comes back on credentialsAttempted. See ADR-0090.

@@ -47,6 +47,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QKeySequence>
@@ -813,8 +814,15 @@ void AppController::unlockCredentials(const QString& passphrase)
         finishUnlock(answer.first);
     });
     watcher->setFuture(QtConcurrent::run([secrets, passphrase, creating] {
+        // How long the derivation took, because it is expensive by design and a
+        // test that waits for its answer needs to know what "expensive" came to
+        // on the machine it ran on. See MOLE-471.
+        QElapsedTimer clock;
+        clock.start();
         QString error;
         const bool ok = creating ? secrets->create(passphrase, &error) : secrets->unlock(passphrase, &error);
+        qCInfo(taskLog).noquote() << (creating ? "Creating" : "Unlocking") << "the credential store took"
+                                  << clock.elapsed() << "ms" << (ok ? "and succeeded" : "and was refused");
         return QPair<bool, QString> { ok, error };
     }));
 }
