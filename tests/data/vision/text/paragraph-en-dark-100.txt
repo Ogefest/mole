@@ -1,0 +1,5 @@
+The committee reviewed the proposal from the Kraków team, which suggests moving the archive of
+scanned invoices to cheaper storage. Their estimate assumes that most files are never opened again after
+the first year, and that a search by the text printed on each invoice would replace the folder names
+nobody remembers. Señor Muñoz asked how long the first indexing would take, and whether the café
+receipts from the Gdańsk trip would be readable at all.

@@ -1,0 +1,7 @@
+# For the measuring scripts in this directory only. See README.md.
+numpy>=2.0
+onnxruntime>=1.20
+pillow>=10.0
+pyyaml>=6.0
+scipy>=1.13
+tokenizers>=0.20

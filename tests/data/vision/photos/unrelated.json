@@ -1,0 +1,8 @@
+{
+ "chat":     {"pl": "zrzut ekranu rozmowy na czacie", "en": "a screenshot of a chat conversation", "de": "Bildschirmfoto eines Chatverlaufs"},
+ "invoice":  {"pl": "faktura za prąd", "en": "an electricity invoice", "de": "eine Stromrechnung"},
+ "circuit":  {"pl": "schemat elektryczny", "en": "an electrical circuit diagram", "de": "ein Schaltplan"},
+ "wedding":  {"pl": "para młoda na ślubie", "en": "a bride and groom at a wedding", "de": "Brautpaar bei der Hochzeit"},
+ "football": {"pl": "mecz piłki nożnej na stadionie", "en": "a football match in a stadium", "de": "Fußballspiel im Stadion"},
+ "xray":     {"pl": "zdjęcie rentgenowskie klatki piersiowej", "en": "a chest x-ray", "de": "Röntgenbild des Brustkorbs"}
+}
