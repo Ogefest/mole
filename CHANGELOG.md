@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-10 #MOLE-488 The mouse wheel moves the search results three rows a notch, as it does in previews, however finely the wheel reports it.
 2026-12-10 #MOLE-487 A shows: result no longer prints a percentage that read as a miss for a good match; the order says which is most alike.
 2026-12-10 #MOLE-485 Search results are sorted by clicking Name, Modified or Size, and Relevance brings back the order text: and shows: ranked them in.
 2026-12-10 #MOLE-481 shows: finds images by what they show, described in any language, in folders indexed with image search; results are ordered by how alike they are.

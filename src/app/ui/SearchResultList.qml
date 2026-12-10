@@ -15,6 +15,9 @@ Rectangle {
 
     signal buildSetRequested()
 
+    /// One result's height, and so one line of the mouse wheel.
+    readonly property int rowHeight: 34
+
     /// Called by the view when the keyboard should come here.
     function takeFocus() {
         if (list.currentIndex < 0 && list.count > 0)
@@ -221,6 +224,13 @@ Rectangle {
         // the first one rather than nowhere.
         onCountChanged: if (currentIndex < 0 && count > 0) currentIndex = 0
         ScrollBar.vertical: ScrollBar {}
+        // A notch is three rows, and a wheel that reports it in pieces moves as
+        // far as one that does not -- the default Flickable moved it next to
+        // nothing. A line is one row. See MOLE-488.
+        PreviewWheel {
+            flickable: list
+            lineHeight: results.rowHeight
+        }
 
         Keys.onReturnPressed: results.revealCurrent()
         Keys.onEnterPressed: results.revealCurrent()
@@ -242,7 +252,7 @@ Rectangle {
             required property string containerName
 
             width: ListView.view.width
-            height: 34
+            height: results.rowHeight
             highlighted: ListView.isCurrentItem
             onClicked: list.currentIndex = index
             onDoubleClicked: {

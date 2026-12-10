@@ -20,6 +20,9 @@
 #include <QTest>
 #include <QWheelEvent>
 
+#include "plugins/builtin/SearchFeatures.h"
+#include "ui/models/FileListModel.h"
+
 using namespace mole;
 using namespace mole::test;
 
@@ -51,6 +54,7 @@ private slots:
     void aNotchMovesADocumentByThreeLinesOfText();
     void aNotchMovesTheListOfTablesByThreeOfItsRows();
     void aNotchMovesAGridByThreeOfItsRows();
+    void aNotchMovesTheSearchResultsByThreeOfTheirRows();
     void shiftTurnsTheWheelSideways();
     void theWheelStopsAtTheEnd();
 
@@ -345,6 +349,34 @@ void TestPreviewScrolling::aNotchMovesAGridByThreeOfItsRows()
     qreal row = 0;
     QMetaObject::invokeMethod(grid, "rowHeight", Q_RETURN_ARG(qreal, row), Q_ARG(int, 0));
     expectNotchAndPixels(grid, row + grid->property("rowSpacing").toReal(), "grid");
+}
+
+void TestPreviewScrolling::aNotchMovesTheSearchResultsByThreeOfTheirRows()
+{
+    // Not a preview, and the fault the previews had: the results were left to the
+    // default Flickable, so a wheel that reports a notch in pieces barely moved
+    // them. Found scrolling the answers to a text: search. See MOLE-488.
+    start();
+    const int row = m_harness->app()->openFeatureTab(QStringLiteral("mole.livesearch"));
+    auto* search = qobject_cast<LiveSearchController*>(m_harness->app()->tabs()->controllerAt(row));
+    QVERIFY(search);
+    FileEntryList found;
+    for (int i = 0; i < 300; ++i) {
+        FileEntry entry;
+        entry.name = QStringLiteral("shot-%1.png").arg(i, 3, 10, QLatin1Char('0'));
+        entry.uri = VfsUri::fromString(QStringLiteral("file:///shots")).child(entry.name);
+        entry.size = 1000 + i;
+        entry.modified = QDateTime::fromSecsSinceEpoch(1700000000 + i);
+        found.append(entry);
+    }
+    search->results()->setEntries(found);
+    m_harness->settle(4);
+
+    QQuickItem* list = m_harness->item(QStringLiteral("searchResults"));
+    QVERIFY(list);
+    QVERIFY(m_harness->until([list] { return list->property("count").toInt() == 300; }));
+    m_harness->settle(4);
+    expectNotchAndPixels(list, 34, "search results");
 }
 
 void TestPreviewScrolling::shiftTurnsTheWheelSideways()
