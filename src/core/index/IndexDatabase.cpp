@@ -1325,15 +1325,27 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query, Im
             // -- answers with all of its rows and no path test at all. A volume
             // that contains the folder answers with the rows whose path is
             // under it.
-            const QString folder = VfsUri::fromString(predicate.text).path();
+            //
+            // A folder written with a separator at the end -- and the top of a
+            // drive, file:///, always is -- is read without it, except the one
+            // separator that is the root itself. Appending a second made
+            // `file:////`, which no volume's root begins with, so a search from
+            // the top of a drive answered nothing from the volumes inside it.
+            // See MOLE-495.
+            QString bare = predicate.text;
+            while (bare.endsWith(QLatin1Char('/')) && !bare.endsWith(QLatin1String(":///")))
+                bare.chop(1);
+            const QString within = bare.endsWith(QLatin1Char('/')) ? bare : bare + QLatin1Char('/');
+            const QString folder = VfsUri::fromString(bare).path();
+            const QString folderWithin = folder.endsWith(QLatin1Char('/')) ? folder : folder + QLatin1Char('/');
             sql += QStringLiteral(" AND ((v.root_uri = ? OR instr(v.root_uri, ?) = 1)"
                                   " OR (instr(?, v.root_uri) = 1"
                                   " AND (f.path = ? OR instr(f.path, ?) = 1 OR instr(f.path, ?) = 1)))");
-            bindings.append(predicate.text);
-            bindings.append(predicate.text + QLatin1Char('/'));
-            bindings.append(predicate.text);
+            bindings.append(bare);
+            bindings.append(within);
+            bindings.append(bare);
             bindings.append(folder);
-            bindings.append(folder + QLatin1Char('/'));
+            bindings.append(folderWithin);
             // A folder-scoped search whose folder *is* an archive: its members
             // are under it by the same reading, spelled with the separator that
             // says "inside this container".

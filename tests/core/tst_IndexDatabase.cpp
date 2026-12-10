@@ -69,6 +69,7 @@ private slots:
     // What a scan derives from a file's contents (MOLE-474, ADR-0109).
     void anIndexFromSchemaSixMigratesWithEveryRowAndNothingDerived();
     void aTranscriptIsAnsweredOnlyWhileItsFileIsUnchanged();
+    void aFolderAtTheRootOfADriveHoldsTheVolumesInsideIt();
     void anAbandonedScanKeepsWhatWasReadFromItsImages();
     void aTranscriptOverTheBoundIsCutWhereACharacterStarts();
     void aVectorIsKeptAtUnitLengthInHalfPrecisionAndAnOversizedOneIsRefused();
@@ -1361,6 +1362,30 @@ void TestIndexDatabase::anIndexFromSchemaSixMigratesWithEveryRowAndNothingDerive
 /// is answered while all four match the current scan, not answered once they do
 /// not, and swept out by the next commit -- in that order, because the sweep is
 /// a tidy-up and the join is what keeps a search honest in between.
+void TestIndexDatabase::aFolderAtTheRootOfADriveHoldsTheVolumesInsideIt()
+{
+    // A search from the top of a drive -- file:/// -- over a volume scanned
+    // somewhere below it. The clause appended a separator to the folder, and a
+    // folder that already ends in one became `file:////`, which no volume's root
+    // begins with: the index answered nothing, and plain words lost every row the
+    // walk cannot find by name. See MOLE-495.
+    const Result<qint64> volume
+        = m_db->upsertVolume(VfsUri::fromString(QStringLiteral("file:///shots")), QStringLiteral("shots"));
+    QVERIFY(volume.ok());
+    QVERIFY(rescan(volume.value(), { makeFile(QStringLiteral("/shots/a.png"), 10) }));
+
+    SearchQuery fromTheTop;
+    fromTheTop.add(SearchPredicate::underPath(QStringLiteral("file:///")));
+    const Result<QList<IndexSearchHit>> hits = m_db->search(fromTheTop);
+    QVERIFY(hits.ok());
+    QCOMPARE(hits.value().size(), 1);
+
+    // And the same from a folder that is written with a trailing separator.
+    SearchQuery slashed;
+    slashed.add(SearchPredicate::underPath(QStringLiteral("file:///shots/")));
+    QCOMPARE(m_db->search(slashed).value().size(), 1);
+}
+
 void TestIndexDatabase::aTranscriptIsAnsweredOnlyWhileItsFileIsUnchanged()
 {
     const Result<qint64> volume
