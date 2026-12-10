@@ -129,25 +129,30 @@ ceiling contributes the ceiling and says so on its own row. On a drive that is n
 listing an archive means fetching it, so large ones are left alone. A corrupt or
 password-locked archive costs its own rows and never the scan.
 
-## Metadata, and why the contents are not indexed
+## What an index records, and what it never does
 
 Indexing a folder can also record what each file says about itself: `image.camera`,
 `image.iso`, `image.taken`, `doc.author`, `doc.pages`, `media.duration`, `audio.artist`.
 That is what makes *the photographs I took with that camera* and *the videos longer than an
 hour* answerable at all — not slowly, but at all.
 
-**And it is exactly why the contents are not indexed.** A camera, a lens, an exposure and a
-date taken are a few dozen bytes. The photograph is eight megabytes. An index of what a
-file *says about itself* is a small fraction of a disk and worth keeping beside it; an index
-of what is *in* the files is the disk again, and stops being a catalogue that sits beside
-your files and starts being a second copy of them. So one is recorded and searched
-instantly, and the other is read when you ask for it. That is one position rather than two.
+When a scan is asked to, it records two things about images as well: **the text read out of
+them**, and **a description of what they show** — not words, but a list of numbers a model
+can compare with a description you type. Those are what `text:` and `shows:` search; see
+[below](#text-in-images-and-what-a-picture-shows).
+
+**What is never recorded is the contents of the files themselves.** The line sits where it
+does because of size. A camera, a lens and a date taken are a few dozen bytes; the text on a
+screenshot is a few hundred; a description is about one and a half kilobytes. The photograph
+is eight megabytes. Each of the first three is small beside the file it describes, so it is
+worth keeping beside your files. An index of what is *in* every file would be the disk
+again: a second copy, not a catalogue. So *Text inside* still reads files when you ask.
 
 The facts come from the same readers that fill a preview's *Details* panel, so the index
-and the panel can never tell you different things. Which fields the form offers follows
-what has actually been recorded for the folder you are searching — a plugin that records a
-new fact gets a field without anybody editing the form, and a fact nothing in scope carries
-is not offered.
+and the panel can never tell you different things. The form offers fields for what has
+actually been recorded for the folder you are searching. A plugin that records a new fact
+gets a field without anybody editing the form, and a fact nothing in scope carries is not
+offered.
 
 ## Indexing: making one, keeping it fresh, and looking after it
 
@@ -168,8 +173,24 @@ Four choices, each with its cost stated rather than implied:
 |---|---|
 | *Also record what each file says about itself* | one read per file. This is what makes `image.camera` and `media.duration` answerable at all — see above. Off by default: the cost is bounded per file and unbounded in aggregate, and a hundred thousand photographs is a hundred thousand reads. |
 | *Also list what is inside archives* | one read for a zip's own listing, a whole pass for a `tar.gz`. On a drive that is not local, listing one means fetching it, so large ones are left alone. |
+| *Also read the text in images* | reads the words on every image so that `text:` can find them. The first scan takes roughly a fifth to half a second per image; the dialog multiplies that by the number of images it knows of in the folder, and says how much the index will grow. A later scan reads only images that are new or have changed, so it takes seconds. |
+| *Also make images searchable by what they show* | describes every image so that `shows:` can find it. This costs roughly a tenth to a quarter of a second per image the first time, and nothing afterwards for an image that has not changed. The index grows by about one and a half kilobytes per image. |
 | *Keep it up to date* | an interval, from every hour through to every month, and *never* to take a folder off the clock again. |
 | *Full rescan* | keeps nothing and walks everything, for when you suspect the index. |
+
+Both image options are **off unless you tick them**, and each needs a model downloaded once.
+A model is not part of Mole (see [The models](#the-models) below). Until one is installed,
+the line under the tick says which model it needs, its size and its licence, and offers a
+*Download* button. Ticking the box downloads nothing. You can start the scan before the
+download has finished. The scan does everything else, and the finished task and the
+*Indexes* tab say plainly what it skipped: *text in images was not read: no model was
+installed*. The next rescan asks again by itself, so once the model is in place, nothing
+needs to be remembered.
+
+What counts as an image is decided by what is in the file, not by its name, so a screenshot
+saved without a suffix is still read. Images too small to hold text or to be worth describing
+are skipped: anything under 64 pixels on a side, which covers icons. A very large image is
+scaled down before it is read.
 
 A re-scan otherwise **keeps what has not changed**. A folder whose modification time has not
 moved has the same contents, so its subtree is carried across rather than walked again —
@@ -200,6 +221,12 @@ archives were listed — and **whether anything is keeping it fresh**. A tree in
 Mole recorded that middle fact says *not known* rather than claiming to have none; one rescan
 settles it.
 
+A tree scanned with either image option also says how far that got: *text read from 1,204
+images*, *1,198 images described*, or *text in images not read: no model was installed* when
+the option was ticked and nothing could do it. Below the list, *Models for reading images*
+shows the models that are installed, with their size and a *Remove* button. A model that a
+scan is using right now cannot be removed, and the button says so instead.
+
 A row that is on no clock says so in its own colour, because that is the row's real news: it
 is as old as its last scan and no newer. *Automation* is the other half of the answer and a
 different question — it lists what runs by itself, so an index with no rule does not appear
@@ -219,6 +246,100 @@ far. That matters most for a scheduled one: a scan starting by itself while you 
 otherwise a slowdown with no explanation anywhere. Stopping leaves the index exactly as it was
 — the previous contents stay searchable in full and the row's date does not move.
 
+## Text in images, and what a picture shows
+
+Two keys search what a scan recorded about images (see [What a scan is asked
+for](#what-a-scan-is-asked-for)). **Both are answered only by the index**, so they search
+only folders that were indexed with the matching option ticked.
+
+**`text:` finds an image by the words on it**: a screenshot of a slide, a photograph of a
+receipt, a scanned page.
+
+```
+text:"prezentacja wyniki"
+text:faktura ext:jpg,png modified:<90d
+text:'"wyniki kwartalne" zarząd'
+```
+
+Each word matches as the start of a word, and a word of six letters or more matches by all
+but its last two. That rule is chosen for Polish and works for most inflected languages:
+*prezentacja wyniki* finds a slide that says *Prezentacja wyników kwartalnych*. An image that
+says only *Prezentacja* is not found, because every word has to be somewhere on the image.
+Accents do not matter in either direction, so *wynikow* finds *wyników*. Words in double
+quotes inside the value — the third line above — must appear together, in that order, and
+none of them is shortened. The price of the rule is precision on short words: `dom` also
+finds *domena*. Anything you type is matched as written, so `AND`, `*` and brackets are
+just characters.
+
+The best match comes first. Under each result is the part of the text that matched, with
+the matched words in `[brackets]`.
+
+**`shows:` finds an image by what it shows**, described in any language:
+
+```
+shows:"pies na plaży"
+shows:"a dog on a beach" ext:jpg modified:<1y
+shows:"Hund am Strand"
+```
+
+All three lines above find the same photograph. The description does not have to match any
+word in the file: a photograph called `IMG_4412.jpg` is found by what is in it. The most
+alike image comes first, and each result says how alike it is as a plain percentage. **A
+weak match shows a low number rather than being hidden or dressed up**, because a list that
+always looks confident cannot be trusted. Below the model's own threshold nothing is shown
+at all, and an empty answer says *Nothing looked enough like that* rather than listing the
+least bad images as if they were answers.
+
+Either key combines with the rest of the line like any other criterion: `ext:`, `modified:`,
+a name, a folder. The other criteria narrow the candidates first, so `shows:dog ext:jpg`
+compares only the jpgs. Both keys can be used together, and then the results are ordered by
+how alike the images are.
+
+**When the folder cannot answer, the line says so instead of showing an empty list**, which
+would read as "no image says that":
+
+- *Text in images is searched only in indexed folders* (or *Images are searched by what they
+  show only in indexed folders*) — nothing here is indexed.
+- *… only in folders indexed with it — photos was indexed without reading text in images* —
+  the index exists but was built without the option. A rescan with the box ticked fixes it.
+- *… and 2 of the 5 indexed folders here did not read text in images* — after a search over a
+  folder whose parts were indexed differently; the results are what the rest could answer.
+- *Searching by what an image shows needs the image-search model, which is not installed* —
+  the scan dialog offers it.
+- *… 40 images described by another model were skipped; a rescan describes them again* —
+  descriptions made by two different models cannot be compared, so the ones made by a model
+  that is no longer the installed one are left out until a rescan redoes them.
+
+**What these keys will not do**, stated before you find out:
+
+- Text set at a steep angle is read poorly. Text tilted a little is read well; text running
+  up the side of a photograph is often missed.
+- Very small text in a large photograph may be missed, because a large image is scaled down
+  before it is read.
+- `shows:` finds what an image *looks like*, not who is in it. *My sister at the lake* finds
+  a person at a lake; it does not know your sister.
+- `text:` searches the words a model read, not the words on the image. A word it misread is
+  missed. A screenshot of clear text is read almost perfectly; a photograph of a crumpled
+  receipt is read less well.
+
+### The models
+
+Reading text and describing images are done by two models. Mole does not ship them: together
+they are close to 800 megabytes, and most people never need them.
+
+- **Where they come from.** A list of models lives in Mole's own repository on GitHub, so a
+  model that moves needs a change to that list, not a new release of Mole. The list is
+  fetched only when you open the scan dialog, and the dialog says how old the copy it is
+  showing is. Each model's files are downloaded from the addresses on that list, and only
+  when you press *Download*, after the dialog has shown the size and the licence.
+- **Checked before use.** Each file is compared with the checksum the list gives for it. A
+  file that does not match is thrown away and never used. An interrupted download resumes.
+- **Where they are kept.** In a `models` folder beside the index, in Mole's data directory
+  (`~/.local/share/Mole/Mole/models` on Linux). The *Indexes* tab lists them with their size
+  and removes them.
+- **Offline once installed.** Once a model is installed, nothing about scanning or searching
+  uses the network.
+
 ## Typing the whole thing
 
 **A search tab is one box, and the keyboard is already in it.** Ctrl+F opens it and you
@@ -236,13 +357,15 @@ report ext:pdf size>10M modified:<30d
 holiday type:image image.camera:"X100V" image.iso>800
 ext:cpp,h content:"TODO(perf)"
 name:/^IMG_\d{4}/ -path:node_modules
+text:"prezentacja wyniki" shows:"a dog on a beach"
 ```
 
 Bare words are a name substring, as they are in every search box. `key:value`, with `>`,
 `<`, `>=` and `<=` for anything numeric or dated. A `-` in front negates. Quotes hold a
 space, commas hold a list, and `/…/` holds a regular expression — the one place a pattern
 is guessed at, and why the name field has a mode of its own. The metadata keys are keys
-like any other, so the vocabulary is one thing rather than two.
+like any other, so the vocabulary is one thing rather than two. `text:` and `shows:` are
+keys like any other too; they are explained [above](#text-in-images-and-what-a-picture-shows).
 
 Everything is *and*: no *or*, no brackets and no precedence to learn, which is a decision
 rather than an omission. A line nobody can read says what is wrong and does not run —

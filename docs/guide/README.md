@@ -49,6 +49,11 @@ the bottom of the window, with a button that opens that version's page.
 - Offline, behind a proxy or behind a firewall, nothing happens at all: no message,
   no warning and no delay.
 
+That check is one of two things Mole ever asks the network for by itself. The
+other is the **list of models** for reading text in images and describing them. It is
+fetched only when the scan dialog that offers them is open, and a model is downloaded
+only when you press its *Download* button. See [The models](searching.md#the-models).
+
 [README.md](../../README.md#checking-for-new-versions) has the exact URL and the
 exact headers, which is what to read if the question is what leaves the machine.
 
