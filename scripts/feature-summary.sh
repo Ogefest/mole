@@ -58,6 +58,7 @@ mole_feature_summary() {
         "Document preview: Qt Pdf"
         "Video preview: Qt Multimedia"
         "Archive drives: libarchive"
+        "Text in images and image search: enabled"
     )
     # Kept as well as the positives, because the two say different things: a
     # missing line means the row stopped printing, and one of these means the row

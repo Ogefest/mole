@@ -200,6 +200,13 @@ jobs:
       # Before the build below rather than beside it: nothing is packed until this
       # has passed, and a step that fails stops the job, so a red suite attaches
       # nothing. There is no continue-on-error anywhere in this file.
+      # The pinned ONNX Runtime, before anything is built: the vision module is
+      # built where it is found, so a runner without it would test, bundle and
+      # package a Mole that cannot read text in images, and say so only in a
+      # configure line. Checked against its SHA-256 by the script. See ADR-0111.
+      - name: ONNX Runtime, the pinned release
+        run: make onnxruntime
+
       - name: The fast tier
         run: make test
 
@@ -396,6 +403,7 @@ jobs:
               grep -qE 'video codecs it reports: [A-Z]' /tmp/said
               grep -qE 'git state: read through libgit2 [0-9]' /tmp/said
               grep -qE '$parquet' /tmp/said
+              grep -qE 'vision: module loaded, ONNX Runtime [0-9]' /tmp/said
               test -f /usr/share/applications/mole.desktop
               apt-get remove -y -qq mole >/dev/null
               test ! -e /usr/bin/mole"
@@ -443,6 +451,7 @@ jobs:
             grep -q 'Archive drives' /tmp/said
             grep -q 'Standard network drives' /tmp/said
             grep -qE 'video codecs it reports: [A-Z]' /tmp/said
+            grep -qE 'vision: module loaded, ONNX Runtime [0-9]' /tmp/said
             test -f /usr/share/applications/mole.desktop
             dnf remove -y -q mole >/dev/null
             test ! -e /usr/bin/mole"
@@ -504,6 +513,10 @@ jobs:
             # saying so is MOLE-316's whole subject: a missing decoder is an
             # ordinary answer that names what to install, not a silence.
             grep -qE 'backend found: (yes|none that will load)' /tmp/said
+            # The vision module, with the runtime it carries beside it: neither
+            # comes from the host, so both have to be inside the image and load
+            # there. See ADR-0111.
+            grep -qE 'vision: module loaded, ONNX Runtime [0-9]' /tmp/said
           done
 
       # And they start. Every other artefact check asks something a broken platform

@@ -643,6 +643,40 @@ if(MOLE_HAVE_MULTIMEDIA)
     target_compile_definitions(tst_Walkthrough PRIVATE MOLE_TEST_HAVE_MULTIMEDIA)
 endif()
 
+# The parts of the vision module that need no runtime, held to answers known by
+# construction on every build: where text is in a probability map, cutting a line
+# out along its axis, reading order, CTC, the dictionary and the tokenizer. See
+# MOLE-477 and ADR-0108.
+mole_add_test(tst_VisionAlgorithms  SOURCES modules/tst_VisionAlgorithms.cpp LIBS mole_vision_algorithms)
+
+# The vision module's loader, the two modules it must refuse although they load,
+# and -- where this build has ONNX Runtime -- both families through the boundary
+# on graphs of a few hundred bytes. With MOLE_TEST_MODELS naming a directory of
+# installed models, the real ones are held to ADR-0108's numbers on the committed
+# fixtures. Nothing here downloads anything. See MOLE-477.
+mole_add_test(tst_VisionModule      SOURCES sdk/tst_VisionModule.cpp LIBS mole_sdk mole_vision_algorithms)
+foreach(fake IN ITEMS newer_qt other_abi)
+    add_library(mole_test_fake_vision_${fake} MODULE support/modules/FakeVisionModule.cpp)
+    target_include_directories(mole_test_fake_vision_${fake} PRIVATE "${CMAKE_SOURCE_DIR}/src")
+    target_link_libraries(mole_test_fake_vision_${fake} PRIVATE Qt6::Core Qt6::Gui)
+    set_target_properties(mole_test_fake_vision_${fake} PROPERTIES
+        PREFIX "" OUTPUT_NAME mole-vision
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests/fake-vision-modules/${fake}")
+    add_dependencies(tst_VisionModule mole_test_fake_vision_${fake})
+endforeach()
+target_compile_definitions(mole_test_fake_vision_newer_qt PRIVATE
+    FAKE_MODULE_ABI=MOLE_VISION_MODULE_ABI FAKE_MODULE_QT_VERSION=0x630000)
+target_compile_definitions(mole_test_fake_vision_other_abi PRIVATE
+    FAKE_MODULE_ABI=999 FAKE_MODULE_QT_VERSION=QT_VERSION)
+target_compile_definitions(tst_VisionModule PRIVATE
+    MOLE_TEST_FAKE_VISION_NEWER_QT="${CMAKE_BINARY_DIR}/tests/fake-vision-modules/newer_qt/mole-vision.so"
+    MOLE_TEST_FAKE_VISION_OTHER_ABI="${CMAKE_BINARY_DIR}/tests/fake-vision-modules/other_abi/mole-vision.so"
+    MOLE_TEST_VISION_MODULE="${CMAKE_BINARY_DIR}/modules/mole-vision.so"
+    MOLE_TEST_ONNXRUNTIME_VERSION="${OnnxRuntime_VERSION}")
+if(TARGET mole_vision)
+    add_dependencies(tst_VisionModule mole_vision)
+endif()
+
 # The grid every tabular preview shares, hosted on its own in the window: its
 # header row is a separate Repeater from the cells, and a column dragged wider has
 # to be the same width in both. See MOLE-453.

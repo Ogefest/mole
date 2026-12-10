@@ -1,0 +1,6 @@
+Global:
+  model_name: tiny
+PostProcess:
+  name: CTCLabelDecode
+  character_dict:
+  - x

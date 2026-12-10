@@ -170,6 +170,11 @@ collect_deps() {
                 [[ -n "$path" ]] || continue
                 is_excluded "$name" && continue
                 [[ -f "$LIBDIR/$name" ]] && continue
+                # Beside the object that needs it, found through an RPATH of
+                # $ORIGIN: the vision module carries ONNX Runtime that way, and a
+                # second copy in the lib directory would be 34 MB of nothing. See
+                # ADR-0111.
+                [[ -e "$(dirname "$object")/$name" ]] && continue
                 cp -L "$path" "$LIBDIR/$name"
                 changed=1
             done < <(objdump -p "$object" 2>/dev/null | awk '/NEEDED/{print $2}')
@@ -340,6 +345,7 @@ short=0
 while IFS= read -r -d '' object; do
     while read -r name; do
         [[ -e "$LIBDIR/$name" ]] && continue     # in the bundle
+        [[ -e "$(dirname "$object")/$name" ]] && continue  # beside it, through $ORIGIN
         is_excluded "$name" && continue          # deliberately the host's
         echo "  missing: $name, needed by ${object#"$DIST"/}"
         short=1

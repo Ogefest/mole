@@ -537,7 +537,7 @@ looks like a wrong one, and on some backends succeeds as an anonymous user.
 
 ## Optional dependencies
 
-**Eleven features depend on libraries that may not be installed, and all eleven
+**Twelve features depend on libraries that may not be installed, and all twelve
 follow the same shape**: found quietly at configure time, compiled behind a
 define, and reporting themselves unavailable at run time rather than failing to
 build. A missing optional library must never stop Mole being built, and it must
@@ -561,6 +561,7 @@ had happened to Qt Pdf and Qt Multimedia.
 | Feature | Needs | Without it | Define |
 |---|---|---|---|
 | Parquet preview | Arrow and Parquet | No `mole-parquet.so` is built. At run time the same answer comes from a module that is absent or will not load: `ParquetTable::isSupported()` is false, the provider declines, and a `.parquet` falls through to the information viewer | the `mole_parquet` module target, loaded at run time rather than linked — see ADR-0106 |
+| Text in images and image search | ONNX Runtime, the pinned release `scripts/fetch-onnxruntime.sh` fetches | No `mole-vision.so` is built. At run time the same answer comes from a module that is absent or will not load: `visionModule::isAvailable()` is false, no model can be opened, and `mole --plugins` says why | the `mole_vision` module target, loaded at run time and carrying the runtime beside it — see ADR-0111 |
 | Terminal | libvterm | the built-in parser handles line-oriented output and the panel says "basic mode" rather than drawing a full-screen program wrongly | `MOLE_HAVE_VTERM` |
 | Git state | libgit2 | `Repository::isSupported()` answers no: no band, no markers, and a folder inside a checkout looks like one that is not | `MOLE_HAVE_GIT2` |
 | Duplicate scan head | xxhash | the first-stage filter hashes with SHA-256 — slower, and every bit as correct, because a filter only has to be consistent | `MOLE_HAVE_XXHASH` |

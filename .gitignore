@@ -16,3 +16,6 @@ claude.session
 # them. Nothing has committed this yet; one `git add -A` would, and the first
 # anyone would know is when it turned up in a clone.
 .claude/
+
+# Left by the measuring scripts in scripts/vision when one imports another.
+__pycache__/

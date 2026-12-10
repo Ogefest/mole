@@ -3,6 +3,7 @@
 #include "host/PluginManager.h"
 #include "plugins/builtin/BuiltinPlugin.h"
 #include "plugins/builtin/previews/VideoPreview.h"
+#include "sdk/VisionModuleLoader.h"
 #include "ui/AppController.h"
 #include "ui/DragSource.h"
 
@@ -72,6 +73,12 @@ int runDiagnostics(mole::AppController& controller, bool listPlugins)
     // a .parquet file that opened as file information. See MOLE-459.
     out << "parquet:" << Qt::endl;
     out << "  " << mole::ParquetTable::diagnosticLine() << Qt::endl;
+
+    // And the vision module, which runs the models that read text in images and
+    // describe them. A build without ONNX Runtime has none, and this is where it
+    // says so rather than in a dialog. See ADR-0111.
+    out << "vision:" << Qt::endl;
+    out << "  " << mole::visionModule::diagnosticLine() << Qt::endl;
 
     const QStringList problems = controller.pluginErrors();
     if (!problems.isEmpty()) {

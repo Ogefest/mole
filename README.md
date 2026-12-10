@@ -150,6 +150,15 @@ that cannot connect. `libsmbclient-dev` and `libnfs-dev` are optional in the sam
 way and one step finer: without either, the plugin still ships and only that drive
 kind is missing, which configure names.
 
+`make onnxruntime` fetches the runtime the vision module is built against:
+Microsoft's prebuilt ONNX Runtime, pinned to one release and checked against its
+SHA-256, into `build/onnxruntime`. It is about 13 MB to download, and it needs
+nothing from the system but the C and C++ runtime libraries. Without it the module
+is not built, and `mole --plugins` says that reading text in images and image
+search are not available. With it, `make build` builds `mole-vision.so` with the
+runtime beside it. Every artefact target fetches it by itself. See
+[ADR-0111](docs/adr/0111-onnx-runtime-is-loaded-at-run-time-as-a-module-carrying-it.md).
+
 ### Getting a binary
 
 `make build` already produces one at `build/debug/mole`, but it is a
@@ -182,6 +191,11 @@ about 85 MB when it gained a media backend it had never had, then down by 80 whe
 whole codec stack was left to the host for the licence reason under *Video previews*
 below. The AppImage row is from a build of the same day; it was never carrying the
 Ubuntu codec closure, so it did not shrink the same way.
+**Every artefact grew on 2026-12-10, and the rows above are from before it.** Each now
+carries ONNX Runtime for reading text in images and image search: 35 MB on disk,
+and about 10.5 MB more to download in the `.deb` (3.7 MB became 14.4 MB in a local
+build). The models themselves are not in any artefact; they are downloaded once,
+on request. See ADR-0111.
 A build finds what a machine has, so yours will differ: leaving Arrow out takes tens
 of megabytes off, and the two figures for `make optimised` and `make install` are
 large because neither strips debug information — the packages, the tarball and the

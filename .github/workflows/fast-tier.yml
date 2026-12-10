@@ -159,6 +159,11 @@ jobs:
       # windows.yml asked a question with no answer at all. The script reads the
       # rows from the calls that print them and names any that said nothing. See
       # MOLE-390.
+      # The pinned ONNX Runtime, so the vision module is built and its suite runs
+      # through the boundary rather than skipping. See ADR-0111.
+      - name: ONNX Runtime, the pinned release
+        run: make onnxruntime
+
       - name: Configure
         run: |
           cmake --preset debug 2>&1 | tee configure.log

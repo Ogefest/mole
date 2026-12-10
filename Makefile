@@ -23,7 +23,7 @@ REPO_VERSION := $(shell sed -n 's/^ *VERSION \([0-9][0-9.]*\)$$/\1/p' CMakeLists
 # Every target here is a name rather than a file. Three were missing -- asan,
 # run-gdb and screenshots-check -- so a file of that name in the tree would have
 # made make think the work was already done. See MOLE-390.
-.PHONY: all build build-dir configure optimised release run run-gdb test packages deb rpm appimage start-check test-live test-heavy test-verbose asan tsan clean distclean format tidy help guide-images where-the-log-is \
+.PHONY: all build build-dir configure optimised release run run-gdb test packages deb rpm appimage onnxruntime start-check test-live test-heavy test-verbose asan tsan clean distclean format tidy help guide-images where-the-log-is \
         install uninstall bundle licence-check screenshots screenshots-check version
 
 all: build
@@ -250,6 +250,20 @@ LIBGIT2_PREFIX := build/libgit2-static
 # Where `make deb` has the Parquet module built, in a container. Beside the package
 # tree for the same reason.
 PARQUET_MODULE_DIR := build/parquet-module
+# Where the pinned ONNX Runtime goes, which is where cmake/FindOnnxRuntime.cmake
+# looks by default -- inside the source tree, so the containers that build the .rpm
+# and the AppImage, which mount the tree read-only at /src, see the same copy.
+ONNXRUNTIME_DIR := build/onnxruntime
+
+## onnxruntime: fetch the pinned ONNX Runtime the vision module builds against
+##              Microsoft's prebuilt release, checked against its SHA-256 and put
+##              in build/onnxruntime, where the build looks for it. Without it the
+##              vision module is not built and reading text in images and image
+##              search are reported unavailable. Every artefact target fetches it
+##              first. See scripts/fetch-onnxruntime.sh and ADR-0111.
+onnxruntime:
+	@scripts/fetch-onnxruntime.sh $(ONNXRUNTIME_DIR); status=$$?; \
+		[ $$status = 0 ] || [ $$status = $(SKIPPED) ] || exit $$status
 
 ## packages: build the .deb, the .rpm and the AppImage, each where it belongs
 ##           Both come from the install rules, through CPack, so the package and
@@ -281,7 +295,7 @@ packages: deb rpm appimage
 ##      the family with Arrow, and is added to the package after cpack with Arrow
 ##      as Recommends -- see scripts/package-parquet-module.sh and MOLE-459.
 ##      Without docker it is skipped, said, and the .deb has no Parquet grid.
-deb:
+deb: onnxruntime
 	@command -v dpkg-deb >/dev/null || { echo "  skipped: no dpkg-deb on this machine"; exit 0; }
 	@scripts/libgit2-static.sh $(LIBGIT2_PREFIX)
 	@scripts/package-parquet-module.sh $(PARQUET_MODULE_DIR); status=$$?; \
@@ -305,14 +319,14 @@ deb:
 ##      An .rpm built on Debian cannot be installed on an RPM system: rpmbuild
 ##      records what the binaries link, and Debian's libcurl carries symbol
 ##      versions no RPM distribution provides. See scripts/package-rpm.sh.
-rpm:
+rpm: onnxruntime
 	@scripts/package-rpm.sh $(PACKAGE_DIR); status=$$?; 		[ $$status = 0 ] || [ $$status = $(SKIPPED) ] || exit $$status
 
 ## appimage: the AppImage, built on the oldest distribution Mole runs on
 ##           AlmaLinux 9, so glibc 2.34: what it is built on decides what it runs
 ##           on, and that is a promise rather than a build detail. The figure is in
 ##           TODO.md and in the release notes as well as in the script.
-appimage:
+appimage: onnxruntime
 	@scripts/package-appimage.sh $(PACKAGE_DIR); status=$$?; 		[ $$status = 0 ] || [ $$status = $(SKIPPED) ] || exit $$status
 
 ## bundle: self-contained folder in dist/ that runs on machines without Qt
@@ -321,7 +335,7 @@ appimage:
 ##         combined work Mole's Apache-2.0 licence cannot absorb. A local release
 ##         build, a .deb and an .rpm all keep Windows shares, because there the
 ##         library comes from the distribution. See ADR-0094.
-bundle:
+bundle: onnxruntime
 	@cmake -S . -B build/bundle -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DMOLE_BUILD_TESTS=OFF -DMOLE_WITH_SMB=OFF >/dev/null
 	@cmake --build build/bundle --parallel $(JOBS)

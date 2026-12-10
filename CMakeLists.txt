@@ -130,6 +130,9 @@ add_subdirectory(src/ui)
 # needs Arrow. Built in a core-only configuration as well, because that is how a
 # container with nothing but qtbase and Arrow builds one. See MOLE-459.
 add_subdirectory(src/modules/parquet)
+# And the models that read text in images and describe them, which need ONNX
+# Runtime and carry it. See ADR-0111.
+add_subdirectory(src/modules/vision)
 # The two that need Qml, Quick, Pdf or Multimedia, and so the two a qtbase-only
 # Qt cannot build. Everything above needs nothing outside qtbase.
 if(NOT MOLE_CORE_ONLY)

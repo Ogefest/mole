@@ -107,7 +107,7 @@ jobs:
       - name: Install what the build and the suite need
         run: |
           dnf install -y -q gcc-c++ cmake ninja-build pkgconf-pkg-config git \
-            shadow-utils util-linux rpm-build \
+            shadow-utils util-linux rpm-build make curl \
             python3-pyyaml dejavu-sans-fonts xorg-x11-server-Xvfb xwininfo \
             qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qttools-devel qt6-qtsvg-devel \
             qt6-qtmultimedia-devel ffmpeg-free qt6-qtpdf-devel libarchive-devel libcurl-devel \
@@ -142,6 +142,11 @@ jobs:
       # Named so a failure says which distribution and which step: whoever reads it
       # is looking at a green tree on their own machine, and "the build failed" is
       # not a thing they can act on.
+      # The pinned ONNX Runtime, as the builder that will use it: the build looks
+      # for it inside the tree, and the tree is that account's. See ADR-0111.
+      - name: ONNX Runtime, the pinned release, on Fedora
+        run: runuser -u builder -- env HOME=/home/builder make onnxruntime
+
       - name: Configure on Fedora
         run: |
           runuser -u builder -- env HOME=/home/builder cmake --preset debug 2>&1 | tee configure.log

@@ -18,6 +18,9 @@ add_library(mole_sdk STATIC
     FeatureController.cpp
     ScanReaders.h
     ScanReaders.cpp
+    VisionModule.h
+    VisionModuleLoader.h
+    VisionModuleLoader.cpp
 )
 
 add_library(mole::sdk ALIAS mole_sdk)

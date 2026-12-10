@@ -364,6 +364,10 @@ for one in package-rpm package-appimage; do
     printf '#!/bin/sh\necho "boom" >&2\nexit 1\n' > "$stubs/scripts/$one.sh"
     chmod +x "$stubs/scripts/$one.sh"
 done
+# Every artefact target fetches ONNX Runtime first (ADR-0111). That is not what is
+# under test here, so it succeeds without reaching for the network.
+printf '#!/bin/sh\nexit 0\n' > "$stubs/scripts/fetch-onnxruntime.sh"
+chmod +x "$stubs/scripts/fetch-onnxruntime.sh"
 cp Makefile "$stubs/Makefile"
 if make -C "$stubs" rpm >/dev/null 2>&1; then
     fail "make rpm passed with a packaging script that exited 1"
