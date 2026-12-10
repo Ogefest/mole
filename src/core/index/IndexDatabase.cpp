@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QFloat16>
 #include <QMutexLocker>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -11,6 +12,10 @@
 #include <QThread>
 #include <QUuid>
 #include <QVariant>
+#include <QtEndian>
+
+#include <cmath>
+#include <cstring>
 
 namespace mole {
 namespace {
@@ -20,7 +25,78 @@ namespace {
     /// sqlite::describe().
     constexpr int kBusyTimeoutMs = 5000;
 
+    /// Whether the SQLite behind this connection was built with FTS5. Debian's
+    /// and Qt's own both are; a distribution is free to build either without it.
+    bool sqliteHasFullText(const QSqlDatabase& db)
+    {
+        QSqlQuery probe(db);
+        return probe.exec(QStringLiteral("SELECT sqlite_compileoption_used('ENABLE_FTS5')")) && probe.next()
+            && probe.value(0).toInt() == 1;
+    }
+
+    QString kindName(DerivedKind kind)
+    {
+        return kind == DerivedKind::Text ? QStringLiteral("text") : QStringLiteral("vector");
+    }
+
+    /// `text` as UTF-8, no longer than `limit` bytes, cut where a character
+    /// starts so the stored text is still text.
+    QByteArray cutAtCharacter(const QString& text, int limit)
+    {
+        QByteArray bytes = text.toUtf8();
+        if (bytes.size() <= limit)
+            return bytes;
+        int end = limit;
+        // A continuation byte is 10xxxxxx: back up to the byte that starts the
+        // character the limit fell inside.
+        while (end > 0 && (static_cast<unsigned char>(bytes.at(end)) & 0xC0) == 0x80)
+            --end;
+        bytes.truncate(end);
+        return bytes;
+    }
+
+    /// The vector at unit length as little-endian half precision, or nothing
+    /// when it has no length to divide by.
+    std::optional<QByteArray> toHalves(const QList<float>& vector)
+    {
+        double norm = 0;
+        for (const float v : vector)
+            norm += double(v) * double(v);
+        norm = std::sqrt(norm);
+        if (!(norm > 0) || !std::isfinite(norm))
+            return std::nullopt;
+        QByteArray out(vector.size() * 2, Qt::Uninitialized);
+        for (qsizetype i = 0; i < vector.size(); ++i) {
+            quint16 bits = 0;
+            const qfloat16 half(float(vector[i] / norm));
+            std::memcpy(&bits, static_cast<const void*>(&half), 2);
+            qToLittleEndian(bits, out.data() + i * 2);
+        }
+        return out;
+    }
+
+    /// The `LIKE`-free test for "this folder or under it", the way search()
+    /// writes it: `instr` rather than `LIKE`, so `_` and `%` in a name are
+    /// characters and not patterns.
+    QString underFolder(const QString& column)
+    {
+        return QStringLiteral("(%1 = ? OR instr(%1, ?) = 1)").arg(column);
+    }
+
 } // namespace
+
+QList<float> DerivedVector::values() const
+{
+    QList<float> out;
+    out.reserve(dimension);
+    for (int i = 0; i < dimension && (i + 1) * 2 <= halves.size(); ++i) {
+        const quint16 bits = qFromLittleEndian<quint16>(halves.constData() + i * 2);
+        qfloat16 half;
+        std::memcpy(static_cast<void*>(&half), &bits, 2);
+        out.append(float(half));
+    }
+    return out;
+}
 
 IndexDatabase::IndexDatabase(QString filePath)
     : m_filePath(std::move(filePath))
@@ -83,11 +159,51 @@ Result<void> IndexDatabase::open()
     }
     lock.unlock();
 
+    // Asked once, of this connection: every connection opens the same library.
+    m_fullText = m_fullTextProbe ? m_fullTextProbe(connectionForCurrentThread())
+                                 : sqliteHasFullText(connectionForCurrentThread());
+
     Result<void> migration = applyMigrations();
+    if (migration.ok())
+        migration = ensureFullTextTable();
     if (!migration.ok()) {
         close();
         return migration;
     }
+    return {};
+}
+
+void IndexDatabase::setFullTextProbe(std::function<bool(const QSqlDatabase&)> probe)
+{
+    m_fullTextProbe = std::move(probe);
+}
+
+Result<void> IndexDatabase::ensureFullTextTable()
+{
+    if (!m_fullText)
+        return {};
+    QMutexLocker lock(&m_writers);
+    QSqlDatabase db = connectionForCurrentThread();
+    if (!db.isOpen())
+        return noConnection();
+
+    // `remove_diacritics 2` on purpose: OCR drops and invents diacritics, so
+    // wynikow has to find wyników -- and `2` rather than `1` because 1 leaves a
+    // letter alone when it carries more than one mark. Not contentless: a match
+    // nobody can see the reason for is a match nobody trusts, and only a table
+    // that keeps the text can give snippet() something to cut. See ADR-0109.
+    QSqlQuery create(db);
+    if (!create.exec(QStringLiteral("CREATE VIRTUAL TABLE IF NOT EXISTS derived_text USING "
+                                    "fts5(body, tokenize = 'unicode61 remove_diacritics 2')")))
+        return sqlError(create, QStringLiteral("Creating the table of text read from images"));
+
+    // A transcript whose derived row went while FTS5 was missing -- a volume
+    // forgotten, a file changed -- could not be deleted then, because nothing
+    // could touch this table. It matches nothing a search will join, but it is
+    // still bytes on the disk.
+    QSqlQuery orphans(db);
+    if (!orphans.exec(QStringLiteral("DELETE FROM derived_text WHERE rowid NOT IN (SELECT id FROM derived)")))
+        return sqlError(orphans, QStringLiteral("Clearing text left behind by removed files"));
     return {};
 }
 
@@ -407,6 +523,57 @@ Result<void> IndexDatabase::applyMigrations()
             return applied;
     }
 
+    if (version < 7) {
+        // What a scan derives from a file's contents: the text read out of an
+        // image, and a vector describing what one shows. See ADR-0109, which is
+        // where ADR-0039's line against indexing contents moved to.
+        //
+        // **Keyed by the file's identity on its volume, not by files.id.** A
+        // scan writes a new generation and an abandoned one is thrown away
+        // (ADR-0035). That is right for rows that cost microseconds and wrong for
+        // a transcript that cost a second: a three-hour scan cancelled at two
+        // would lose two hours. A result here belongs to a volume, a path, a size
+        // and a modification time, is answered while all four still match the
+        // current scan, and needs nothing copied for that to stay true.
+        //
+        // The text itself is in derived_text, an FTS5 table created outside this
+        // list by ensureFullTextTable(), because whether it can exist depends on
+        // the SQLite that is running rather than on the schema.
+        const QStringList statements = {
+            QStringLiteral(R"(
+                CREATE TABLE IF NOT EXISTS derived (
+                    id        INTEGER PRIMARY KEY,
+                    volume_id INTEGER NOT NULL REFERENCES volumes(id) ON DELETE CASCADE,
+                    path      TEXT    NOT NULL,
+                    size      INTEGER NOT NULL,
+                    modified  INTEGER NOT NULL,
+                    kind      TEXT    NOT NULL,
+                    revision  TEXT    NOT NULL,
+                    written   INTEGER NOT NULL,
+                    UNIQUE (volume_id, path, kind)
+                ))"),
+            QStringLiteral(R"(
+                CREATE TABLE IF NOT EXISTS derived_vectors (
+                    derived_id INTEGER PRIMARY KEY REFERENCES derived(id) ON DELETE CASCADE,
+                    dim        INTEGER NOT NULL,
+                    vec        BLOB    NOT NULL
+                ))"),
+            // Every way a derived result meets its file goes by path: a search
+            // joining a transcript to the row it describes, and the sweep at the
+            // end of a scan finding the results whose file has gone. Without this
+            // both are a scan of the volume's rows per result.
+            QStringLiteral("CREATE INDEX IF NOT EXISTS idx_files_volume_path ON files(volume_id, path)"),
+            // Nullable, as the three before them were: a volume scanned before
+            // this was never asked about images, which is "not known".
+            addColumn(
+                QStringLiteral("volumes"), QStringLiteral("scan_image_text"), QStringLiteral("INTEGER")),
+            addColumn(
+                QStringLiteral("volumes"), QStringLiteral("scan_image_search"), QStringLiteral("INTEGER")),
+        };
+        if (Result<void> applied = apply(7, statements); !applied.ok())
+            return applied;
+    }
+
     return {};
 }
 
@@ -463,6 +630,20 @@ Result<void> IndexDatabase::removeVolume(qint64 volumeId)
     if (!files.exec()) {
         db.rollback();
         return sqlError(files, QStringLiteral("Removing volume files"));
+    }
+
+    // What its scans derived goes with it. The derived rows and their vectors
+    // follow the volume by cascade; the text is in a virtual table that no
+    // foreign key reaches, so it is taken first, while the rows still say which.
+    if (m_fullText) {
+        QSqlQuery text(db);
+        text.prepare(QStringLiteral(
+            "DELETE FROM derived_text WHERE rowid IN (SELECT id FROM derived WHERE volume_id = ?)"));
+        text.addBindValue(volumeId);
+        if (!text.exec()) {
+            db.rollback();
+            return sqlError(text, QStringLiteral("Removing the text read from a volume's images"));
+        }
     }
 
     QSqlQuery volume(db);
@@ -661,16 +842,44 @@ Result<void> IndexDatabase::commitScan(
         return sqlError(previous, QStringLiteral("Dropping the previous scan"));
     }
 
+    // What was derived from a file that is not in this scan any more -- deleted,
+    // or changed, which is the same thing to its transcript -- goes in the same
+    // transaction, so a stale result is never left for a later search to find.
+    // A file the scan saw unchanged keeps its results, whether or not this scan
+    // was asked to read images: they are still true, and dropping them would
+    // throw away an hour of OCR because somebody rescanned for the file list.
+    const QString stale = QStringLiteral(
+        "SELECT d.id FROM derived d WHERE d.volume_id = ? AND NOT EXISTS (SELECT 1 FROM files f "
+        "WHERE f.volume_id = d.volume_id AND f.generation = ? AND f.path = d.path "
+        "AND f.size = d.size AND f.mtime = d.modified)");
+    QStringList sweeps;
+    if (m_fullText)
+        sweeps << QStringLiteral("DELETE FROM derived_text WHERE rowid IN (%1)").arg(stale);
+    sweeps << QStringLiteral("DELETE FROM derived WHERE id IN (%1)").arg(stale);
+    for (const QString& sweep : std::as_const(sweeps)) {
+        QSqlQuery drop(db);
+        drop.prepare(sweep);
+        drop.addBindValue(volumeId);
+        drop.addBindValue(generation);
+        if (!drop.exec()) {
+            db.rollback();
+            return sqlError(drop, QStringLiteral("Dropping what was read from files that changed"));
+        }
+    }
+
     QSqlQuery swap(db);
     swap.prepare(QStringLiteral(
         "UPDATE volumes SET generation = ?, last_scan = ?, "
         "scan_incremental = ?, scan_metadata = ?, scan_archives = ?, "
+        "scan_image_text = ?, scan_image_search = ?, "
         "file_count = (SELECT COUNT(*) FROM files WHERE volume_id = ? AND generation = ?) WHERE id = ?"));
     swap.addBindValue(generation);
     swap.addBindValue(when.toSecsSinceEpoch());
     swap.addBindValue(options.incremental ? 1 : 0);
     swap.addBindValue(options.metadata ? 1 : 0);
     swap.addBindValue(options.archives ? 1 : 0);
+    swap.addBindValue(options.imageText ? 1 : 0);
+    swap.addBindValue(options.imageSearch ? 1 : 0);
     swap.addBindValue(volumeId);
     swap.addBindValue(generation);
     swap.addBindValue(volumeId);
@@ -724,7 +933,8 @@ Result<QList<IndexVolume>> IndexDatabase::volumes() const
         return noConnection().error();
     QSqlQuery query(db);
     if (!query.exec(QStringLiteral("SELECT id, root_uri, label, last_scan, file_count, "
-                                   "scan_incremental, scan_metadata, scan_archives "
+                                   "scan_incremental, scan_metadata, scan_archives, "
+                                   "scan_image_text, scan_image_search "
                                    "FROM volumes ORDER BY label")))
         return sqlError(query, QStringLiteral("Listing volumes")).error();
 
@@ -745,6 +955,11 @@ Result<QList<IndexVolume>> IndexDatabase::volumes() const
             asked.incremental = query.value(5).toBool();
             asked.metadata = query.value(6).toBool();
             asked.archives = query.value(7).toBool();
+            // Written by every scan since schema 7 and by none before it, so a
+            // null here is a scan from before images could be asked about.
+            v.imageOptionsKnown = !query.value(8).isNull();
+            asked.imageText = query.value(8).toBool();
+            asked.imageSearch = query.value(9).toBool();
             v.scan = asked;
         }
         out.append(v);
@@ -1078,6 +1293,289 @@ Result<qint64> IndexDatabase::fileCount(qint64 volumeId) const
     if (!query.next())
         return qint64 { 0 };
     return query.value(0).toLongLong();
+}
+
+Result<void> IndexDatabase::writeDerived(const QList<DerivedResult>& results)
+{
+    checkNotOnTheDrawingThread("writeDerived()");
+    if (results.isEmpty())
+        return {};
+
+    // Every result is checked before anything is written, so a batch is either
+    // all in or not at all -- a scan that gets an error back knows that nothing
+    // of what it sent is there, rather than an unknown part of it.
+    QList<QByteArray> encoded;
+    encoded.reserve(results.size());
+    for (const DerivedResult& result : results) {
+        if (result.kind == DerivedKind::Text) {
+            if (!m_fullText) {
+                return Result<void>::failure(
+                    VfsError::NotSupported, QStringLiteral("This build's SQLite cannot search text"));
+            }
+            // Cut rather than refused: the first 32 KiB of a page of text is
+            // still the page, and a transcript is bounded so that the index stays
+            // the size of metadata rather than of the disk. See ADR-0109.
+            encoded.append(cutAtCharacter(result.text, kMaxDerivedTextBytes));
+            continue;
+        }
+        if (result.vector.isEmpty() || result.vector.size() > kMaxVectorDimensions) {
+            return Result<void>::failure(VfsError::NotSupported,
+                QStringLiteral("A vector of %1 dimensions cannot be stored; at most %2 can")
+                    .arg(result.vector.size())
+                    .arg(kMaxVectorDimensions));
+        }
+        std::optional<QByteArray> halves = toHalves(result.vector);
+        if (!halves) {
+            return Result<void>::failure(
+                VfsError::NotSupported, QStringLiteral("A vector with no length cannot be stored"));
+        }
+        encoded.append(*halves);
+    }
+
+    QMutexLocker lock(&m_writers);
+    if (!m_open)
+        return Result<void>::failure(VfsError::IoError, QStringLiteral("Index is not open"));
+    QSqlDatabase db = connectionForCurrentThread();
+    if (!db.isOpen())
+        return noConnection();
+    if (!db.transaction())
+        return sqlError(db, QStringLiteral("Writing what was read from images"));
+
+    // One row per file and kind: a new result replaces the old one in place,
+    // keeping its id, so the text and the vector it owns are replaced rather
+    // than left behind under an id nothing points at.
+    QSqlQuery upsert(db);
+    upsert.prepare(QStringLiteral(
+        "INSERT INTO derived (volume_id, path, size, modified, kind, revision, written) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (volume_id, path, kind) DO UPDATE SET "
+        "size = excluded.size, modified = excluded.modified, revision = excluded.revision, "
+        "written = excluded.written"));
+    QSqlQuery id(db);
+    id.prepare(QStringLiteral("SELECT id FROM derived WHERE volume_id = ? AND path = ? AND kind = ?"));
+    QSqlQuery dropText(db);
+    QSqlQuery addText(db);
+    if (m_fullText) {
+        dropText.prepare(QStringLiteral("DELETE FROM derived_text WHERE rowid = ?"));
+        addText.prepare(QStringLiteral("INSERT INTO derived_text (rowid, body) VALUES (?, ?)"));
+    }
+    QSqlQuery vector(db);
+    vector.prepare(QStringLiteral("INSERT OR REPLACE INTO derived_vectors (derived_id, dim, vec) VALUES (?, ?, ?)"));
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    for (qsizetype i = 0; i < results.size(); ++i) {
+        const DerivedResult& result = results.at(i);
+        const QString kind = kindName(result.kind);
+        upsert.addBindValue(result.volumeId);
+        upsert.addBindValue(result.path);
+        upsert.addBindValue(result.size);
+        upsert.addBindValue(result.modifiedEpoch);
+        upsert.addBindValue(kind);
+        upsert.addBindValue(result.revision);
+        upsert.addBindValue(now);
+        if (!upsert.exec()) {
+            db.rollback();
+            return sqlError(upsert, QStringLiteral("Writing what was read from an image"));
+        }
+
+        id.addBindValue(result.volumeId);
+        id.addBindValue(result.path);
+        id.addBindValue(kind);
+        if (!id.exec() || !id.next()) {
+            db.rollback();
+            return sqlError(id, QStringLiteral("Finding what was just written"));
+        }
+        const qint64 derivedId = id.value(0).toLongLong();
+        id.finish();
+
+        if (result.kind == DerivedKind::Text) {
+            dropText.addBindValue(derivedId);
+            if (!dropText.exec()) {
+                db.rollback();
+                return sqlError(dropText, QStringLiteral("Replacing the text read from an image"));
+            }
+            addText.addBindValue(derivedId);
+            addText.addBindValue(QString::fromUtf8(encoded.at(i)));
+            if (!addText.exec()) {
+                db.rollback();
+                return sqlError(addText, QStringLiteral("Writing the text read from an image"));
+            }
+        } else {
+            vector.addBindValue(derivedId);
+            vector.addBindValue(int(result.vector.size()));
+            vector.addBindValue(encoded.at(i));
+            if (!vector.exec()) {
+                db.rollback();
+                return sqlError(vector, QStringLiteral("Writing what an image shows"));
+            }
+        }
+    }
+
+    if (!db.commit()) {
+        db.rollback();
+        return sqlError(db, QStringLiteral("Writing what was read from images"));
+    }
+    return {};
+}
+
+Result<QHash<QString, DerivedStamp>> IndexDatabase::derivedStamps(
+    qint64 volumeId, DerivedKind kind, const QString& revision) const
+{
+    checkNotOnTheDrawingThread("derivedStamps()");
+    // No lock: a reader, as directoryTimes() is. See ADR-0065.
+    if (!m_open)
+        return VfsError::make(VfsError::IoError, QStringLiteral("Index is not open"));
+    QSqlDatabase db = connectionForCurrentThread();
+    if (!db.isOpen())
+        return noConnection().error();
+
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+        "SELECT path, size, modified FROM derived WHERE volume_id = ? AND kind = ? AND revision = ?"));
+    query.addBindValue(volumeId);
+    query.addBindValue(kindName(kind));
+    query.addBindValue(revision);
+    if (!query.exec())
+        return sqlError(query, QStringLiteral("Reading what has already been read from images")).error();
+
+    QHash<QString, DerivedStamp> stamps;
+    while (query.next())
+        stamps.insert(query.value(0).toString(), DerivedStamp { query.value(1).toLongLong(), query.value(2).toLongLong() });
+    return stamps;
+}
+
+Result<std::optional<QString>> IndexDatabase::transcript(qint64 volumeId, const QString& path) const
+{
+    checkNotOnTheDrawingThread("transcript()");
+    if (!m_open)
+        return VfsError::make(VfsError::IoError, QStringLiteral("Index is not open"));
+    if (!m_fullText)
+        return std::optional<QString>();
+    QSqlDatabase db = connectionForCurrentThread();
+    if (!db.isOpen())
+        return noConnection().error();
+
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral("SELECT t.body FROM derived d JOIN derived_text t ON t.rowid = d.id "
+                                 "WHERE d.volume_id = ? AND d.path = ? AND d.kind = 'text'"));
+    query.addBindValue(volumeId);
+    query.addBindValue(path);
+    if (!query.exec())
+        return sqlError(query, QStringLiteral("Reading the text read from an image")).error();
+    if (!query.next())
+        return std::optional<QString>();
+    return std::optional<QString>(query.value(0).toString());
+}
+
+Result<QList<DerivedTextHit>> IndexDatabase::matchText(const QString& expression, const QList<qint64>& volumeIds,
+    const QString& pathPrefix, int limit, const QString& openMark, const QString& closeMark) const
+{
+    checkNotOnTheDrawingThread("matchText()");
+    if (!m_open)
+        return VfsError::make(VfsError::IoError, QStringLiteral("Index is not open"));
+    if (!m_fullText)
+        return VfsError::make(VfsError::NotSupported, QStringLiteral("This build's SQLite cannot search text"));
+    QSqlDatabase db = connectionForCurrentThread();
+    if (!db.isOpen())
+        return noConnection().error();
+
+    // The transcript is joined to the volume's current rows on all four parts of
+    // its key, so a transcript of a file that has since changed is not answered
+    // even before the next commit sweeps it out.
+    QString sql = QStringLiteral(
+        "SELECT d.id, snippet(derived_text, 0, ?, ?, '…', 12), bm25(derived_text), "
+        "f.name, v.root_uri, f.path, f.parent_path, f.is_dir, f.size, f.mtime, v.label, f.uri "
+        "FROM derived_text "
+        "JOIN derived d ON d.id = derived_text.rowid AND d.kind = 'text' "
+        "JOIN files f ON f.volume_id = d.volume_id AND f.path = d.path AND f.size = d.size "
+        "AND f.mtime = d.modified "
+        "JOIN volumes v ON v.id = f.volume_id AND v.generation = f.generation "
+        "WHERE derived_text MATCH ?");
+    QVariantList bindings { openMark, closeMark, expression };
+    if (!volumeIds.isEmpty()) {
+        QStringList marks;
+        for (const qint64 volume : volumeIds) {
+            marks << QStringLiteral("?");
+            bindings << volume;
+        }
+        sql += QStringLiteral(" AND d.volume_id IN (%1)").arg(marks.join(QStringLiteral(", ")));
+    }
+    if (!pathPrefix.isEmpty()) {
+        QString folder = pathPrefix;
+        while (folder.size() > 1 && folder.endsWith(QLatin1Char('/')))
+            folder.chop(1);
+        sql += QStringLiteral(" AND ") + underFolder(QStringLiteral("f.path"));
+        bindings << folder << (folder == QStringLiteral("/") ? folder : folder + QLatin1Char('/'));
+    }
+    sql += QStringLiteral(" ORDER BY bm25(derived_text) LIMIT ?");
+    bindings << qMax(1, limit);
+
+    QSqlQuery query(db);
+    query.prepare(sql);
+    for (const QVariant& value : std::as_const(bindings))
+        query.addBindValue(value);
+    if (!query.exec())
+        return sqlError(query, QStringLiteral("Searching the text read from images")).error();
+
+    QList<DerivedTextHit> hits;
+    while (query.next()) {
+        DerivedTextHit hit;
+        hit.derivedId = query.value(0).toLongLong();
+        hit.snippet = query.value(1).toString();
+        hit.rank = query.value(2).toDouble();
+        hit.file.name = query.value(3).toString();
+        const QString own = query.value(11).toString();
+        if (!own.isEmpty()) {
+            hit.file.uri = own;
+        } else {
+            const VfsUri root = VfsUri::fromString(query.value(4).toString());
+            hit.file.uri = VfsUri(root.scheme(), root.authority(), query.value(5).toString()).toString();
+        }
+        hit.file.parentPath = query.value(6).toString();
+        hit.file.isDir = query.value(7).toInt() != 0;
+        hit.file.size = query.value(8).toLongLong();
+        hit.file.modifiedEpoch = query.value(9).toLongLong();
+        hit.file.volumeLabel = query.value(10).toString();
+        hits.append(hit);
+    }
+    return hits;
+}
+
+Result<QList<DerivedVector>> IndexDatabase::vectors(
+    qint64 volumeId, const QStringList& paths, const QString& revision) const
+{
+    checkNotOnTheDrawingThread("vectors()");
+    if (!m_open)
+        return VfsError::make(VfsError::IoError, QStringLiteral("Index is not open"));
+    QSqlDatabase db = connectionForCurrentThread();
+    if (!db.isOpen())
+        return noConnection().error();
+
+    QList<DerivedVector> out;
+    // In chunks, so a candidate list of any length stays under SQLite's limit
+    // on bound parameters.
+    constexpr int kChunk = 500;
+    for (qsizetype from = 0; from < paths.size(); from += kChunk) {
+        const QStringList chunk = paths.mid(from, kChunk);
+        QStringList marks;
+        marks.fill(QStringLiteral("?"), chunk.size());
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral(
+            "SELECT d.path, x.dim, x.vec FROM derived d JOIN derived_vectors x ON x.derived_id = d.id "
+            "JOIN files f ON f.volume_id = d.volume_id AND f.path = d.path AND f.size = d.size "
+            "AND f.mtime = d.modified "
+            "JOIN volumes v ON v.id = f.volume_id AND v.generation = f.generation "
+            "WHERE d.volume_id = ? AND d.kind = 'vector' AND d.revision = ? AND d.path IN (%1)")
+                          .arg(marks.join(QStringLiteral(", "))));
+        query.addBindValue(volumeId);
+        query.addBindValue(revision);
+        for (const QString& path : chunk)
+            query.addBindValue(path);
+        if (!query.exec())
+            return sqlError(query, QStringLiteral("Reading what images show")).error();
+        while (query.next())
+            out.append(DerivedVector { query.value(0).toString(), query.value(1).toInt(), query.value(2).toByteArray() });
+    }
+    return out;
 }
 
 } // namespace mole

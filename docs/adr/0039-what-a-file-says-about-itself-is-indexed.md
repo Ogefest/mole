@@ -1,7 +1,11 @@
 # ADR-0039: What a file says about itself is indexed; what is in it never will be
 
 - **Date:** 2026-08-11
-- **Status:** Accepted
+- **Status:** Accepted, and amended by
+  [ADR-0109](0109-what-is-derived-from-a-files-contents-is-indexed-when-a-scan-asks.md)
+  on where the line falls: text read out of an image and a vector describing one
+  are indexed when a scan asks for them, because they are derived and bounded;
+  raw contents still are not
 
 ## Context
 

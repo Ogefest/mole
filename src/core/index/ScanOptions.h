@@ -24,6 +24,13 @@ struct ScanOptions
     /// Records what lives inside a file that is a container, so a zip of
     /// years-old projects can be searched without being opened.
     bool archives = false;
+    /// Reads the text in every image and keeps it, so `text:` can find a
+    /// screenshot by the words on it. Off by default: it costs a model download
+    /// and a fraction of a second an image the first time. See ADR-0109.
+    bool imageText = false;
+    /// Describes every image as a vector, so `shows:` can find a photograph by
+    /// what is in it. Off by default for the same reason. See ADR-0109.
+    bool imageSearch = false;
 
     /// What the index dialog opens on, and the answer for anything that has to
     /// guess.
@@ -37,7 +44,8 @@ struct ScanOptions
     /// written against, and one function is the answer to it.
     static constexpr ScanOptions dialogDefaults()
     {
-        return ScanOptions { /*incremental=*/true, /*metadata=*/false, /*archives=*/true };
+        return ScanOptions { /*incremental=*/true, /*metadata=*/false, /*archives=*/true,
+            /*imageText=*/false, /*imageSearch=*/false };
     }
 };
 

@@ -16,6 +16,7 @@ class QSqlQuery;
 #include <QString>
 
 #include <atomic>
+#include <functional>
 #include <optional>
 
 class QThread;
@@ -70,6 +71,16 @@ struct IndexVolume
     /// the unknown with the truth. See
     /// docs/adr/0057-a-volume-records-the-scan-that-built-it.md.
     std::optional<ScanOptions> scan;
+
+    /// Whether `scan` says anything about reading images -- `imageText` and
+    /// `imageSearch` -- or only about what a scan could be asked before they
+    /// existed.
+    ///
+    /// False for a volume last scanned before schema 7: its scan was never asked
+    /// about images, which is "not known" rather than "no", the same distinction
+    /// `scan` itself draws. Either way nothing was read, so a search treats it as
+    /// not covered. See ADR-0109.
+    bool imageOptionsKnown = false;
 };
 
 struct IndexSearchHit
@@ -81,6 +92,72 @@ struct IndexSearchHit
     qint64 size = 0;
     qint64 modifiedEpoch = 0;
     QString volumeLabel;
+};
+
+/// What a scan derived from a file's contents: the text read out of an image,
+/// or a vector describing what it shows. See ADR-0109.
+enum class DerivedKind
+{
+    Text,
+    Vector,
+};
+
+/// One derived result, keyed by the file's identity on its volume rather than by
+/// a row of `files`.
+///
+/// The key is the volume, the path, the size and the modification time. A
+/// result is answered for as long as all four still match the volume's current
+/// scan, and it survives a rescan, a cancelled scan and a crash without being
+/// copied anywhere -- which is the point: a transcript cost a second of CPU, and
+/// a scan that throws its rows away when it is abandoned must not throw these
+/// away with them.
+struct DerivedResult
+{
+    qint64 volumeId = -1;
+    QString path;
+    qint64 size = 0;
+    qint64 modifiedEpoch = 0;
+    DerivedKind kind = DerivedKind::Text;
+    /// The model revision that produced it. A result of another revision is not
+    /// this model's answer, and a scan asks again.
+    QString revision;
+    /// The transcript, for DerivedKind::Text. Empty is a result: the image was
+    /// read and had no text, and it is not read again.
+    QString text;
+    /// The description, for DerivedKind::Vector. Stored at unit length in half
+    /// precision whatever length it arrives at.
+    QList<float> vector;
+};
+
+/// Size and modification time of a file as a derived result recorded them.
+struct DerivedStamp
+{
+    qint64 size = 0;
+    qint64 modifiedEpoch = 0;
+    friend bool operator==(const DerivedStamp&, const DerivedStamp&) = default;
+};
+
+/// A file whose transcript matched a full-text expression.
+struct DerivedTextHit
+{
+    qint64 derivedId = -1;
+    IndexSearchHit file;
+    /// The part of the transcript around the match, with the matched words
+    /// between the markers matchText() was given.
+    QString snippet;
+    /// FTS5's bm25(): lower is a better match.
+    double rank = 0;
+};
+
+/// One stored description: its dimension and its half-precision bytes, as kept.
+struct DerivedVector
+{
+    QString path;
+    int dimension = 0;
+    QByteArray halves; ///< little-endian IEEE half precision, dimension * 2 bytes
+
+    /// The values as floats.
+    QList<float> values() const;
 };
 
 /// SQLite-backed catalogue of previously scanned trees. Searching it is what
@@ -125,7 +202,13 @@ public:
     /// Public so a test can say "up to date" without typing the number, which is
     /// a number that changes with every migration and went stale the first time
     /// one was added. See applyMigrations().
-    static constexpr int kSchemaVersion = 6;
+    static constexpr int kSchemaVersion = 7;
+
+    /// The longest transcript kept, in bytes of UTF-8. A longer one is cut at a
+    /// character boundary. See ADR-0109 for why there is a bound at all.
+    static constexpr int kMaxDerivedTextBytes = 32 * 1024;
+    /// The most dimensions a stored vector may have. A longer one is refused.
+    static constexpr int kMaxVectorDimensions = 2048;
 
     /// `filePath` is a real file; SQLite ":memory:" is not usable because the
     /// scanner and the UI share one connection by design.
@@ -160,6 +243,17 @@ public:
     /// starts and stops, which are the two moments that is correct. Pass nullptr
     /// to stop guarding.
     void doNotQueryFrom(QThread* thread);
+
+    /// Replaces the question asked of SQLite at open() about whether it was
+    /// built with FTS5. A seam for the tests: a distribution can build SQLite
+    /// without it, and what the index does then has to be checked on a machine
+    /// whose SQLite has it. Set before open().
+    void setFullTextProbe(std::function<bool(const QSqlDatabase&)> probe);
+
+    /// Whether text read from images can be stored and searched: the SQLite this
+    /// build runs on has FTS5. Everything else, vectors included, works either
+    /// way. Known once the index is open.
+    bool fullTextAvailable() const { return m_fullText; }
 
     // ---- volumes ---------------------------------------------------------
 
@@ -226,6 +320,48 @@ public:
     /// ever visible and the next beginScan() sweeps it out.
     [[nodiscard]] Result<void> abandonScan(qint64 volumeId, qint64 generation);
 
+    // ---- what a scan derived from contents ----------------------------------
+    //
+    // Text read out of an image and vectors describing one, kept beside the
+    // scan's rows rather than among them. See ADR-0109 and the note on
+    // DerivedResult for why the key is the file's identity and not its row.
+
+    /// Writes a batch of results in one transaction, each replacing whatever the
+    /// same file had of the same kind. Refuses the whole batch, writing nothing,
+    /// if any vector is empty, longer than kMaxVectorDimensions or of zero length,
+    /// or if a transcript arrives while fullTextAvailable() is false. A
+    /// transcript longer than kMaxDerivedTextBytes is cut, not refused.
+    [[nodiscard]] Result<void> writeDerived(const QList<DerivedResult>& results);
+
+    /// Every path of `volumeId` with a result of `kind` from `revision`, against
+    /// the size and modification time it was recorded for.
+    ///
+    /// What a scan reads once before it starts, to tell which files already have
+    /// an answer from this model: one whose stamp still matches costs nothing.
+    [[nodiscard]] Result<QHash<QString, DerivedStamp>> derivedStamps(
+        qint64 volumeId, DerivedKind kind, const QString& revision) const;
+
+    /// The stored transcript of one file, whether or not it is still current, or
+    /// nothing when there is none.
+    [[nodiscard]] Result<std::optional<QString>> transcript(qint64 volumeId, const QString& path) const;
+
+    /// Files whose current transcript matches `expression`, best first.
+    ///
+    /// `expression` is FTS5 query syntax and is passed through as it is: turning
+    /// what somebody typed into one is the query language's business (MOLE-480).
+    /// Only transcripts whose key still matches the volume's current scan are
+    /// answered. `volumeIds` empty means every volume; `pathPrefix` empty means
+    /// anywhere, otherwise the folder itself and what is under it.
+    [[nodiscard]] Result<QList<DerivedTextHit>> matchText(const QString& expression,
+        const QList<qint64>& volumeIds, const QString& pathPrefix, int limit,
+        const QString& openMark = QStringLiteral("["), const QString& closeMark = QStringLiteral("]")) const;
+
+    /// The current vectors of `revision` for these paths of `volumeId`, in no
+    /// particular order. A path with no current vector of that revision is
+    /// absent from the answer.
+    [[nodiscard]] Result<QList<DerivedVector>> vectors(
+        qint64 volumeId, const QStringList& paths, const QString& revision) const;
+
     // ---- reading ---------------------------------------------------------
 
     /// Answers the part of `query` that SQL can express.
@@ -265,6 +401,12 @@ private:
     /// Warns when `what` is being asked from the thread that draws the window.
     void checkNotOnTheDrawingThread(const char* what) const;
     Result<void> applyMigrations();
+    /// Creates the full-text table if this SQLite can, and clears rows of it
+    /// that no longer belong to a derived result. Separate from the migrations
+    /// because it follows the SQLite that is running rather than the schema: an
+    /// index migrated where FTS5 was missing gets the table the first time it is
+    /// opened where it is not.
+    Result<void> ensureFullTextTable();
     /// The failure to report when this thread has no connection, carrying what
     /// the driver said about why -- which sqlError() cannot, having only an
     /// invalid QSqlDatabase to ask.
@@ -287,6 +429,9 @@ private:
     /// The thread queries must not come from, or nullptr. Atomic for the same
     /// reason: it is read by a reader holding nothing.
     std::atomic<QThread*> m_noQueriesFrom = nullptr;
+    /// Whether this SQLite has FTS5, decided at open(). Atomic for a reader.
+    std::atomic<bool> m_fullText = false;
+    std::function<bool(const QSqlDatabase&)> m_fullTextProbe;
 };
 
 } // namespace mole

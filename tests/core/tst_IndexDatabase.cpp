@@ -65,7 +65,33 @@ private slots:
     void aReadDoesNotWaitForAWriteInFlight();
     void operationsFailCleanlyWhenClosed();
 
+    // What a scan derives from a file's contents (MOLE-474, ADR-0109).
+    void anIndexFromSchemaSixMigratesWithEveryRowAndNothingDerived();
+    void aTranscriptIsAnsweredOnlyWhileItsFileIsUnchanged();
+    void anAbandonedScanKeepsWhatWasReadFromItsImages();
+    void aTranscriptOverTheBoundIsCutWhereACharacterStarts();
+    void aVectorIsKeptAtUnitLengthInHalfPrecisionAndAnOversizedOneIsRefused();
+    void aSearchOfTranscriptsIsScopedAndFoldsDiacritics();
+    void forgettingAVolumeTakesWhatWasReadFromItsImages();
+    void aVolumeRecordsWhetherItsImagesWereRead();
+    void withoutFullTextTheIndexOpensAndSaysTextSearchIsUnavailable();
+
 private:
+    /// Rows of `table` in the file, asked on a connection of the test's own.
+    qint64 rawCount(const QString& table) const;
+    /// A transcript for `file` of `volume`, keyed as a scan would key it.
+    static DerivedResult textFor(qint64 volume, const IndexedFile& file, const QString& text)
+    {
+        DerivedResult result;
+        result.volumeId = volume;
+        result.path = file.path;
+        result.size = file.size;
+        result.modifiedEpoch = file.modifiedEpoch;
+        result.kind = DerivedKind::Text;
+        result.revision = QStringLiteral("ppocr-test-1");
+        result.text = text;
+        return result;
+    }
     IndexedFile makeFile(const QString& path, qint64 size = 0, bool isDir = false) const;
     /// A volume whose one finished scan holds `paths`.
     qint64 seedVolume(const QString& uri, const QStringList& paths);
@@ -1253,6 +1279,358 @@ void TestIndexDatabase::anIndexWrittenBeforeTheOptionsAnswersNotKnown()
     const IndexVolume rescanned = upgraded.volumes().value().first();
     QVERIFY(rescanned.scan.has_value());
     QVERIFY(rescanned.scan->metadata);
+}
+
+qint64 TestIndexDatabase::rawCount(const QString& table) const
+{
+    const QString name = QStringLiteral("raw_table_count");
+    qint64 rows = -1;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(QDir(m_dir->path()).filePath(QStringLiteral("index.sqlite")));
+        if (db.open()) {
+            QSqlQuery query(db);
+            if (query.exec(QStringLiteral("SELECT COUNT(*) FROM %1").arg(table)) && query.next())
+                rows = query.value(0).toLongLong();
+        }
+    }
+    QSqlDatabase::removeDatabase(name);
+    return rows;
+}
+
+/// Schema 7 adds what a scan derives from contents, and an index from the
+/// version before it has to open with every row it had and nothing derived --
+/// the migration cannot be tested against a database the migration built, so
+/// the version 7 parts are taken out by hand first.
+void TestIndexDatabase::anIndexFromSchemaSixMigratesWithEveryRowAndNothingDerived()
+{
+    const Result<qint64> volume
+        = m_db->upsertVolume(VfsUri::fromString(QStringLiteral("file:///shots")), QStringLiteral("shots"));
+    QVERIFY(volume.ok());
+    ScanOptions asked;
+    asked.metadata = true;
+    QVERIFY(rescan(volume.value(),
+        { makeFile(QStringLiteral("/shots/a.png"), 10), makeFile(QStringLiteral("/shots/b.png"), 20),
+            makeFile(QStringLiteral("/shots/c.txt"), 30) },
+        asked));
+    const QString path = QDir(m_dir->path()).filePath(QStringLiteral("index.sqlite"));
+    m_db.reset();
+
+    const QString name = QStringLiteral("wound_back_to_6");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(path);
+        QVERIFY(db.open());
+        QSqlQuery query(db);
+        QVERIFY(query.exec(QStringLiteral("DROP TABLE derived_text")));
+        QVERIFY(query.exec(QStringLiteral("DROP TABLE derived_vectors")));
+        QVERIFY(query.exec(QStringLiteral("DROP TABLE derived")));
+        QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_files_volume_path")));
+        QVERIFY(query.exec(QStringLiteral("ALTER TABLE volumes DROP COLUMN scan_image_text")));
+        QVERIFY(query.exec(QStringLiteral("ALTER TABLE volumes DROP COLUMN scan_image_search")));
+        QVERIFY(query.exec(QStringLiteral("PRAGMA user_version=6")));
+    }
+    QSqlDatabase::removeDatabase(name);
+
+    m_db = std::make_unique<IndexDatabase>(path);
+    QVERIFY2(m_db->open().ok(), "an index from schema 6 must still open");
+    QCOMPARE(m_db->pragmaValue(QStringLiteral("user_version")).toInt(), 7);
+
+    // Every row it had.
+    QCOMPARE(m_db->fileCount().value(), 3);
+    QCOMPARE(m_db->search(named(QStringLiteral("b.png"))).value().size(), 1);
+    const IndexVolume migrated = m_db->volumes().value().first();
+    QVERIFY(migrated.scan.has_value());
+    QVERIFY(migrated.scan->metadata);
+    // It was never asked about images, which is not the same as "no".
+    QVERIFY(!migrated.imageOptionsKnown);
+
+    // And the derived tables, there and empty.
+    QCOMPARE(rawCount(QStringLiteral("derived")), 0);
+    QCOMPARE(rawCount(QStringLiteral("derived_vectors")), 0);
+    QCOMPARE(rawCount(QStringLiteral("derived_text")), 0);
+    QVERIFY(m_db->derivedStamps(volume.value(), DerivedKind::Text, QStringLiteral("any")).value().isEmpty());
+}
+
+/// A result is keyed by the file's volume, path, size and modification time. It
+/// is answered while all four match the current scan, not answered once they do
+/// not, and swept out by the next commit -- in that order, because the sweep is
+/// a tidy-up and the join is what keeps a search honest in between.
+void TestIndexDatabase::aTranscriptIsAnsweredOnlyWhileItsFileIsUnchanged()
+{
+    const Result<qint64> volume
+        = m_db->upsertVolume(VfsUri::fromString(QStringLiteral("file:///shots")), QStringLiteral("shots"));
+    QVERIFY(volume.ok());
+    IndexedFile shot = makeFile(QStringLiteral("/shots/chat.png"), 4096);
+    QVERIFY(rescan(volume.value(), { shot }));
+
+    QVERIFY(m_db->writeDerived({ textFor(volume.value(), shot, QStringLiteral("Prezentacja wyników kwartalnych")) })
+                .ok());
+    Result<QList<DerivedTextHit>> hits = m_db->matchText(QStringLiteral("wyników"), {}, {}, 10);
+    QVERIFY(hits.ok());
+    QCOMPARE(hits.value().size(), 1);
+    QCOMPARE(hits.value().first().file.name, QStringLiteral("chat.png"));
+    QCOMPARE(hits.value().first().file.uri, QStringLiteral("file:///shots/chat.png"));
+    QVERIFY2(hits.value().first().snippet.contains(QStringLiteral("[wyników]")), qPrintable(hits.value().first().snippet));
+
+    // The file changes. The next scan has written its new row but not committed:
+    // the volume still serves the old scan, and the transcript still describes it.
+    IndexedFile changed = shot;
+    changed.modifiedEpoch += 60;
+    const Result<qint64> scan = m_db->beginScan(volume.value());
+    QVERIFY(scan.ok());
+    QVERIFY(m_db->insertBatch(volume.value(), scan.value(), { changed }).ok());
+    QCOMPARE(m_db->matchText(QStringLiteral("wyników"), {}, {}, 10).value().size(), 1);
+
+    // Committed, the transcript describes a file that is no longer there: not
+    // answered, and gone from the table.
+    QVERIFY(m_db->commitScan(volume.value(), scan.value(), QDateTime::currentDateTime(), ScanOptions {}).ok());
+    QCOMPARE(m_db->matchText(QStringLiteral("wyników"), {}, {}, 10).value().size(), 0);
+    QCOMPARE(rawCount(QStringLiteral("derived")), 0);
+    QCOMPARE(rawCount(QStringLiteral("derived_text")), 0);
+
+    // The other half of the key, without a commit to tidy up after it: a
+    // transcript written for a stamp the current scan does not have is kept and
+    // never answered.
+    IndexedFile older = changed;
+    older.size = 1;
+    QVERIFY(m_db->writeDerived({ textFor(volume.value(), older, QStringLiteral("stare wyniki")) }).ok());
+    QCOMPARE(rawCount(QStringLiteral("derived")), 1);
+    QCOMPARE(m_db->matchText(QStringLiteral("wyniki"), {}, {}, 10).value().size(), 0);
+}
+
+/// An abandoned scan throws away its rows, and must not throw away what it read
+/// from images: that is the reason results are keyed apart from the rows. The
+/// next scan of the same unchanged file finds them and has nothing to ask for.
+void TestIndexDatabase::anAbandonedScanKeepsWhatWasReadFromItsImages()
+{
+    const Result<qint64> volume
+        = m_db->upsertVolume(VfsUri::fromString(QStringLiteral("file:///shots")), QStringLiteral("shots"));
+    QVERIFY(volume.ok());
+    const IndexedFile shot = makeFile(QStringLiteral("/shots/list.png"), 2048);
+    const IndexedFile blank = makeFile(QStringLiteral("/shots/blank.png"), 512);
+
+    const Result<qint64> first = m_db->beginScan(volume.value());
+    QVERIFY(first.ok());
+    QVERIFY(m_db->insertBatch(volume.value(), first.value(), { shot, blank }).ok());
+    // An image with no text is a result too: read, found empty, not to be read
+    // again.
+    QVERIFY(m_db->writeDerived({ textFor(volume.value(), shot, QStringLiteral("Faktura za prąd")),
+                                   textFor(volume.value(), blank, QString()) })
+                .ok());
+    QVERIFY(m_db->abandonScan(volume.value(), first.value()).ok());
+    QCOMPARE(rawCount(QStringLiteral("derived")), 2);
+
+    // The next scan of the same files.
+    const Result<qint64> second = m_db->beginScan(volume.value());
+    QVERIFY(second.ok());
+    QVERIFY(m_db->insertBatch(volume.value(), second.value(), { shot, blank }).ok());
+    const QHash<QString, DerivedStamp> done
+        = m_db->derivedStamps(volume.value(), DerivedKind::Text, QStringLiteral("ppocr-test-1")).value();
+    QCOMPARE(done.size(), 2);
+    QCOMPARE(done.value(shot.path), (DerivedStamp { shot.size, shot.modifiedEpoch }));
+    QCOMPARE(done.value(blank.path), (DerivedStamp { blank.size, blank.modifiedEpoch }));
+    // Another model's revision has nothing, so a scan with it would ask again.
+    QVERIFY(m_db->derivedStamps(volume.value(), DerivedKind::Text, QStringLiteral("ppocr-test-2")).value().isEmpty());
+
+    QVERIFY(m_db->commitScan(volume.value(), second.value(), QDateTime::currentDateTime(), ScanOptions {}).ok());
+    QCOMPARE(m_db->matchText(QStringLiteral("faktura"), {}, {}, 10).value().size(), 1);
+    QCOMPARE(m_db->transcript(volume.value(), blank.path).value(), std::optional<QString>(QString()));
+}
+
+/// The bound is enforced here rather than trusted to the caller: a transcript is
+/// cut at 32 KiB of UTF-8, where a character starts, so what is stored is still
+/// text. Three-byte characters, so the limit falls inside one.
+void TestIndexDatabase::aTranscriptOverTheBoundIsCutWhereACharacterStarts()
+{
+    const qint64 volume = seedVolume(QStringLiteral("file:///shots"), { QStringLiteral("/shots/long.png") });
+    QVERIFY(volume >= 0);
+    const QString euros(20000, QChar(0x20AC)); // € is three bytes of UTF-8
+    QVERIFY(m_db->writeDerived({ textFor(volume, makeFile(QStringLiteral("/shots/long.png")), euros) }).ok());
+
+    const std::optional<QString> stored = m_db->transcript(volume, QStringLiteral("/shots/long.png")).value();
+    QVERIFY(stored.has_value());
+    QCOMPARE(stored->size(), IndexDatabase::kMaxDerivedTextBytes / 3); // 10,922 whole characters
+    QCOMPARE(stored->toUtf8().size(), 32766);
+    QVERIFY(stored->toUtf8().size() <= IndexDatabase::kMaxDerivedTextBytes);
+    QCOMPARE(*stored, euros.left(stored->size()));
+}
+
+/// Vectors go in at unit length and half precision, two bytes a dimension, and
+/// one past the bound is refused with nothing of its batch written.
+void TestIndexDatabase::aVectorIsKeptAtUnitLengthInHalfPrecisionAndAnOversizedOneIsRefused()
+{
+    const qint64 volume = seedVolume(QStringLiteral("file:///photos"),
+        { QStringLiteral("/photos/dog.jpg"), QStringLiteral("/photos/cat.jpg") });
+    QVERIFY(volume >= 0);
+    DerivedResult dog;
+    dog.volumeId = volume;
+    dog.path = QStringLiteral("/photos/dog.jpg");
+    dog.modifiedEpoch = 1700000000;
+    dog.kind = DerivedKind::Vector;
+    dog.revision = QStringLiteral("siglip2-test-1");
+    dog.vector = { 3.0f, 4.0f };
+    QVERIFY(m_db->writeDerived({ dog }).ok());
+
+    const QList<DerivedVector> read
+        = m_db->vectors(volume, { dog.path, QStringLiteral("/photos/cat.jpg") }, dog.revision).value();
+    QCOMPARE(read.size(), 1);
+    QCOMPARE(read.first().path, dog.path);
+    QCOMPARE(read.first().dimension, 2);
+    QCOMPARE(read.first().halves.size(), 4);
+    const QList<float> values = read.first().values();
+    QVERIFY(qAbs(values.at(0) - 0.6f) < 1e-3f);
+    QVERIFY(qAbs(values.at(1) - 0.8f) < 1e-3f);
+    // Another revision's vectors are another model's, and are not handed out.
+    QVERIFY(m_db->vectors(volume, { dog.path }, QStringLiteral("siglip2-test-2")).value().isEmpty());
+
+    // 4,096 dimensions, beside a perfectly good vector: the batch is refused
+    // whole, so the good one is not written either.
+    DerivedResult cat = dog;
+    cat.path = QStringLiteral("/photos/cat.jpg");
+    DerivedResult huge = dog;
+    huge.vector = QList<float>(4096, 1.0f);
+    const Result<void> refused = m_db->writeDerived({ cat, huge });
+    QVERIFY(!refused.ok());
+    QVERIFY2(refused.error().message.contains(QStringLiteral("4096")), qPrintable(refused.error().message));
+    QCOMPARE(m_db->vectors(volume, { cat.path }, dog.revision).value().size(), 0);
+
+    // And one with no length has no direction to keep.
+    DerivedResult zero = cat;
+    zero.vector = { 0.0f, 0.0f };
+    QVERIFY(!m_db->writeDerived({ zero }).ok());
+}
+
+/// The read side MOLE-480 builds on: a match restricted to volumes and to a
+/// folder, ranked, with diacritics folded on both sides -- OCR drops and invents
+/// them, so wynikow has to find wyników.
+void TestIndexDatabase::aSearchOfTranscriptsIsScopedAndFoldsDiacritics()
+{
+    const qint64 work = seedVolume(QStringLiteral("file:///work"),
+        { QStringLiteral("/work/q3/slide.png"), QStringLiteral("/work/q3_old/slide.png"), QStringLiteral("/work/misc.png") });
+    const qint64 home = seedVolume(QStringLiteral("file:///home"), { QStringLiteral("/home/note.png") });
+    QVERIFY(work >= 0 && home >= 0);
+    QVERIFY(m_db->writeDerived({
+                                   textFor(work, makeFile(QStringLiteral("/work/q3/slide.png")),
+                                       QStringLiteral("Prezentacja wyników kwartalnych dla zarządu")),
+                                   textFor(work, makeFile(QStringLiteral("/work/q3_old/slide.png")),
+                                       QStringLiteral("Stare wyniki")),
+                                   textFor(work, makeFile(QStringLiteral("/work/misc.png")),
+                                       QStringLiteral("wyniki wyniki wyniki, i nic więcej")),
+                                   textFor(home, makeFile(QStringLiteral("/home/note.png")),
+                                       QStringLiteral("Wyniki badań")),
+                               })
+                .ok());
+
+    // Without the marks, as somebody types it.
+    QCOMPARE(m_db->matchText(QStringLiteral("wynikow"), {}, {}, 10).value().size(), 1);
+    QCOMPARE(m_db->matchText(QStringLiteral("wyniki"), {}, {}, 10).value().size(), 3);
+
+    // One volume.
+    QCOMPARE(m_db->matchText(QStringLiteral("wyniki"), { home }, {}, 10).value().size(), 1);
+    // One folder, and not the folder whose name merely starts the same way.
+    const QList<DerivedTextHit> folder = m_db->matchText(QStringLiteral("wyniki"), { work }, QStringLiteral("/work/q3_old"), 10).value();
+    QCOMPARE(folder.size(), 1);
+    QCOMPARE(folder.first().file.uri, QStringLiteral("file:///work/q3_old/slide.png"));
+    QCOMPARE(m_db->matchText(QStringLiteral("wyniki"), { work }, QStringLiteral("/work/q3"), 10).value().size(), 0);
+
+    // Best first: the transcript that says it three times outranks the one that
+    // says it once.
+    const QList<DerivedTextHit> ranked = m_db->matchText(QStringLiteral("wyniki"), { work }, {}, 10).value();
+    QCOMPARE(ranked.size(), 2);
+    QCOMPARE(ranked.first().file.name, QStringLiteral("misc.png"));
+    QVERIFY(ranked.first().rank < ranked.last().rank);
+}
+
+void TestIndexDatabase::forgettingAVolumeTakesWhatWasReadFromItsImages()
+{
+    const qint64 gone = seedVolume(QStringLiteral("file:///gone"), { QStringLiteral("/gone/a.png") });
+    const qint64 kept = seedVolume(QStringLiteral("file:///kept"), { QStringLiteral("/kept/a.png") });
+    QVERIFY(gone >= 0 && kept >= 0);
+    DerivedResult vector;
+    vector.volumeId = gone;
+    vector.path = QStringLiteral("/gone/a.png");
+    vector.modifiedEpoch = 1700000000;
+    vector.kind = DerivedKind::Vector;
+    vector.revision = QStringLiteral("siglip2-test-1");
+    vector.vector = { 1.0f, 0.0f };
+    QVERIFY(m_db->writeDerived({ textFor(gone, makeFile(QStringLiteral("/gone/a.png")), QStringLiteral("pożegnanie")),
+                                   vector,
+                                   textFor(kept, makeFile(QStringLiteral("/kept/a.png")), QStringLiteral("zostaje")) })
+                .ok());
+    QCOMPARE(rawCount(QStringLiteral("derived")), 3);
+
+    QVERIFY(m_db->removeVolume(gone).ok());
+    QCOMPARE(rawCount(QStringLiteral("derived")), 1);
+    QCOMPARE(rawCount(QStringLiteral("derived_vectors")), 0);
+    QCOMPARE(rawCount(QStringLiteral("derived_text")), 1);
+    QCOMPARE(m_db->matchText(QStringLiteral("zostaje"), {}, {}, 10).value().size(), 1);
+}
+
+void TestIndexDatabase::aVolumeRecordsWhetherItsImagesWereRead()
+{
+    const Result<qint64> volume
+        = m_db->upsertVolume(VfsUri::fromString(QStringLiteral("file:///shots")), QStringLiteral("shots"));
+    QVERIFY(volume.ok());
+    ScanOptions asked;
+    asked.imageText = true;
+    QVERIFY(rescan(volume.value(), { makeFile(QStringLiteral("/shots/a.png")) }, asked));
+
+    IndexVolume recorded = m_db->volumes().value().first();
+    QVERIFY(recorded.imageOptionsKnown);
+    QVERIFY(recorded.scan->imageText);
+    QVERIFY(!recorded.scan->imageSearch);
+
+    asked.imageText = false;
+    asked.imageSearch = true;
+    QVERIFY(rescan(volume.value(), { makeFile(QStringLiteral("/shots/a.png")) }, asked));
+    recorded = m_db->volumes().value().first();
+    QVERIFY(!recorded.scan->imageText);
+    QVERIFY(recorded.scan->imageSearch);
+}
+
+/// FTS5 is probed, not assumed. Without it the index opens, says so, and keeps
+/// everything else -- vectors included. Opened again where SQLite has it, the
+/// table appears without a migration.
+void TestIndexDatabase::withoutFullTextTheIndexOpensAndSaysTextSearchIsUnavailable()
+{
+    QVERIFY(m_db->fullTextAvailable());
+    m_db.reset();
+    m_dir = std::make_unique<QTemporaryDir>();
+    QVERIFY(m_dir->isValid());
+    const QString path = QDir(m_dir->path()).filePath(QStringLiteral("index.sqlite"));
+
+    m_db = std::make_unique<IndexDatabase>(path);
+    m_db->setFullTextProbe([](const QSqlDatabase&) { return false; });
+    QVERIFY2(m_db->open().ok(), "an index on a SQLite without FTS5 must still open");
+    QVERIFY(!m_db->fullTextAvailable());
+    QCOMPARE(rawCount(QStringLiteral("derived_text")), -1); // no such table
+
+    const qint64 volume = seedVolume(QStringLiteral("file:///shots"), { QStringLiteral("/shots/a.png") });
+    QVERIFY(volume >= 0);
+    const Result<void> text = m_db->writeDerived({ textFor(volume, makeFile(QStringLiteral("/shots/a.png")), QStringLiteral("x")) });
+    QVERIFY(!text.ok());
+    QCOMPARE(text.error().message, QStringLiteral("This build's SQLite cannot search text"));
+    QVERIFY(!m_db->matchText(QStringLiteral("x"), {}, {}, 10).ok());
+
+    DerivedResult vector;
+    vector.volumeId = volume;
+    vector.path = QStringLiteral("/shots/a.png");
+    vector.modifiedEpoch = 1700000000;
+    vector.kind = DerivedKind::Vector;
+    vector.revision = QStringLiteral("siglip2-test-1");
+    vector.vector = { 1.0f, 1.0f };
+    QVERIFY(m_db->writeDerived({ vector }).ok());
+    QVERIFY(rescan(volume, { makeFile(QStringLiteral("/shots/a.png")) }));
+    QCOMPARE(m_db->vectors(volume, { vector.path }, vector.revision).value().size(), 1);
+    QVERIFY(m_db->removeVolume(volume).ok());
+
+    // The same file, where SQLite has FTS5.
+    m_db.reset();
+    m_db = std::make_unique<IndexDatabase>(path);
+    QVERIFY(m_db->open().ok());
+    QVERIFY(m_db->fullTextAvailable());
+    QCOMPARE(rawCount(QStringLiteral("derived_text")), 0);
 }
 
 void TestIndexDatabase::survivesAccessFromSeveralThreads()
