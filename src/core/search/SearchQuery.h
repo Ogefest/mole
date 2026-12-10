@@ -139,6 +139,14 @@ struct SearchPredicate
         /// in any language, embedded once per search and compared with the
         /// vectors a scan stored. Index only, like ImageText. See MOLE-481.
         ImageLike,
+        /// What plain words on the line mean: anything the index can answer
+        /// quickly. On an index, a file whose name contains `text`, or whose
+        /// transcript matches it by the `text:` rule, or one of whose facts
+        /// contains it -- each found by a query of its own and the rows told
+        /// apart by IndexSearchHit::sources. A walk can read none of the last two
+        /// without opening every file, so there it is the name alone. See
+        /// MOLE-493 and ADR-0112.
+        Anything,
     };
 
     enum class Match {
@@ -202,6 +210,9 @@ struct SearchPredicate
     static SearchPredicate imageText(const QString& text);
     /// What an image shows. Index only; a walk answers it with nothing.
     static SearchPredicate imageLike(const QString& description);
+    /// What plain words mean: a name, a transcript or a fact on an index, a
+    /// name on a walk. See Field::Anything.
+    static SearchPredicate anything(const QString& text, bool caseSensitive = false);
     /// Whether this criterion can be answered only from the index: a walk that
     /// meets it finds no file matching, rather than every file.
     bool isIndexOnly() const { return field == Field::ImageText || field == Field::ImageLike; }

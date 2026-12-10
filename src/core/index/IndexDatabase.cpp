@@ -1143,6 +1143,64 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query, Im
     if (!db.isOpen())
         return noConnection().error();
 
+    // Plain words: three questions, each answered by the query this function
+    // already knows how to make, and the answers joined. One query with an OR
+    // across them cannot be written, because FTS5's MATCH may not sit inside an
+    // OR -- and three of them also say, for free, where each row matched. Name
+    // first, then transcripts best first, then facts; a row found twice is kept
+    // where it first came and gains the second source. See MOLE-493.
+    {
+        const SearchPlan words = planSearch(query, SearchSource::Index);
+        const auto anything = std::find_if(words.pushedDown().cbegin(), words.pushedDown().cend(),
+            [](const SearchPredicate& p) { return p.field == SearchPredicate::Field::Anything; });
+        if (anything != words.pushedDown().cend()) {
+            const SearchPredicate asked = *anything;
+            SearchQuery base = query;
+            base.predicates.removeIf([](const SearchPredicate& p) { return p.field == SearchPredicate::Field::Anything; });
+
+            SearchPredicate anyFact;
+            anyFact.field = SearchPredicate::Field::Metadata;
+            anyFact.match = SearchPredicate::Match::Contains;
+            anyFact.list = { QString() }; // any key: see the Metadata clause below
+            anyFact.text = asked.text;
+            anyFact.caseSensitive = asked.caseSensitive;
+            anyFact.cost = PredicateCost::PushedDown;
+
+            QList<std::pair<SearchPredicate, int>> askings {
+                { SearchPredicate::name(asked.text, asked.caseSensitive), MatchedName } };
+            if (m_fullText && !fullTextExpression(asked.text).isEmpty())
+                askings.append({ SearchPredicate::imageText(asked.text), MatchedImageText });
+            askings.append({ anyFact, MatchedMetadata });
+
+            QList<IndexSearchHit> joined;
+            QHash<QString, qsizetype> rowOf;
+            const int limit = query.effectiveLimit();
+            for (const auto& [predicate, source] : askings) {
+                SearchQuery one = base;
+                one.add(predicate);
+                Result<QList<IndexSearchHit>> found = search(one, nullptr);
+                if (!found.ok())
+                    return found;
+                for (IndexSearchHit& hit : found.value()) {
+                    const auto known = rowOf.constFind(hit.uri);
+                    if (known != rowOf.constEnd()) {
+                        IndexSearchHit& kept = joined[*known];
+                        kept.sources |= source;
+                        if (kept.snippet.isEmpty())
+                            kept.snippet = hit.snippet;
+                        continue;
+                    }
+                    if (joined.size() >= limit)
+                        continue;
+                    hit.sources = source;
+                    rowOf.insert(hit.uri, joined.size());
+                    joined.append(std::move(hit));
+                }
+            }
+            return joined;
+        }
+    }
+
     // The generations having to agree is what keeps a scan in progress out of
     // the answer: its rows are in the table and belong to no volume yet.
     QString sql = QStringLiteral(
@@ -1266,6 +1324,17 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query, Im
             const QString key = predicate.list.value(0);
             const QString exists
                 = predicate.negate ? QStringLiteral(" AND NOT EXISTS") : QStringLiteral(" AND EXISTS");
+            // No key: any fact at all, which is what plain words ask of one. One
+            // pass over the table rather than a subquery per file, since no index
+            // starts with the text. See MOLE-493.
+            if (key.isEmpty()) {
+                sql += (predicate.negate ? QStringLiteral(" AND f.id NOT IN") : QStringLiteral(" AND f.id IN"))
+                    + (predicate.caseSensitive
+                            ? QStringLiteral(" (SELECT m.file_id FROM file_facts m WHERE instr(m.text, ?) > 0)")
+                            : QStringLiteral(" (SELECT m.file_id FROM file_facts m WHERE instr(m.text_folded, ?) > 0)"));
+                bindings.append(predicate.caseSensitive ? predicate.text : foldForSearch(predicate.text));
+                break;
+            }
             if (predicate.match == SearchPredicate::Match::AtLeast
                 || predicate.match == SearchPredicate::Match::AtMost) {
                 sql += exists
@@ -1359,6 +1428,9 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query, Im
         case SearchPredicate::Field::ImageText:
         case SearchPredicate::Field::ImageLike:
             // Joined above, before this loop.
+            break;
+        case SearchPredicate::Field::Anything:
+            // Answered by the three queries at the top, and never reaches here.
             break;
         }
     }

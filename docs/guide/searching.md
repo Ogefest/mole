@@ -7,9 +7,20 @@ searching, and matches appear as they are found rather than in one lump at the e
 
 ![The search box](images/12-search-box.png)
 
-There is one search, and it is one box: a name and `Enter` is the whole of the common
-case, exactly as it has always been. Everything below is a field on it, none of it is
-compulsory, and all of it is behind **More**.
+There is one search, and it is one box: a few words and `Enter` is the whole of the common
+case. Everything below is a field on it, none of it is compulsory, and all of it is behind
+**More**.
+
+**Plain words look everywhere the index can answer quickly.** In a folder that was indexed,
+`kowalski` finds a file called `kowalski-cv.pdf`, a screenshot that says *Kowalski* (when
+the scan read text in images), and a document whose author is Kowalski (when it recorded what
+files say about themselves). Where images were described, it also adds pictures that look
+like the words, after everything else. Each row that was not found by its name says how
+it was found — *text in image*, *file details*, *looks like* — and chips above the
+results, each with a count, switch any of those groups off. You do not have to remember
+which key holds what. In a folder nobody indexed, plain words find names: nothing else can
+be answered without opening every file. `content:` — the words inside a file, read live —
+is the one thing you ask for by name, because it does open every file.
 
 A search answers four questions, and the rest of this page is those four in order.
 **Where** to look. **What you know about the file.** **What is in it.** And **what about
@@ -62,9 +73,10 @@ is the control that matters, and why every index says its own age in the *Indexe
 
 *More* folds out everything that is not needed most of the time.
 
-- **Name**, read three ways — *contains*, *matches* a shape like `report-*.pdf`, or an
-  *expression*. Chosen rather than guessed at, because a file really called `a.b` is not a
-  pattern. *Whole words* stops `report` matching `reporting`.
+- **Words**, looked for *anywhere* (the default, described above), *in names* only, or as a
+  name that *matches* a shape like `report-*.pdf` or an *expression*. Chosen rather than
+  guessed at, because a file really called `a.b` is not a pattern. *Whole words* stops
+  `report` matching `reporting`, and makes it a name search.
 - **Time.** *Changed* takes a range, and both ends are typed the way people say them:
   `today`, `yesterday`, `this week`, `this month`, `last 7 days`, `>30d`, or a plain
   `2026-03-01`. Anything it cannot read is ignored rather than guessed at. *Made* and
@@ -248,9 +260,10 @@ otherwise a slowdown with no explanation anywhere. Stopping leaves the index exa
 
 ## Text in images, and what a picture shows
 
-Two keys search what a scan recorded about images (see [What a scan is asked
-for](#what-a-scan-is-asked-for)). **Both are answered only by the index**, so they search
-only folders that were indexed with the matching option ticked.
+Plain words already look at both (see the top of this page). Two keys ask for one of them
+alone (see [What a scan is asked for](#what-a-scan-is-asked-for)). **Both are answered
+only by the index**, so they search only folders that were indexed with the matching
+option ticked.
 
 **`text:` finds an image by the words on it**: a screenshot of a slide, a photograph of a
 receipt, a scanned page.
@@ -364,7 +377,8 @@ name:/^IMG_\d{4}/ -path:node_modules
 text:"prezentacja wyniki" shows:"a dog on a beach"
 ```
 
-Bare words are a name substring, as they are in every search box. `key:value`, with `>`,
+Bare words look anywhere the index can answer quickly, as described at the top of this
+page; `name:` makes them a name and nothing else. `key:value`, with `>`,
 `<`, `>=` and `<=` for anything numeric or dated. A `-` in front negates. Quotes hold a
 space, commas hold a list, and `/…/` holds a regular expression — the one place a pattern
 is guessed at, and why the name field has a mode of its own. The metadata keys are keys

@@ -29,6 +29,14 @@ class FileListModel : public QAbstractListModel
     Q_PROPERTY(QString sortColumn READ sortColumn NOTIFY sortChanged)
     /// Whether there is a ranking to return to, in use or not.
     Q_PROPERTY(bool hasRanking READ hasRanking NOTIFY sortChanged)
+    /// MatchSource bits whose rows are not shown: what the chips above the
+    /// results switch off. A row is hidden only when every way it matched is
+    /// switched off, and a row that matched in no particular way never is. See
+    /// MOLE-493.
+    Q_PROPERTY(int hiddenSources READ hiddenSources WRITE setHiddenSources NOTIFY facetsChanged)
+    /// Bumped whenever a count a facet shows may have changed, so a binding can
+    /// depend on it and ask again.
+    Q_PROPERTY(int facetRevision READ facetRevision NOTIFY facetsChanged)
 
 public:
     enum Role {
@@ -85,6 +93,10 @@ public:
         IsLinkRole,
         /// A symbolic link whose target is not there: opening it can only fail.
         IsBrokenLinkRole,
+        /// Where plain words matched this row: MatchSource bits from
+        /// core/index/IndexDatabase.h. Nought when the search asked nothing that
+        /// could match in more than one way. See MOLE-493.
+        MatchSourcesRole,
     };
 
     /// Where a row came from.
@@ -176,6 +188,16 @@ public:
     /// ranking back. Only clear(), which is a new answer, drops it. Folders
     /// still lead. See MOLE-480 and MOLE-485.
     void setRanking(QHash<QString, int> rankOfUri);
+    /// Where each of these rows matched, ORed into what is already known: a walk
+    /// can confirm by name a row the index found by its transcript. See
+    /// MOLE-493.
+    void addMatchSources(const QHash<QString, int>& sourcesOfUri);
+    int hiddenSources() const { return m_hiddenSources; }
+    void setHiddenSources(int sources);
+    /// How many rows matched in this way, whether shown or not: the number on a
+    /// chip has to stay put while the chip is switched off.
+    Q_INVOKABLE int sourceCount(int source) const;
+    int facetRevision() const { return m_facetRevision; }
     /// Whether the ranking is what orders the rows now.
     bool isRanked() const { return m_rankingInUse && !m_ranking.isEmpty(); }
     bool hasRanking() const { return !m_ranking.isEmpty(); }
@@ -278,6 +300,7 @@ signals:
     void showHiddenChanged();
     void sortChanged();
     void selectionChanged();
+    void facetsChanged();
     void filterChanged();
 
 private:
@@ -292,6 +315,10 @@ private:
     int moveIntoPlace(int row);
 
     bool lessThan(const FileEntry& a, const FileEntry& b) const;
+    /// Whether a row gets past what is narrowing the list: hidden files, the
+    /// name filter, the facets. Withdrawn rows are judged by offset elsewhere.
+    bool passesFilters(const FileEntry& entry) const;
+    void facetsMoved();
 
     QHash<QString, int> m_annotations;
 
@@ -308,6 +335,9 @@ private:
     QHash<QString, ContentMatch> m_matches;
     QHash<QString, int> m_ranking;
     bool m_rankingInUse = false;
+    QHash<QString, int> m_sources;
+    int m_hiddenSources = 0;
+    int m_facetRevision = 0;
 
     /// Drops selected uris that are no longer present.
     void pruneSelection();

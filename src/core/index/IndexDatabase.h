@@ -98,6 +98,16 @@ struct IndexVolume
     qint64 descriptions = 0;
 };
 
+/// Where a row matched plain words: bits of IndexSearchHit::sources, and of
+/// FileListModel's MatchSourcesRole. See SearchPredicate::Field::Anything and
+/// MOLE-493.
+enum MatchSource : int {
+    MatchedName = 1 << 0,
+    MatchedImageText = 1 << 1,
+    MatchedMetadata = 1 << 2,
+    MatchedLooksLike = 1 << 3,
+};
+
 struct IndexSearchHit
 {
     QString name;
@@ -116,6 +126,9 @@ struct IndexSearchHit
     /// For a search asking `shows:`: the cosine similarity of the image to the
     /// description, between -1 and 1. 0 otherwise. See MOLE-481.
     float similarity = 0;
+    /// For plain words: which of MatchSource found this row. Nought for any other
+    /// search, whose rows all matched the same way.
+    int sources = 0;
 };
 
 /// What `shows:` needs from whoever asks the index, and what the index says back.

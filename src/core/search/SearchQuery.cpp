@@ -95,6 +95,12 @@ namespace {
             // on it" over images nobody read would answer for files the index
             // knows nothing about.
             return !predicate.negate && !predicate.text.trimmed().isEmpty();
+        case SearchPredicate::Field::Anything:
+            // Three queries the index runs and joins, one per place a word can
+            // be. A negation or a word boundary is the name's business and
+            // arrives as Field::Name instead.
+            return !predicate.negate && !predicate.wholeWord && predicate.match == SearchPredicate::Match::Contains
+                && !predicate.text.trimmed().isEmpty();
         case SearchPredicate::Field::Hidden:
         case SearchPredicate::Field::TypeClass:
         case SearchPredicate::Field::Content:
@@ -395,6 +401,17 @@ SearchPredicate SearchPredicate::imageLike(const QString& description)
     return predicate;
 }
 
+SearchPredicate SearchPredicate::anything(const QString& text, bool caseSensitive)
+{
+    SearchPredicate predicate;
+    predicate.field = Field::Anything;
+    predicate.match = Match::Contains;
+    predicate.text = text;
+    predicate.caseSensitive = caseSensitive;
+    predicate.cost = PredicateCost::PushedDown;
+    return predicate;
+}
+
 SearchPredicate SearchPredicate::imageText(const QString& text)
 {
     SearchPredicate predicate;
@@ -538,6 +555,9 @@ bool SearchPredicate::matches(const FileEntry& entry, const SearchIo& io, Conten
         switch (field) {
         case Field::Name:
             return text.isEmpty() || matchesPattern(entry.name, *this);
+        case Field::Anything:
+            // A walk has only the name to hand. See Field::Anything.
+            return text.isEmpty() || containsText(entry.name, text, caseSensitive, false);
         case Field::Path:
             return containsText(entry.uri.toString(), text, caseSensitive, wholeWord);
         case Field::Extension:
@@ -760,6 +780,7 @@ namespace {
             // The name saved queries read it back by. See MOLE-163.
             { Field::ImageText, "imageText" },
             { Field::ImageLike, "imageLike" },
+            { Field::Anything, "anything" },
         };
         return names;
     }
@@ -824,6 +845,7 @@ PredicateCost SearchPredicate::costOf(Field field)
         // Only the index can state it; the plan keeps it out of a walk's reach
         // by the walk matching nothing.
         return PredicateCost::PushedDown;
+    case Field::Anything:
     case Field::Name:
     case Field::Extension:
     case Field::Size:
@@ -1016,6 +1038,7 @@ SearchQuery& SearchQuery::addIfSet(const SearchPredicate& predicate)
     case SearchPredicate::Field::Content:
     case SearchPredicate::Field::ImageText:
     case SearchPredicate::Field::ImageLike:
+    case SearchPredicate::Field::Anything:
         if (predicate.text.trimmed().isEmpty())
             return *this;
         break;

@@ -173,10 +173,20 @@ Rectangle {
     // menu, the way a column of a table is, and Relevance only when the search
     // ranked what it found -- `text:` and `shows:` -- since that order is the
     // search's answer and the columns are other views of it.
+    ResultFacets {
+        id: facetStrip
+        objectName: "resultFacets"
+        anchors.top: actions.visible ? actions.bottom : parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 1
+        resultsModel: results.resultsModel
+    }
+
     Rectangle {
         id: sortHeader
         objectName: "resultSortHeader"
-        anchors.top: actions.visible ? actions.bottom : parent.top
+        anchors.top: facetStrip.visible ? facetStrip.bottom : (actions.visible ? actions.bottom : parent.top)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: 1
@@ -233,7 +243,8 @@ Rectangle {
     ListView {
         id: list
         objectName: "searchResults"
-        anchors.top: sortHeader.visible ? sortHeader.bottom : (actions.visible ? actions.bottom : parent.top)
+        anchors.top: sortHeader.visible ? sortHeader.bottom
+                   : (facetStrip.visible ? facetStrip.bottom : (actions.visible ? actions.bottom : parent.top))
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -290,6 +301,8 @@ Rectangle {
             required property string matchLine
             required property int matchLineNumber
             required property string containerName
+            /// MatchSource bits: how plain words found this row. See MOLE-493.
+            required property int matchSources
 
             width: ListView.view.width
             height: results.rowHeight
@@ -381,6 +394,21 @@ Rectangle {
                         color: App.colour.textFaint
                         font.pixelSize: App.smallTextSize
                     }
+                }
+
+                // How plain words found this row, when it was not by its name:
+                // the words on it, what it says about itself, or how it looks.
+                // A row found by its name needs no explaining.
+                Label {
+                    objectName: "matchSourceTag"
+                    visible: text.length > 0
+                    text: (matchSources & 1) ? ""
+                        : (matchSources & 2) ? "text in image"
+                        : (matchSources & 4) ? "file details"
+                        : (matchSources & 8) ? "looks like"
+                        : ""
+                    color: App.colour.textMuted
+                    font.pixelSize: App.smallTextSize
                 }
 
                 Label {

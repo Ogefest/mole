@@ -34,7 +34,17 @@ public:
     /// For `shows:`: how to embed the description, which model revision that is,
     /// and the model's threshold. Called on the task's own thread, once per run.
     /// Without it a query asking `shows:` fails with the reason. See MOLE-481.
+    ///
+    /// For plain words it is optional: given, the same words are also compared
+    /// with the images' vectors and the closest are added after every other row,
+    /// marked MatchedLooksLike; not given, plain words ask names, transcripts and
+    /// facts only. See MOLE-493.
     void setImageLike(TextEmbedder embed, QString revision, float threshold);
+
+    /// How many images plain words add by what they show, at most. Fewer than
+    /// `shows:` keeps, because here they follow answers that matched the words
+    /// themselves and are offered rather than asked for.
+    static constexpr int kLooksLikeKeep = 100;
 
     /// For `shows:`, after a run: vectors read, and of those, ones made by
     /// another model and skipped.
@@ -55,11 +65,13 @@ public:
 signals:
     /// Delivered on the UI thread before finished().
     void resultsReady(const mole::FileEntryList& entries);
-    /// For a search asking `text:` or `shows:`: the rows' uris best first, each
-    /// with the words that matched and how alike the image is to the description
-    /// (both may be empty), delivered after resultsReady(). See MOLE-480 and
-    /// MOLE-481.
-    void rankingReady(const QStringList& uris, const QStringList& snippets, const QList<float>& similarities);
+    /// For a search asking `text:`, `shows:` or plain words: the rows' uris best
+    /// first, each with the words that matched and how alike the image is to the
+    /// description (both may be empty), and for plain words where each matched
+    /// (MatchSource bits; nought otherwise). Delivered after resultsReady(). See
+    /// MOLE-480, MOLE-481 and MOLE-493.
+    void rankingReady(const QStringList& uris, const QStringList& snippets, const QList<float>& similarities,
+        const QList<int>& sources);
 
 protected:
     void run() override;

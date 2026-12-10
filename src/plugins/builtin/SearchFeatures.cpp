@@ -30,7 +30,25 @@
 #include <QUrl>
 #include <QUuid>
 
+#include <mutex>
+
 namespace mole {
+
+struct EmbedderCache
+{
+    std::mutex mutex;
+    std::unique_ptr<VisionSession> session;
+    std::shared_ptr<ModelStore::Hold> hold;
+    QString revision;
+
+    void release()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        session.reset();
+        hold.reset();
+        revision.clear();
+    }
+};
 
 // ---------------------------------------------------------------- live search
 
@@ -58,6 +76,12 @@ LiveSearchController::LiveSearchController(PluginServices services, QString root
         ++m_modelsRevision;
         emit modelsChanged();
     });
+
+    m_embedderCache = std::make_shared<EmbedderCache>();
+    m_embedderRelease = new QTimer(this);
+    m_embedderRelease->setSingleShot(true);
+    m_embedderRelease->setInterval(std::chrono::minutes(2));
+    connect(m_embedderRelease, &QTimer::timeout, this, [cache = m_embedderCache] { cache->release(); });
 
     refreshVolumes();
 }
@@ -589,6 +613,7 @@ namespace {
 MOLE_SEARCH_SETTER(setNameMode, m_nameMode, int)
 MOLE_SEARCH_SETTER(setWholeWord, m_wholeWord, bool)
 MOLE_SEARCH_SETTER(setExcludeName, m_excludeName, bool)
+MOLE_SEARCH_SETTER(setNamesOnly, m_namesOnly, bool)
 MOLE_SEARCH_SETTER(setPathText, m_pathText, const QString&)
 MOLE_SEARCH_SETTER(setExcludePath, m_excludePath, bool)
 MOLE_SEARCH_SETTER(setTypeClasses, m_typeClasses, const QStringList&)
@@ -618,13 +643,21 @@ SearchQuery LiveSearchController::buildQuery() const
     const QDateTime now = QDateTime::currentDateTime();
     SearchQuery query;
 
-    // The name, read the way the form was told to read it.
-    SearchPredicate named = m_nameMode == 1 ? SearchPredicate::nameGlob(m_queryText, m_caseSensitive)
-        : m_nameMode == 2                   ? SearchPredicate::nameRegex(m_queryText, m_caseSensitive)
-                                            : SearchPredicate::name(m_queryText, m_caseSensitive);
-    named.wholeWord = m_wholeWord;
-    named.negate = m_excludeName;
-    query.addIfSet(named);
+    // The words. Plain, they ask everything the index can answer quickly -- a
+    // name, the words on an image, what a file says about itself -- because
+    // nobody remembers which key holds what. Read as a name when they were
+    // asked as one: `name:`, a glob, an expression, whole words or `not`. See
+    // MOLE-493 and ADR-0112.
+    if (wordsAskEverything()) {
+        query.addIfSet(SearchPredicate::anything(m_queryText, m_caseSensitive));
+    } else {
+        SearchPredicate named = m_nameMode == 1 ? SearchPredicate::nameGlob(m_queryText, m_caseSensitive)
+            : m_nameMode == 2                   ? SearchPredicate::nameRegex(m_queryText, m_caseSensitive)
+                                                : SearchPredicate::name(m_queryText, m_caseSensitive);
+        named.wholeWord = m_wholeWord;
+        named.negate = m_excludeName;
+        query.addIfSet(named);
+    }
 
     SearchPredicate inPath = SearchPredicate::pathContains(m_pathText, m_caseSensitive);
     inPath.negate = m_excludePath;
@@ -840,6 +873,7 @@ void LiveSearchController::setQueryLine(const QString& text)
     m_nameMode = 0;
     m_excludeName = false;
     m_excludePath = false;
+    m_namesOnly = false;
     // Absent means this folder, the way an absent ext: means no extension filter.
     // Anything else and the round trip would drift: the rewrite writes
     // everywhere:yes when the scope is set, so the line and the fields keep
@@ -887,6 +921,7 @@ void LiveSearchController::setQueryLine(const QString& text)
 
         if (key == QLatin1String("name")) {
             names.append(value);
+            m_namesOnly = true;
             m_nameMode = term.isRegex ? 2 : (value.contains(QLatin1Char('*')) ? 1 : 0);
             m_excludeName = term.negate;
         } else if (key == QLatin1String("ext")) {
@@ -1011,6 +1046,10 @@ void LiveSearchController::rewriteQueryLine()
 
     if (!m_queryText.isEmpty()) {
         QueryTerm name;
+        // Keyed when the words are a name alone, so the line says so and reads
+        // back the same. See MOLE-493.
+        if (m_namesOnly)
+            name.key = QStringLiteral("name");
         name.value = m_queryText;
         name.isRegex = m_nameMode == 2;
         name.negate = m_excludeName;
@@ -1235,6 +1274,56 @@ void LiveSearchController::setTextEmbedder(
     m_embedderThreshold = threshold;
 }
 
+bool LiveSearchController::anyDescribed(const QList<IndexVolume>& volumes)
+{
+    return std::any_of(volumes.cbegin(), volumes.cend(), [](const IndexVolume& volume) {
+        return volume.imageOptionsKnown && volume.scan && volume.scan->imageSearch;
+    });
+}
+
+ImageLikeSearch LiveSearchController::imageLikeSearch(QString* whyNot)
+{
+    if (m_textEmbedder)
+        return { m_textEmbedder, m_embedderRevision, m_embedderThreshold };
+
+    const ModelStore store(ModelStore::defaultDirectory());
+    const std::optional<InstalledModel> model
+        = visionModule::isAvailable() ? store.forRole(modelManifest::imageSearchRole()) : std::nullopt;
+    if (!model) {
+        if (whyNot) {
+            *whyNot = QStringLiteral("Searching by what an image shows needs the image-search model, which "
+                                     "is not installed — the scan dialog offers it");
+        }
+        return {};
+    }
+    const QString revision = model->entry.revision;
+    const float threshold = static_cast<float>(model->entry.parameters.value(QStringLiteral("threshold")).toDouble());
+
+    // Opened on the task's thread by the first search that needs it, and kept:
+    // loading the model is most of what a description costs, and plain words
+    // ask for one on every search of a folder with described images. Held while
+    // it is open, so the indexes tab cannot take the files away from under it;
+    // closed two minutes after the last search, so it can again. See MOLE-493.
+    m_embedderRelease->start();
+    auto embed = [cache = m_embedderCache, model = *model, revision](
+                     const QString& text, QList<float>* vector, QString* errorOut) {
+        std::lock_guard<std::mutex> lock(cache->mutex);
+        if (!cache->session || cache->revision != revision) {
+            cache->session.reset();
+            cache->hold = std::make_shared<ModelStore::Hold>(
+                ModelStore(ModelStore::defaultDirectory()).hold(revision));
+            cache->session = visionModule::open(model, 1, errorOut);
+            cache->revision = cache->session ? revision : QString();
+            if (!cache->session) {
+                cache->hold.reset();
+                return false;
+            }
+        }
+        return cache->session->embedText(text, vector, errorOut);
+    };
+    return { std::move(embed), revision, threshold };
+}
+
 void LiveSearchController::startIndexOnlySearch(SearchQuery query)
 {
     const bool text = !m_imageText.trimmed().isEmpty();
@@ -1295,38 +1384,60 @@ void LiveSearchController::startIndexOnlySearch(SearchQuery query)
 
     // The model that turns a description into the images' space. Installed
     // or not is known before the search starts, so it is said before it does.
-    IndexSearchTask::TextEmbedder embed = m_textEmbedder;
-    QString revision = m_embedderRevision;
-    float threshold = m_embedderThreshold;
-    if (shows && !embed) {
-        const ModelStore store(ModelStore::defaultDirectory());
-        const std::optional<InstalledModel> model
-            = visionModule::isAvailable() ? store.forRole(modelManifest::imageSearchRole()) : std::nullopt;
-        if (!model) {
-            setStatusText(QStringLiteral("Searching by what an image shows needs the image-search model, which "
-                                         "is not installed — the scan dialog offers it"));
+    ImageLikeSearch imageLike;
+    if (shows) {
+        QString whyNot;
+        imageLike = imageLikeSearch(&whyNot);
+        if (!imageLike.embed) {
+            setStatusText(whyNot);
             return;
         }
-        revision = model->entry.revision;
-        threshold = static_cast<float>(model->entry.parameters.value(QStringLiteral("threshold")).toDouble());
-        // Held while the search has it, so the indexes tab cannot take the files
-        // away from under a session that has them open.
-        auto hold = std::make_shared<ModelStore::Hold>(store.hold(revision));
-        embed = [model = *model, hold](const QString& description, QList<float>* vector, QString* errorOut) {
-            std::unique_ptr<VisionSession> session = visionModule::open(model, 1, errorOut);
-            return session && session->embedText(description, vector, errorOut);
-        };
     }
 
     notePlan(query, SearchSource::Index);
-    startIndexSearch(query, done, shows ? ImageLikeSearch { std::move(embed), revision, threshold } : ImageLikeSearch {});
+    startIndexSearch(query, done, std::move(imageLike));
+}
+
+void LiveSearchController::applyRanking(
+    const QStringList& uris, const QStringList& snippets, const QList<int>& sources)
+{
+    QHash<QString, int> ranking;
+    QHash<QString, int> matched;
+    for (qsizetype i = 0; i < uris.size(); ++i) {
+        ranking.insert(uris.at(i), static_cast<int>(i));
+        if (const int how = sources.value(i); how != 0)
+            matched.insert(uris.at(i), how);
+        const QString snippet = snippets.value(i);
+        if (snippet.isEmpty())
+            continue;
+        ContentMatch match;
+        match.line = snippet;
+        match.lineNumber = 0;
+        match.length = 0;
+        m_results->setContentMatch(uris.at(i), match);
+    }
+    m_results->addMatchSources(matched);
+    m_results->setRanking(std::move(ranking));
+}
+
+ImageLikeSearch LiveSearchController::looksLikeFor(const QList<IndexVolume>& volumes)
+{
+    // Only where something was described, and only for plain words: comparing
+    // words with pictures nobody described costs a model and answers nothing.
+    if (!wordsAskEverything() || m_queryText.trimmed().isEmpty() || !anyDescribed(volumes))
+        return {};
+    return imageLikeSearch();
 }
 
 void LiveSearchController::startIndexSearch(const SearchQuery& query, const QString& doneFormat, ImageLikeSearch imageLike)
 {
     auto* indexTask = new IndexSearchTask(m_services.index, query);
-    const bool byImage = static_cast<bool>(imageLike.embed);
-    if (byImage)
+    // shows: is what makes an empty answer "nothing looked like that". Plain
+    // words with a model are still plain words: an empty answer is no match.
+    const bool byImage = static_cast<bool>(imageLike.embed)
+        && std::any_of(query.predicates.cbegin(), query.predicates.cend(),
+            [](const SearchPredicate& p) { return p.field == SearchPredicate::Field::ImageLike; });
+    if (imageLike.embed)
         indexTask->setImageLike(std::move(imageLike.embed), imageLike.revision, imageLike.threshold);
     // What a row cannot say about a file, read from the file. Only reached by
     // hits that survived everything the database could state.
@@ -1353,22 +1464,11 @@ void LiveSearchController::startIndexSearch(const SearchQuery& query, const QStr
     // hit read "14% alike" and looked like a miss. The order says which is most
     // alike, and below the threshold nothing is shown at all. See MOLE-487.
     connect(indexTask, &IndexSearchTask::rankingReady, this,
-        [this, indexTask](const QStringList& uris, const QStringList& snippets, const QList<float>&) {
+        [this, indexTask](const QStringList& uris, const QStringList& snippets, const QList<float>&,
+            const QList<int>& sources) {
             if (m_indexTask != indexTask)
                 return;
-            QHash<QString, int> ranking;
-            for (qsizetype i = 0; i < uris.size(); ++i) {
-                ranking.insert(uris.at(i), static_cast<int>(i));
-                const QString snippet = snippets.value(i);
-                if (snippet.isEmpty())
-                    continue;
-                ContentMatch match;
-                match.line = snippet;
-                match.lineNumber = 0;
-                match.length = 0;
-                m_results->setContentMatch(uris.at(i), match);
-            }
-            m_results->setRanking(std::move(ranking));
+            applyRanking(uris, snippets, sources);
         });
     connect(indexTask, &Task::finished, this, [this, indexTask, doneFormat, byImage] {
         if (m_indexTask != indexTask)
@@ -1454,8 +1554,15 @@ void LiveSearchController::start()
         m_truncated = false;
         query.volumeId
             = m_volumeIndex >= 0 && m_volumeIndex < m_volumeIds.size() ? m_volumeIds.at(m_volumeIndex) : -1;
+        QList<IndexVolume> asked;
+        if (m_services.indexSummary) {
+            for (const IndexVolume& volume : m_services.indexSummary->volumes()) {
+                if (query.volumeId < 0 || volume.id == query.volumeId)
+                    asked.append(volume);
+            }
+        }
         notePlan(query, SearchSource::Index);
-        startIndexSearch(query, QStringLiteral("%1 from the index"));
+        startIndexSearch(query, QStringLiteral("%1 from the index"), looksLikeFor(asked));
         return;
     }
 
@@ -1488,7 +1595,7 @@ void LiveSearchController::start()
     if (const std::optional<IndexVolume> volume = m_useIndex ? coveringVolume() : std::nullopt) {
         query.volumeId = volume->id;
         notePlan(query, SearchSource::Index);
-        startIndexSearch(query, QStringLiteral("%1 from the index — ") + indexNote());
+        startIndexSearch(query, QStringLiteral("%1 from the index — ") + indexNote(), looksLikeFor({ *volume }));
         return;
     }
 
@@ -1509,7 +1616,18 @@ void LiveSearchController::start()
     primingQuery.volumeId = -1; // any volume, narrowed to the folder by the path
 
     auto* indexTask = new IndexSearchTask(m_services.index, primingQuery);
+    if (ImageLikeSearch looks = looksLikeFor(partial); looks.embed)
+        indexTask->setImageLike(std::move(looks.embed), looks.revision, looks.threshold);
     m_indexTask = indexTask;
+
+    // Where each row the index found matched. Plain words find some rows by a
+    // transcript or a fact, which the walk below cannot read. See MOLE-493.
+    connect(indexTask, &IndexSearchTask::rankingReady, this,
+        [this, indexTask](const QStringList& uris, const QStringList& snippets, const QList<float>&,
+            const QList<int>& sources) {
+            if (m_indexTask == indexTask)
+                applyRanking(uris, snippets, sources);
+        });
 
     connect(indexTask, &IndexSearchTask::resultsReady, this,
         [this, indexTask, partial](const FileEntryList& hits) {
@@ -1541,9 +1659,18 @@ void LiveSearchController::start()
 
         // What the index put on screen, grouped by the directory it is in,
         // so the walk can tell each of those directories what is missing.
+        //
+        // Only the rows the walk can judge. A row plain words found by the words
+        // on an image, or by what the file says about itself, is one a walk --
+        // which reads names -- would withdraw as not matching; it stays, marked
+        // as remembered, as every index row does until something looks. See
+        // MOLE-493.
         QHash<QString, QStringList> primed;
         for (int row = 0; row < m_results->rowCount(); ++row) {
             const QModelIndex at = m_results->index(row, 0);
+            const int how = at.data(FileListModel::MatchSourcesRole).toInt();
+            if (how != 0 && !(how & MatchedName))
+                continue;
             primed[at.data(FileListModel::ParentUriRole).toString()].append(
                 at.data(FileListModel::UriRole).toString());
         }
@@ -1572,8 +1699,10 @@ void LiveSearchController::startWalk(FileSystemPtr fileSystem, const VfsUri& roo
         root.scheme() == QLatin1String("file") ? SearchIo::kLocalCeiling : SearchIo::kRemoteCeiling);
     m_task = task;
 
+    const bool wordsAsked = std::any_of(query.predicates.cbegin(), query.predicates.cend(),
+        [](const SearchPredicate& p) { return p.field == SearchPredicate::Field::Anything; });
     connect(task, &LiveSearchTask::hitsFound, this,
-        [this, task](const FileEntryList& batch, const QList<ContentMatch>& why) {
+        [this, task, wordsAsked](const FileEntryList& batch, const QList<ContentMatch>& why) {
             if (m_task != task)
                 return;
             // Merged rather than appended: a row the index already put here is
@@ -1583,6 +1712,14 @@ void LiveSearchController::startWalk(FileSystemPtr fileSystem, const VfsUri& roo
             for (qsizetype i = 0; i < why.size() && i < batch.size(); ++i) {
                 if (why.at(i).isValid())
                     m_results->setContentMatch(batch.at(i).uri.toString(), why.at(i));
+            }
+            // A walk answers plain words by the name, so that is how each of
+            // these matched -- and the chip for names counts them.
+            if (wordsAsked) {
+                QHash<QString, int> byName;
+                for (const FileEntry& entry : batch)
+                    byName.insert(entry.uri.toString(), MatchedName);
+                m_results->addMatchSources(byName);
             }
         });
 
@@ -1685,6 +1822,7 @@ QVariantMap LiveSearchController::saveState() const
         { QStringLiteral("nameMode"), m_nameMode },
         { QStringLiteral("wholeWord"), m_wholeWord },
         { QStringLiteral("excludeName"), m_excludeName },
+        { QStringLiteral("namesOnly"), m_namesOnly },
         { QStringLiteral("pathText"), m_pathText },
         { QStringLiteral("excludePath"), m_excludePath },
         { QStringLiteral("typeClasses"), m_typeClasses },
@@ -1729,6 +1867,7 @@ void LiveSearchController::restoreState(const QVariantMap& state)
     setNameMode(state.value(QStringLiteral("nameMode"), 0).toInt());
     setWholeWord(state.value(QStringLiteral("wholeWord"), false).toBool());
     setExcludeName(state.value(QStringLiteral("excludeName"), false).toBool());
+    setNamesOnly(state.value(QStringLiteral("namesOnly"), false).toBool());
     setPathText(state.value(QStringLiteral("pathText")).toString());
     setExcludePath(state.value(QStringLiteral("excludePath"), false).toBool());
     setTypeClasses(state.value(QStringLiteral("typeClasses")).toStringList());

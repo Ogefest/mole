@@ -35,6 +35,7 @@ private slots:
 
     // ---- the evaluator, which is a pure function -------------------------
     void aNameIsMatchedAsASubstring();
+    void plainWordsAreAskedOfTheIndexAndAWalkReadsTheName();
     void aNameFoldsBeyondAscii();
     void anExtensionIsExactAndCaseless();
     void aSizeRangeIsInclusive();
@@ -941,7 +942,7 @@ void TestSearchQuery::everyFieldAndEveryMatchSurvivesBeingWrittenDown()
 
     SearchQuery query;
     int seed = 1;
-    for (int f = 0; f <= int(Field::ImageLike); ++f) {
+    for (int f = 0; f <= int(Field::Anything); ++f) {
         for (int m = 0; m <= int(Match::OneOf); ++m) {
             SearchPredicate predicate;
             predicate.field = Field(f);
@@ -961,7 +962,7 @@ void TestSearchQuery::everyFieldAndEveryMatchSurvivesBeingWrittenDown()
             ++seed;
         }
     }
-    QCOMPARE(query.predicates.size(), (int(Field::ImageLike) + 1) * (int(Match::OneOf) + 1));
+    QCOMPARE(query.predicates.size(), (int(Field::Anything) + 1) * (int(Match::OneOf) + 1));
 
     const std::optional<SearchQuery> back = SearchQuery::fromJson(query.toJson());
     QVERIFY2(back.has_value(), "a query built here has to be one this build can read");
@@ -1101,7 +1102,7 @@ void TestSearchQuery::everyEnumeratorHasAStoredNameAndNoneShareOne()
     using Match = SearchPredicate::Match;
 
     QStringList fieldNames;
-    for (int f = 0; f <= int(Field::ImageLike); ++f) {
+    for (int f = 0; f <= int(Field::Anything); ++f) {
         const QString name = SearchPredicate::fieldName(Field(f));
         QVERIFY2(!name.isEmpty(), qPrintable(QStringLiteral("Field %1 has no stored name").arg(f)));
         QVERIFY2(!fieldNames.contains(name), qPrintable(name));
@@ -1239,6 +1240,50 @@ void TestSearchQuery::wordsOnAnImageAreAskedOfTheIndexAndAWalkFindsNone()
     QVERIFY(back.has_value());
     QCOMPARE(back->predicates.first().field, SearchPredicate::Field::ImageText);
     QCOMPARE(back->predicates.first().text, QStringLiteral("faktura"));
+}
+
+void TestSearchQuery::plainWordsAreAskedOfTheIndexAndAWalkReadsTheName()
+{
+    // MOLE-493. Plain words ask a name, a transcript or a fact of the index, which
+    // runs the three itself -- and of a walk, which has only names to hand, a
+    // name. Not an index-only criterion: a walk answers it, partly.
+    SearchQuery query;
+    query.addIfSet(SearchPredicate::anything(QStringLiteral("Faktura")));
+    QCOMPARE(query.predicates.size(), 1);
+    QVERIFY(!query.predicates.first().isIndexOnly());
+
+    const SearchPlan index = planSearch(query, SearchSource::Index);
+    QCOMPARE(index.pushedDown().size(), 1);
+    QVERIFY(index.remainder().isEmpty());
+
+    const SearchPlan walk = planSearch(query, SearchSource::Walk);
+    FileEntry named;
+    named.name = QStringLiteral("faktura-2026.pdf");
+    named.uri = VfsUri::fromString(QStringLiteral("file:///docs/faktura-2026.pdf"));
+    FileEntry other;
+    other.name = QStringLiteral("scan.png");
+    other.uri = VfsUri::fromString(QStringLiteral("file:///docs/scan.png"));
+    QVERIFY(walk.matches(named, SearchIo()));
+    QVERIFY(!walk.matches(other, SearchIo()));
+    QVERIFY2(!walk.needsFile(), "plain words must never open a file on a walk");
+
+    // A word boundary or a negation is the name's alone, so it is not pushed
+    // down as plain words -- the controller asks those as Field::Name.
+    SearchPredicate bounded = SearchPredicate::anything(QStringLiteral("faktura"));
+    bounded.wholeWord = true;
+    SearchQuery boundedQuery;
+    boundedQuery.add(bounded);
+    QVERIFY(planSearch(boundedQuery, SearchSource::Index).pushedDown().isEmpty());
+
+    SearchQuery empty;
+    empty.addIfSet(SearchPredicate::anything(QStringLiteral("  ")));
+    QVERIFY(empty.predicates.isEmpty());
+
+    const QJsonObject json = query.toJson();
+    QVERIFY(QJsonDocument(json).toJson().contains("\"anything\""));
+    const std::optional<SearchQuery> back = SearchQuery::fromJson(json);
+    QVERIFY(back.has_value());
+    QCOMPARE(back->predicates.first().field, SearchPredicate::Field::Anything);
 }
 
 MOLE_TEST_MAIN(TestSearchQuery)

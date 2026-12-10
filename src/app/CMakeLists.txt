@@ -59,6 +59,8 @@ set(MOLE_QML_FILES
     ui/LiveSearchView.qml
     ui/SearchCriteria.qml
     ui/SearchResultList.qml
+    ui/ResultFacets.qml
+    ui/FacetChip.qml
     ui/TextPreview.qml
     ui/HexPreview.qml
     ui/DetailsList.qml

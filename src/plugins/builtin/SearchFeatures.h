@@ -13,6 +13,7 @@
 #include "core/search/SearchQuery.h"
 
 #include <QPointer>
+#include <QTimer>
 #include <QStringList>
 #include <QVariantMap>
 
@@ -23,6 +24,9 @@ namespace mole {
 class ImageModels;
 
 class IndexSearchTask;
+/// The image-search model's session, kept between searches. See
+/// LiveSearchController::imageLikeSearch().
+struct EmbedderCache;
 
 /// What a search tab's index search needs for `shows:`; empty for any other.
 struct ImageLikeSearch
@@ -75,6 +79,10 @@ class LiveSearchController final : public FeatureController
     Q_PROPERTY(int nameMode READ nameMode WRITE setNameMode NOTIFY criteriaChanged)
     Q_PROPERTY(bool wholeWord READ wholeWord WRITE setWholeWord NOTIFY criteriaChanged)
     Q_PROPERTY(bool excludeName READ excludeName WRITE setExcludeName NOTIFY criteriaChanged)
+    /// Whether the words are a name and nothing else. Off, plain words ask
+    /// everything the index answers quickly; `name:` on the line turns it on.
+    /// See MOLE-493.
+    Q_PROPERTY(bool namesOnly READ namesOnly WRITE setNamesOnly NOTIFY criteriaChanged)
     /// Anywhere in the uri. Different from the name, and what does the work
     /// when somebody remembers the folder and not the file.
     Q_PROPERTY(QString pathText READ pathText WRITE setPathText NOTIFY criteriaChanged)
@@ -172,6 +180,14 @@ public:
     void setWholeWord(bool whole);
     bool excludeName() const { return m_excludeName; }
     void setExcludeName(bool exclude);
+    bool namesOnly() const { return m_namesOnly; }
+    void setNamesOnly(bool only);
+    /// Whether the words are asked as Field::Anything: plain words, read plainly.
+    /// A name mode, a word boundary or a negation is the name's alone.
+    bool wordsAskEverything() const
+    {
+        return !m_namesOnly && m_nameMode == 0 && !m_wholeWord && !m_excludeName;
+    }
     QString pathText() const { return m_pathText; }
     void setPathText(const QString& text);
     bool excludePath() const { return m_excludePath; }
@@ -393,6 +409,20 @@ private:
     /// this folder is indexed, and said plainly when nothing here read images.
     /// See MOLE-480 and MOLE-481.
     void startIndexOnlySearch(SearchQuery query);
+    /// How to compare words with the images' vectors: the test seam when one is
+    /// set, otherwise the installed image-search model through a session kept a
+    /// little while between searches. Empty, with the reason, when there is no
+    /// model. See MOLE-481 and MOLE-493.
+    ImageLikeSearch imageLikeSearch(QString* whyNot = nullptr);
+    /// Whether any of these volumes holds images described for `shows:`, which
+    /// is what makes plain words worth comparing with pictures at all.
+    static bool anyDescribed(const QList<IndexVolume>& volumes);
+    /// For plain words over these volumes: how to add the images that look like
+    /// them, or nothing when none of them was described. See MOLE-493.
+    ImageLikeSearch looksLikeFor(const QList<IndexVolume>& volumes);
+    /// An index's ranked answer onto the list: order, snippets, and where each
+    /// row matched.
+    void applyRanking(const QStringList& uris, const QStringList& snippets, const QList<int>& sources);
     void startIndexSearch(const SearchQuery& query, const QString& doneFormat, ImageLikeSearch imageLike = {});
     /// Everything the form is asking for, as one query.
     SearchQuery buildQuery() const;
@@ -428,6 +458,7 @@ private:
     int m_nameMode = 0;
     bool m_wholeWord = false;
     bool m_excludeName = false;
+    bool m_namesOnly = false;
     QString m_pathText;
     bool m_excludePath = false;
     QStringList m_typeClasses;
@@ -445,6 +476,11 @@ private:
     QString m_imageText;
     QString m_imageLike;
     IndexSearchTask::TextEmbedder m_textEmbedder;
+    /// The image-search model's session, opened by the first search that needs
+    /// it and closed two minutes after the last, so a plain search does not
+    /// pay for loading it and the indexes tab can still remove the model.
+    std::shared_ptr<EmbedderCache> m_embedderCache;
+    QTimer* m_embedderRelease = nullptr;
     QString m_embedderRevision;
     float m_embedderThreshold = 0;
     bool m_contentRegex = false;

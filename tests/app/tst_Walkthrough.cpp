@@ -2129,9 +2129,9 @@ void TestWalkthrough::ctrlFIsASearchBoxYouCanTypeInto()
     // supposed to save.
     //
     // The box is the query line: the basic view is one box that takes a query, and
-    // Name contains moved behind More. Typing a bare word still ends with
-    // queryText() saying it, because a bare word is a name substring -- the same
-    // claim about a different box. See ADR-0067.
+    // the words field moved behind More. Typing a bare word still ends with
+    // queryText() saying it -- the same claim about a different box. See ADR-0067
+    // and, for what plain words ask since, ADR-0112.
     QQuickItem* field = m_harness->item(QStringLiteral("queryLineField"));
     QVERIFY(field);
     QVERIFY2(field->hasActiveFocus(), "the query line has the keyboard as soon as the tab opens");

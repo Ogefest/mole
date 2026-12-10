@@ -69,6 +69,7 @@ private slots:
     // What a scan derives from a file's contents (MOLE-474, ADR-0109).
     void anIndexFromSchemaSixMigratesWithEveryRowAndNothingDerived();
     void aTranscriptIsAnsweredOnlyWhileItsFileIsUnchanged();
+    void plainWordsFindANameATranscriptAndAFactAndSayWhich();
     void aFolderAtTheRootOfADriveHoldsTheVolumesInsideIt();
     void anAbandonedScanKeepsWhatWasReadFromItsImages();
     void aTranscriptOverTheBoundIsCutWhereACharacterStarts();
@@ -1384,6 +1385,64 @@ void TestIndexDatabase::aFolderAtTheRootOfADriveHoldsTheVolumesInsideIt()
     SearchQuery slashed;
     slashed.add(SearchPredicate::underPath(QStringLiteral("file:///shots/")));
     QCOMPARE(m_db->search(slashed).value().size(), 1);
+}
+
+void TestIndexDatabase::plainWordsFindANameATranscriptAndAFactAndSayWhich()
+{
+    // Plain words used to be a name and nothing else, so a name over a folder of
+    // screenshots showing it found nothing, and `text:` with the name found 75. They
+    // now ask everything the index answers quickly. See MOLE-493.
+    const Result<qint64> volume
+        = m_db->upsertVolume(VfsUri::fromString(QStringLiteral("file:///shots")), QStringLiteral("shots"));
+    QVERIFY(volume.ok());
+    IndexedFile byName = makeFile(QStringLiteral("/shots/kowalski-cv.pdf"), 100);
+    IndexedFile byText = makeFile(QStringLiteral("/shots/chat.png"), 200);
+    IndexedFile byFact = makeFile(QStringLiteral("/shots/scan.jpg"), 300);
+    byFact.facts = { SearchFact { QStringLiteral("doc.author"), QStringLiteral("Jan Kowalski"), 0, false } };
+    IndexedFile both = makeFile(QStringLiteral("/shots/kowalski.png"), 400);
+    IndexedFile neither = makeFile(QStringLiteral("/shots/cat.png"), 500);
+    QVERIFY(rescan(volume.value(), { byName, byText, byFact, both, neither }));
+    QVERIFY(m_db->writeDerived({ textFor(volume.value(), byText, QStringLiteral("Dzień dobry,\nPanie Kowalskiego sprawa")),
+                                   textFor(volume.value(), both, QStringLiteral("Kowalski")),
+                                   textFor(volume.value(), neither, QStringLiteral("kot na kanapie")) })
+                .ok());
+
+    SearchQuery query;
+    query.add(SearchPredicate::anything(QStringLiteral("kowalski")));
+    const Result<QList<IndexSearchHit>> hits = m_db->search(query);
+    QVERIFY2(hits.ok(), qPrintable(hits.ok() ? QString() : hits.error().message));
+
+    QStringList names;
+    QHash<QString, int> sources;
+    for (const IndexSearchHit& hit : hits.value()) {
+        names.append(hit.name);
+        sources.insert(hit.name, hit.sources);
+    }
+    // Names first, in name order; then transcripts, best first; then facts.
+    QCOMPARE(names,
+        (QStringList { QStringLiteral("kowalski-cv.pdf"), QStringLiteral("kowalski.png"), QStringLiteral("chat.png"),
+            QStringLiteral("scan.jpg") }));
+    QCOMPARE(sources.value(QStringLiteral("kowalski-cv.pdf")), int(MatchedName));
+    QCOMPARE(sources.value(QStringLiteral("kowalski.png")), MatchedName | MatchedImageText);
+    QCOMPARE(sources.value(QStringLiteral("chat.png")), int(MatchedImageText));
+    QCOMPARE(sources.value(QStringLiteral("scan.jpg")), int(MatchedMetadata));
+    // A row found by its transcript carries the snippet, wherever it first came.
+    for (const IndexSearchHit& hit : hits.value()) {
+        if (hit.sources & MatchedImageText)
+            QVERIFY2(hit.snippet.contains(IndexDatabase::kMatchOpen), qPrintable(hit.name + hit.snippet));
+    }
+
+    // The other criteria narrow all three.
+    SearchQuery narrowed = query;
+    narrowed.add(SearchPredicate::extensions({ QStringLiteral("png") }));
+    const Result<QList<IndexSearchHit>> pngs = m_db->search(narrowed);
+    QVERIFY(pngs.ok());
+    QCOMPARE(pngs.value().size(), 2);
+
+    // And the stored name is what a saved query reads back.
+    const std::optional<SearchQuery> again = SearchQuery::fromJson(query.toJson());
+    QVERIFY(again);
+    QCOMPARE(again->predicates.first().field, SearchPredicate::Field::Anything);
 }
 
 void TestIndexDatabase::aTranscriptIsAnsweredOnlyWhileItsFileIsUnchanged()

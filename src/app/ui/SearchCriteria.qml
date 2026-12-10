@@ -85,7 +85,10 @@ GridLayout {
     // The name, and what to make of it. Behind More since ADR-0067: the
     // line above says all three of these and more, so the basic view has
     // one box that takes a query rather than four.
-    Label { text: "Name contains"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    // "Words" since MOLE-493: plain words ask a name, the words on an image and
+    // what a file says about itself, and the picker beside them narrows that to
+    // the name when the name is what is meant.
+    Label { text: "Words"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     TextField {
         id: queryField
         objectName: "searchQueryField"
@@ -100,13 +103,23 @@ GridLayout {
         // answered, the answers are where the keyboard should be.
         Keys.onDownPressed: resultList.takeFocus()
     }
+    // Where the words are looked for, and how. The first two are plain words
+    // and `name:`; the last two read the words as a pattern for the name. See
+    // MOLE-493.
     Picker {
         objectName: "nameMode"
-        Layout.preferredWidth: 120
-        model: ["contains", "matches", "expression"]
-        currentIndex: controller ? controller.nameMode : 0
+        Layout.preferredWidth: 150
+        model: ["anywhere", "in names", "name matches", "name expression"]
+        currentIndex: !controller ? 0
+                    : controller.nameMode > 0 ? controller.nameMode + 1
+                    : (controller.namesOnly ? 1 : 0)
         font.pixelSize: App.secondaryTextSize
-        onActivated: if (controller) controller.nameMode = currentIndex
+        onActivated: {
+            if (!controller)
+                return
+            controller.nameMode = currentIndex >= 2 ? currentIndex - 1 : 0
+            controller.namesOnly = currentIndex >= 1
+        }
     }
 
     Label { text: "Extension"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }

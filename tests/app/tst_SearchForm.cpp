@@ -56,6 +56,7 @@ private slots:
     void aResultOpensTheWayARowInAPaneDoes();
     void theResultsKeepTheirRoomWithMoreOpen();
     void aSnippetIsMarkedAndStaysInItsRow();
+    void theWaysTheWordsMatchedAreChipsThatNarrow();
 
 private:
     LiveSearchController* openSearch();
@@ -326,7 +327,7 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
     if (advanced) {
         pairs.append({ QStringLiteral("Search in"),
             everywhere ? QStringLiteral("searchVolume") : QStringLiteral("searchRootField") });
-        pairs.append({ QStringLiteral("Name contains"), QStringLiteral("searchQueryField") });
+        pairs.append({ QStringLiteral("Words"), QStringLiteral("searchQueryField") });
         pairs.append({ QStringLiteral("Extension"), QStringLiteral("extensionField") });
         pairs.append({ QStringLiteral("Text inside"), QStringLiteral("contentField") });
         pairs.append({ QStringLiteral("Is a"), QStringLiteral("typeClasses") });
@@ -620,7 +621,7 @@ void TestSearchForm::aSnippetIsMarkedAndStaysInItsRow()
     const FileEntry shot = resultEntry(QStringLiteral("shot.png"), 100, 1000);
     search->results()->setEntries({ shot, resultEntry(QStringLiteral("other.png"), 100, 1000) });
     ContentMatch match;
-    match.line = QString(IndexDatabase::kMatchOpen) + QStringLiteral("Janusz") + QString(IndexDatabase::kMatchClose)
+    match.line = QString(IndexDatabase::kMatchOpen) + QStringLiteral("Kowalski") + QString(IndexDatabase::kMatchClose)
         + QStringLiteral(" <b>not markup</b> & more");
     search->results()->setContentMatch(shot.uri.toString(), match);
     m_harness->settle(4);
@@ -632,12 +633,44 @@ void TestSearchForm::aSnippetIsMarkedAndStaysInItsRow()
     }
     QVERIFY2(line, "the snippet is not on screen");
     const QString text = line->property("text").toString();
-    QVERIFY2(text.contains(QStringLiteral("Janusz</font></b>")), qPrintable(text));
+    QVERIFY2(text.contains(QStringLiteral("Kowalski</font></b>")), qPrintable(text));
     QVERIFY2(!text.contains(IndexDatabase::kMatchOpen) && !text.contains(QLatin1Char('[')), qPrintable(text));
     // What the image said is text, not markup.
     QVERIFY2(text.contains(QStringLiteral("&lt;b&gt;not markup&lt;/b&gt; &amp; more")), qPrintable(text));
     QVERIFY2(line->property("font").value<QFont>().family() != m_harness->app()->monospaceFont(),
         "a snippet of an image is not a line of code");
+}
+
+void TestSearchForm::theWaysTheWordsMatchedAreChipsThatNarrow()
+{
+    // Plain words match in several ways, and the answer says which: a chip per
+    // way above the rows, with its count, that switches those rows off -- and a
+    // word on each row that did not match by its name. See MOLE-493.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    const FileEntry named = resultEntry(QStringLiteral("faktura.pdf"), 10, 1000);
+    const FileEntry read = resultEntry(QStringLiteral("scan.png"), 20, 1000);
+    const FileEntry alike = resultEntry(QStringLiteral("beach.jpg"), 30, 1000);
+    search->results()->setEntries({ named, read, alike });
+    search->results()->addMatchSources({ { named.uri.toString(), MatchedName },
+        { read.uri.toString(), MatchedImageText }, { alike.uri.toString(), MatchedLooksLike } });
+    m_harness->settle(4);
+
+    QVERIFY2(shown(QStringLiteral("resultFacets")), "the answer has no strip to narrow it with");
+    QQuickItem* textChip = shown(QStringLiteral("sourceChip2"));
+    QVERIFY(textChip);
+    QCOMPARE(textChip->property("count").toInt(), 1);
+    QVERIFY(textChip->property("checked").toBool());
+    QVERIFY2(!shown(QStringLiteral("sourceChip4")), "nothing matched by its details, so there is no chip for it");
+    QVERIFY(!labelsSaying(QStringLiteral("text in image")).isEmpty());
+    QVERIFY(!labelsSaying(QStringLiteral("looks like")).isEmpty());
+
+    QVERIFY(m_harness->clickOn(textChip));
+    QTRY_COMPARE(search->results()->rowCount(), 2);
+    QVERIFY(!textChip->property("checked").toBool());
+    QCOMPARE(textChip->property("count").toInt(), 1);
+    QVERIFY(m_harness->clickOn(textChip));
+    QTRY_COMPARE(search->results()->rowCount(), 3);
 }
 
 int main(int argc, char** argv)

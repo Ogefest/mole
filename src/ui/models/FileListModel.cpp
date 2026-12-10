@@ -107,11 +107,15 @@ void FileListModel::setEntries(FileEntryList entries, Measurements measurements)
     m_indexed.clear();
     m_matches.clear();
     m_withdrawn.clear();
+    const bool hadSources = !m_sources.isEmpty();
+    m_sources.clear();
     rebuildVisible();
     pruneSelection();
     endResetModel();
     emit countChanged();
     emit selectionChanged();
+    if (hadSources)
+        facetsMoved();
 }
 
 void FileListModel::appendEntries(const FileEntryList& entries)
@@ -132,9 +136,7 @@ void FileListModel::appendEntries(const FileEntryList& entries)
     fresh.reserve(entries.size());
     for (qsizetype offset = 0; offset < entries.size(); ++offset) {
         const FileEntry& entry = entries.at(offset);
-        if (entry.isHidden && !m_showHidden)
-            continue;
-        if (!m_filterFolded.isEmpty() && !entry.name.toLower().contains(m_filterFolded))
+        if (!passesFilters(entry))
             continue;
         fresh.append(base + static_cast<int>(offset));
     }
@@ -351,6 +353,10 @@ void FileListModel::clear()
     const bool hadRanking = !m_ranking.isEmpty();
     m_ranking.clear();
     m_rankingInUse = false;
+    // A new answer matches in its own ways, and starts with every one shown.
+    const bool hadFacets = !m_sources.isEmpty() || m_hiddenSources != 0;
+    m_sources.clear();
+    m_hiddenSources = 0;
     m_measured.clear();
     m_indexed.clear();
     m_matches.clear();
@@ -361,6 +367,8 @@ void FileListModel::clear()
     // A header offering Relevance has to hear that there is none any more.
     if (hadRanking)
         emit sortChanged();
+    if (hadFacets)
+        facetsMoved();
 }
 
 void FileListModel::setShowHidden(bool show)
@@ -391,6 +399,69 @@ void FileListModel::setFilterText(const QString& text)
     emit filterChanged();
     emit countChanged();
     emit selectionChanged();
+}
+
+bool FileListModel::passesFilters(const FileEntry& entry) const
+{
+    if (entry.isHidden && !m_showHidden)
+        return false;
+    if (!m_filterFolded.isEmpty() && !entry.name.toLower().contains(m_filterFolded))
+        return false;
+    if (m_hiddenSources != 0) {
+        const int sources = m_sources.value(entry.uri.toString());
+        if (sources != 0 && (sources & ~m_hiddenSources) == 0)
+            return false;
+    }
+    return true;
+}
+
+void FileListModel::facetsMoved()
+{
+    ++m_facetRevision;
+    emit facetsChanged();
+}
+
+void FileListModel::addMatchSources(const QHash<QString, int>& sourcesOfUri)
+{
+    if (sourcesOfUri.isEmpty())
+        return;
+    for (auto it = sourcesOfUri.cbegin(); it != sourcesOfUri.cend(); ++it)
+        m_sources[it.key()] |= it.value();
+    // A row whose ways of matching are all switched off has to go, and the
+    // rows were added before anybody knew how they matched.
+    if (m_hiddenSources != 0) {
+        beginResetModel();
+        rebuildVisible();
+        endResetModel();
+        emit countChanged();
+    } else if (!m_visible.isEmpty()) {
+        emit dataChanged(index(0, 0), index(static_cast<int>(m_visible.size()) - 1, 0), { MatchSourcesRole });
+    }
+    facetsMoved();
+}
+
+void FileListModel::setHiddenSources(int sources)
+{
+    if (m_hiddenSources == sources)
+        return;
+    m_hiddenSources = sources;
+    beginResetModel();
+    rebuildVisible();
+    endResetModel();
+    emit countChanged();
+    facetsMoved();
+}
+
+int FileListModel::sourceCount(int source) const
+{
+    int count = 0;
+    for (qsizetype offset = 0; offset < m_all.size(); ++offset) {
+        if (m_withdrawn.contains(static_cast<int>(offset)))
+            continue;
+        if (m_sources.value(m_all.at(offset).uri.toString()) & source)
+            ++count;
+    }
+    return count;
 }
 
 void FileListModel::setRanking(QHash<QString, int> rankOfUri)
@@ -542,9 +613,7 @@ void FileListModel::rebuildVisible()
     m_visible.reserve(m_all.size());
     for (qsizetype row = 0; row < m_all.size(); ++row) {
         const FileEntry& entry = m_all.at(row);
-        if (entry.isHidden && !m_showHidden)
-            continue;
-        if (!m_filterFolded.isEmpty() && !entry.name.toLower().contains(m_filterFolded))
+        if (!passesFilters(entry))
             continue;
         if (m_withdrawn.contains(static_cast<int>(row)))
             continue;
@@ -588,6 +657,8 @@ QVariant FileListModel::data(const QModelIndex& index, int role) const
         return m_matches.value(entry.uri.toString()).column;
     case MatchLengthRole:
         return m_matches.value(entry.uri.toString()).length;
+    case MatchSourcesRole:
+        return m_sources.value(entry.uri.toString());
     case ContainerNameRole: {
         // An archive addresses itself in the authority of its members' uris. A
         // result whose path is a uri nobody recognises is a puzzle rather than
@@ -677,6 +748,7 @@ QHash<int, QByteArray> FileListModel::roleNames() const
         { ContainerNameRole, "containerName" },
         { IsLinkRole, "isLink" },
         { IsBrokenLinkRole, "isBrokenLink" },
+        { MatchSourcesRole, "matchSources" },
     };
 }
 

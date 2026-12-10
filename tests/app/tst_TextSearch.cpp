@@ -51,7 +51,13 @@ private slots:
     void withoutTheModelTheSearchSaysWhatItNeeds();
     void aFolderNobodyDescribedSaysSo();
 
+    void plainWordsAskNamesAndTranscriptsAndSayWhere();
+    void theNameKeyAsksTheNameAlone();
+    void aWalkKeepsWhatTheIndexReadOffAnImage();
+    void plainWordsAddImagesThatLookLikeThemLast();
+
 private:
+    int sourcesOf(const FileListModel* results, const QString& name) const;
     /// A volume at `root`, written directly, with a transcript for each file
     /// when `read` is true and the scan recorded as having read images.
     void addVolume(const QString& root, const QList<QPair<QString, QString>>& files, bool read);
@@ -466,4 +472,117 @@ void TestTextSearch::aFolderNobodyDescribedSaysSo()
 }
 
 MOLE_TEST_MAIN(TestTextSearch)
+int TestTextSearch::sourcesOf(const FileListModel* results, const QString& name) const
+{
+    for (int row = 0; row < results->rowCount(); ++row) {
+        const QModelIndex at = results->index(row, 0);
+        if (at.data(FileListModel::NameRole).toString() == name)
+            return at.data(FileListModel::MatchSourcesRole).toInt();
+    }
+    return -1;
+}
+
+// Plain words used to be a file name and nothing more, so a name over a folder
+// of screenshots that show it found nothing. They now ask everything the
+// index answers quickly, and each row says how it matched. See MOLE-493.
+void TestTextSearch::plainWordsAskNamesAndTranscriptsAndSayWhere()
+{
+    addVolume(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("faktura-2026.png"), QString() }, { QStringLiteral("scan.png"), QStringLiteral("Faktura nr 7") },
+            { QStringLiteral("kot.png"), QStringLiteral("kot na kanapie") } },
+        true);
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("faktura"));
+    QVERIFY(runToEnd(search));
+
+    QCOMPARE(namesInOrder(search->results()),
+        (QStringList { QStringLiteral("faktura-2026.png"), QStringLiteral("scan.png") }));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("faktura-2026.png")), int(MatchedName));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("scan.png")), int(MatchedImageText));
+    QVERIFY(matchLineOf(search->results(), QStringLiteral("scan.png")).contains(IndexDatabase::kMatchOpen));
+    QCOMPARE(search->queryLine(), QStringLiteral("faktura"));
+
+    // The chips count each way, and switching one off hides what matched only so.
+    QCOMPARE(search->results()->sourceCount(MatchedImageText), 1);
+    search->results()->setHiddenSources(MatchedImageText);
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("faktura-2026.png") });
+    QCOMPARE(search->results()->sourceCount(MatchedImageText), 1);
+    search->results()->setHiddenSources(0);
+    QCOMPARE(search->results()->rowCount(), 2);
+}
+
+void TestTextSearch::theNameKeyAsksTheNameAlone()
+{
+    addVolume(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("faktura-2026.png"), QString() }, { QStringLiteral("scan.png"), QStringLiteral("Faktura nr 7") } },
+        true);
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("name:faktura"));
+    QVERIFY(search->namesOnly());
+    QVERIFY(runToEnd(search));
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("faktura-2026.png") });
+
+    // The line says it the way it was asked, and the form's switch says it too.
+    search->setExtension(QStringLiteral("png"));
+    QVERIFY2(search->queryLine().startsWith(QStringLiteral("name:faktura")), qPrintable(search->queryLine()));
+    search->setNamesOnly(false);
+    QVERIFY2(search->queryLine().startsWith(QStringLiteral("faktura")), qPrintable(search->queryLine()));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(search->results()->rowCount(), 2);
+}
+
+void TestTextSearch::aWalkKeepsWhatTheIndexReadOffAnImage()
+{
+    // A folder holding an indexed one: the index answers for its part at once and
+    // a walk over everything corrects it. The walk reads names, so a row the index
+    // found by its transcript is not one it can confirm -- and it used to withdraw
+    // every row it did not find itself.
+    addVolume(QStringLiteral("mem:///all/shots"),
+        { { QStringLiteral("faktura-2026.png"), QString() }, { QStringLiteral("scan.png"), QStringLiteral("Faktura nr 7") } },
+        true);
+    m_mem->addFile(QStringLiteral("/all/shots/faktura-2026.png"), QByteArray("png"));
+    m_mem->addFile(QStringLiteral("/all/shots/scan.png"), QByteArray("png"));
+    m_mem->addFile(QStringLiteral("/all/plain/faktura-old.png"), QByteArray("png"));
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///all"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("faktura"));
+    QVERIFY(runToEnd(search));
+
+    QStringList names = namesInOrder(search->results());
+    names.sort();
+    QCOMPARE(names,
+        (QStringList { QStringLiteral("faktura-2026.png"), QStringLiteral("faktura-old.png"), QStringLiteral("scan.png") }));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("scan.png")), int(MatchedImageText));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("faktura-old.png")), int(MatchedName));
+}
+
+void TestTextSearch::plainWordsAddImagesThatLookLikeThemLast()
+{
+    addDescribed(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("pies.jpg"), at(1.5), QStringLiteral("m1") }, // named, and nothing like it
+            { QStringLiteral("beach.jpg"), at(0.2), QStringLiteral("m1") }, // cos 0.98
+            { QStringLiteral("far.jpg"), at(1.5), QStringLiteral("m1") } }); // cos 0.07
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    standInModel(search);
+    search->setQueryLine(QStringLiteral("pies"));
+    QVERIFY(runToEnd(search));
+
+    QCOMPARE(namesInOrder(search->results()), (QStringList { QStringLiteral("pies.jpg"), QStringLiteral("beach.jpg") }));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("pies.jpg")), int(MatchedName));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("beach.jpg")), int(MatchedLooksLike));
+    // No "nothing looked like that" for plain words: they asked for names too.
+    QVERIFY2(!search->statusText().contains(QStringLiteral("Nothing looked")), qPrintable(search->statusText()));
+
+    search->results()->setHiddenSources(MatchedLooksLike);
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("pies.jpg") });
+
+    // A name asked for alone compares nothing with pictures.
+    search->setQueryLine(QStringLiteral("name:pies"));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("pies.jpg") });
+}
+
 #include "tst_TextSearch.moc"
