@@ -53,6 +53,7 @@ private slots:
     void theCriteriaStandUpOutsideTheSearchView();
     void theResultsAreSortedByClickingTheirHeaders();
     void aResultOpensTheWayARowInAPaneDoes();
+    void theResultsKeepTheirRoomWithMoreOpen();
 
 private:
     LiveSearchController* openSearch();
@@ -554,6 +555,57 @@ void TestSearchForm::aResultOpensTheWayARowInAPaneDoes()
     QVERIFY2(m_harness->until([this, tabs] { return m_harness->app()->tabs()->rowCount() == tabs + 1; }, 5000),
         "Ctrl+Enter has to show the result in its folder");
     QCOMPARE(opened.size(), 1);
+}
+
+void TestSearchForm::theResultsKeepTheirRoomWithMoreOpen()
+{
+    // With More open the panel and the results both filled the height, and the
+    // panel's share was its whole content -- so the answers got a strip and had to
+    // be read with the criteria folded away. See MOLE-490.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    m_harness->settle(4);
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("advancedToggle"))));
+    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("advancedArea")) != nullptr; }));
+    m_harness->settle(4);
+    QQuickItem* area = shown(QStringLiteral("advancedArea"));
+    const qreal before = area->height();
+
+    FileEntryList found;
+    for (int i = 0; i < 50; ++i)
+        found.append(resultEntry(QStringLiteral("found-%1.txt").arg(i), 10 + i, 1000 + i));
+    search->results()->setEntries(found);
+    m_harness->settle(6);
+
+    QQuickItem* list = shown(QStringLiteral("searchResults"));
+    QVERIFY(list);
+    // What is below the form the query is written in: the panel, and the answer.
+    const qreal below = area->parentItem()->height() - area->y();
+    // The results are their actions, their header and their rows.
+    QQuickItem* answer = list->parentItem();
+    qInfo("More open: panel %.0f px (was %.0f), results %.0f px (rows %.0f), of %.0f below the form",
+        area->height(), before, answer->height(), list->height(), below);
+    QVERIFY2(answer->height() >= below / 2,
+        qPrintable(QStringLiteral("the results have %1 px of the %2 below the form").arg(answer->height()).arg(below)));
+    QVERIFY(list->height() > area->height());
+
+    // The panel is smaller and still all there: what does not fit scrolls.
+    const qreal content = area->property("contentHeight").toReal();
+    QVERIFY2(content > area->height(), "the criteria were not squeezed, so this case measures nothing");
+    auto* flickable = area->property("contentItem").value<QQuickItem*>();
+    QVERIFY(flickable);
+    QVERIFY(flickable->setProperty("contentY", content - area->height()));
+    m_harness->settle(4);
+    QQuickItem* last = shown(QStringLiteral("minSizeField"));
+    QVERIFY(last);
+    const auto [areaTop, areaBottom] = band(area);
+    const auto [lastTop, lastBottom] = band(last);
+    QVERIFY(lastTop >= areaTop && lastBottom <= areaBottom + 1);
+
+    // With nothing found, writing the criteria has the room back.
+    search->results()->clear();
+    m_harness->settle(6);
+    QVERIFY2(area->height() >= before - 1, qPrintable(QStringLiteral("%1 against %2").arg(area->height()).arg(before)));
 }
 
 int main(int argc, char** argv)

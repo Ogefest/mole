@@ -277,7 +277,17 @@ Item {
             clip: true
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.maximumHeight: advanced.implicitHeight
+            // While there is an answer to read, the criteria give way to it: at
+            // most a third of what is left below the form, scrolled inside
+            // that, and the results have the rest. Uncapped, the panel's share was
+            // its whole content and the result list measured -78 px of a 743 px
+            // column. With nothing found yet, writing the criteria is what is going
+            // on, and they have their room. See MOLE-490.
+            readonly property bool answering: controller
+                && (controller.running === true || (controller.results ? controller.results.count > 0 : false))
+            Layout.maximumHeight: answering && parent
+                                  ? Math.min(advanced.implicitHeight, Math.round((parent.height - y) / 3))
+                                  : advanced.implicitHeight
 
             // The criteria, in a component of their own since MOLE-168, because a
             // chain's filter step asks the same questions of the same controller.
