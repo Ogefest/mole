@@ -23,8 +23,8 @@ Item {
         ScrollBar.horizontal: ScrollBar {}
 
         // A picture has no lines of its own, so a notch is three of the
-        // application's. See PreviewWheel.qml.
-        PreviewWheel { flickable: frame }
+        // application's. See ScrollWheel.qml.
+        ScrollWheel { flickable: frame }
 
         Image {
             id: picture

@@ -129,6 +129,8 @@ MoleDialog {
                     dialog.close()
                 }
             }
+
+            ScrollWheel {}
         }
     }
 }

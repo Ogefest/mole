@@ -100,5 +100,7 @@ Rectangle {
                 font.pixelSize: App.smallTextSize
             }
         }
+
+        ScrollWheel { lineHeight: App.listRowHeight }
     }
 }

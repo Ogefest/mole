@@ -245,7 +245,7 @@ Rectangle {
         // A notch is three rows, and a wheel that reports it in pieces moves as
         // far as one that does not -- the default Flickable moved it next to
         // nothing. A line is one row. See MOLE-488.
-        PreviewWheel {
+        ScrollWheel {
             flickable: list
             lineHeight: results.rowHeight
         }

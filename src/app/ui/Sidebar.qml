@@ -458,6 +458,8 @@ Rectangle {
                 onRemoveRequested: configuredId !== "" ? App.disconnectDrive(configuredId)
                                                        : App.drives.unmountRoot(rootUri)
             }
+
+            ScrollWheel {}
         }
 
         // Every drive taken out of the list is a thing to say rather than an
@@ -539,6 +541,8 @@ Rectangle {
                 color: App.colour.textFaint
                 font.pixelSize: App.smallTextSize
             }
+
+            ScrollWheel {}
         }
     }
 }

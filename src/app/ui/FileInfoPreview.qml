@@ -50,7 +50,7 @@ Item {
         clip: true
         visible: !view.showsBytes
 
-        PreviewWheel { flickable: scroll.contentItem }
+        ScrollWheel { flickable: scroll.contentItem }
 
         ColumnLayout {
             width: parent.width

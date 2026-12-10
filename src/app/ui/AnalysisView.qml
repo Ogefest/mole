@@ -590,6 +590,8 @@ Item {
                         }
                     }
                 }
+
+                ScrollWheel {}
             }
         }
     }

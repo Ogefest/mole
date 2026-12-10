@@ -447,6 +447,8 @@ MoleDialog {
                             }
                         }
                     }
+
+                    ScrollWheel { lineHeight: 42 }
                 }
             }
 
@@ -634,6 +636,8 @@ MoleDialog {
                             wrapMode: Text.WordWrap
                         }
                     }
+
+                    ScrollWheel {}
                 }
 
                 RowLayout {

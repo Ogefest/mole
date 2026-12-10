@@ -286,6 +286,8 @@ Item {
                         }
                     }
                 }
+
+                ScrollWheel {}
             }
         }
 

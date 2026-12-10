@@ -297,6 +297,8 @@ Item {
                 controller: view.controller
                 width: advancedArea.availableWidth
             }
+
+            ScrollWheel {}
         }
 
         Label {

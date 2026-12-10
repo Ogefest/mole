@@ -1,16 +1,17 @@
 import QtQuick
 
-// What one turn of the mouse wheel does in a preview, said once for every viewer
-// that scrolls.
+// What one turn of the mouse wheel does, said once for every view in the
+// application that scrolls.
 //
 // Left alone, a Flickable turns a notch into a flick velocity that is then
 // decelerated, so how far a notch goes is a property of an animation rather than
-// a distance anybody chose -- and in the previews it came to a fraction of what
-// the same notch moves anywhere else on the desktop. Here a notch is a distance:
-// `Qt.styleHints.wheelScrollLines` lines, where a line is the viewer's own (a
-// line of the body text, a row of a list or a grid) and, in a view that has no
-// lines of its own, a line of the application's text. A touchpad's pixelDelta is
-// followed one pixel for one pixel. Both stop at the bounds. See MOLE-472.
+// a distance anybody chose -- and a wheel that reports a notch in pieces, as most
+// mice do and every wheel under Wayland does, moved a view next to nothing. Here a
+// notch is a distance: `Qt.styleHints.wheelScrollLines` lines, where a line is the
+// view's own (a line of the body text, a row of a list or a grid) and, in a view
+// that has no lines of its own, a line of the application's text. A touchpad's
+// pixelDelta is followed one pixel for one pixel. Both stop at the bounds. See
+// MOLE-472, which made it for the previews, and MOLE-491, which made it the rule.
 //
 // Shift turns a vertical turn sideways, because a 1:1 image and an unwrapped
 // source file both scroll that way and most mice have one wheel. A turn with Ctrl
@@ -19,15 +20,30 @@ import QtQuick
 // Only the wheel. Dragging, touch and kinetic flicking are the Flickable's own and
 // are not touched.
 //
-// Declared inside the viewer's Flickable -- a ListView, a TableView, or the
-// contentItem of a ScrollView -- and pointed at it:
+// Declared inside the view's own block -- a ListView, a GridView, a TableView, a
+// Flickable or a ScrollView -- it finds the view by itself, and a view with rows
+// names its row:
 //
-//     ListView { id: rows; PreviewWheel { flickable: rows; lineHeight: rowHeight } }
+//     ListView { ScrollWheel { lineHeight: App.listRowHeight } }
+//
+// tst_QmlConventions holds every scrolling view in the application to that, or
+// to a comment above it starting `ScrollWheel: none` that says why not.
 WheelHandler {
     id: wheel
 
-    /// The view that moves.
-    property Flickable flickable: null
+    /// The view that moves: by default the one this is declared in, or the
+    /// Flickable a ScrollView it is declared in scrolls with.
+    property Flickable flickable: nearestFlickable(wheel.parent)
+
+    function nearestFlickable(item) {
+        for (let at = item; at; at = at.parent) {
+            if (at instanceof Flickable)
+                return at
+            if (at.contentItem && at.contentItem instanceof Flickable)
+                return at.contentItem
+        }
+        return null
+    }
     /// One line of this view, in pixels. A notch is wheelScrollLines of these.
     property real lineHeight: applicationText.lineSpacing
 

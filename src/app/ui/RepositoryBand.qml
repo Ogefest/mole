@@ -238,6 +238,8 @@ Rectangle {
                     band.pathActivated(modelData.uri, modelData.deleted)
                 }
             }
+
+            ScrollWheel { lineHeight: App.listRowHeight }
         }
     }
 }

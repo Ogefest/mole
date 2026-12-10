@@ -1,3 +1,4 @@
+#include "plugins/builtin/BrowserFeature.h"
 #include "plugins/builtin/PreviewFeature.h"
 #include "support/MoleTestMain.h"
 #include "support/QmlAppHarness.h"
@@ -26,14 +27,16 @@
 using namespace mole;
 using namespace mole::test;
 
-/// What one turn of the mouse wheel does in every preview that scrolls.
+/// What one turn of the mouse wheel does in the previews, where it was first
+/// fixed, and in the views the rest of the application scrolls most. That every
+/// other view declares the same handler is tst_QmlConventions's to hold.
 ///
 /// A notch used to be handed to each viewer's Flickable, which turns it into a
 /// flick velocity and decelerates it, so how far it went was a property of an
 /// animation rather than a distance -- and it came to a fraction of what the same
-/// notch moves anywhere else on the desktop. One shared handler, PreviewWheel.qml,
+/// notch moves anywhere else on the desktop. One shared handler, ScrollWheel.qml,
 /// now makes a notch wheelScrollLines of the viewer's own lines, and a touchpad's
-/// pixelDelta exactly that many pixels. See MOLE-472.
+/// pixelDelta exactly that many pixels. See MOLE-472 and MOLE-491.
 ///
 /// Each case asserts a distance computed here from what is on the screen -- a
 /// delegate's height, a font's line spacing -- rather than one read back from the
@@ -55,6 +58,9 @@ private slots:
     void aNotchMovesTheListOfTablesByThreeOfItsRows();
     void aNotchMovesAGridByThreeOfItsRows();
     void aNotchMovesTheSearchResultsByThreeOfTheirRows();
+    void aNotchMovesAFolderListingByThreeOfItsRows();
+    void aNotchMovesTheGalleryByOneRowOfTiles();
+    void aNotchMovesTheSearchCriteriaByThreeLinesOfText();
     void shiftTurnsTheWheelSideways();
     void theWheelStopsAtTheEnd();
 
@@ -87,6 +93,10 @@ private:
     /// Asserts a notch down moves `view` by `line` lines' worth, and a touchpad
     /// event by its pixels exactly, and says what it measured.
     void expectNotchAndPixels(QQuickItem* view, qreal line, const char* what);
+    /// The active pane of the first browser tab, pointed at a folder of
+    /// `count` files.
+    void openCrowdedFolder(int count);
+    QQuickItem* shown(const QString& objectName) const;
 
     std::unique_ptr<QmlAppHarness> m_harness;
 };
@@ -377,6 +387,66 @@ void TestPreviewScrolling::aNotchMovesTheSearchResultsByThreeOfTheirRows()
     QVERIFY(m_harness->until([list] { return list->property("count").toInt() == 300; }));
     m_harness->settle(4);
     expectNotchAndPixels(list, 34, "search results");
+}
+
+void TestPreviewScrolling::openCrowdedFolder(int count)
+{
+    for (int i = 0; i < count; ++i)
+        QVERIFY(m_harness->writeFile(QStringLiteral("crowded/file-%1.txt").arg(i, 4, 10, QLatin1Char('0'))));
+    auto* browser = qobject_cast<BrowserController*>(m_harness->app()->tabs()->currentController());
+    QVERIFY(browser);
+    browser->activePane()->navigateTo(m_harness->fixtureUri() + QStringLiteral("/crowded"));
+    QVERIFY(m_harness->until([browser, count] { return browser->activePane()->files()->rowCount() == count; }));
+    m_harness->settle(4);
+}
+
+QQuickItem* TestPreviewScrolling::shown(const QString& objectName) const
+{
+    for (QQuickItem* candidate : m_harness->items(objectName)) {
+        if (candidate->isVisible())
+            return candidate;
+    }
+    return nullptr;
+}
+
+// The views below are not previews, and had the previews' fault until the handler
+// became every view's: a notch reported in pieces moved them next to nothing. See
+// MOLE-491.
+void TestPreviewScrolling::aNotchMovesAFolderListingByThreeOfItsRows()
+{
+    start();
+    openCrowdedFolder(300);
+    QQuickItem* list = shown(QStringLiteral("fileList"));
+    QVERIFY(list);
+    expectNotchAndPixels(list, m_harness->app()->property("listRowHeight").toReal(), "folder listing");
+}
+
+void TestPreviewScrolling::aNotchMovesTheGalleryByOneRowOfTiles()
+{
+    start();
+    openCrowdedFolder(300);
+    auto* browser = qobject_cast<BrowserController*>(m_harness->app()->tabs()->currentController());
+    QVERIFY(browser);
+    browser->setViewMode(BrowserController::ViewMode::Grid);
+    m_harness->settle(4);
+    QQuickItem* grid = shown(QStringLiteral("fileGrid"));
+    QVERIFY(grid);
+    // A notch is three lines of a third of a row: one row of tiles.
+    expectNotchAndPixels(grid, grid->property("cellHeight").toReal() / 3, "gallery");
+}
+
+void TestPreviewScrolling::aNotchMovesTheSearchCriteriaByThreeLinesOfText()
+{
+    // A short window, so the criteria behind More are taller than their panel.
+    start(560);
+    m_harness->app()->openFeatureTab(QStringLiteral("mole.livesearch"));
+    m_harness->settle(4);
+    QQuickItem* toggle = shown(QStringLiteral("advancedToggle"));
+    QVERIFY(toggle);
+    QVERIFY(m_harness->clickOn(toggle));
+    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("advancedArea")) != nullptr; }));
+    m_harness->settle(4);
+    expectNotchAndPixels(shown(QStringLiteral("advancedArea")), applicationLine(), "search criteria");
 }
 
 void TestPreviewScrolling::shiftTurnsTheWheelSideways()

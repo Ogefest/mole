@@ -119,6 +119,8 @@ Item {
                         }
                     }
                 }
+
+                ScrollWheel {}
             }
         }
     }

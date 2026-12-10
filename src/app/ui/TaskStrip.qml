@@ -257,6 +257,8 @@ Rectangle {
                     onClicked: App.tasks.cancel(index)
                 }
             }
+
+            ScrollWheel {}
         }
     }
 }

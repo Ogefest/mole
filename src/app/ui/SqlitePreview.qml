@@ -97,8 +97,8 @@ Item {
                     model: controller ? controller.tables : []
 
                     readonly property real rowHeight: 26
-                    // A notch is three tables. See PreviewWheel.qml.
-                    PreviewWheel {
+                    // A notch is three tables. See ScrollWheel.qml.
+                    ScrollWheel {
                         flickable: tableList
                         lineHeight: tableList.rowHeight + tableList.spacing
                     }

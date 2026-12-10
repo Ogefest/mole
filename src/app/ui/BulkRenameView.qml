@@ -386,6 +386,8 @@ Item {
                                 }
                             }
                         }
+
+                        ScrollWheel {}
                     }
                 }
 
@@ -461,6 +463,8 @@ Item {
                                 }
                             }
                         }
+
+                        ScrollWheel {}
                     }
                 }
             }

@@ -170,6 +170,8 @@ Popup {
                 color: App.colour.textFaint
                 font.pixelSize: App.secondaryTextSize
             }
+
+            ScrollWheel { lineHeight: App.listRowHeight }
         }
     }
 

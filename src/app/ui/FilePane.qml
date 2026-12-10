@@ -402,6 +402,8 @@ FocusScope {
                     onClicked: pane.focusPathBar()
                 }
 
+                // ScrollWheel: none -- the path is one line that only overflows sideways, and
+                // MOLE-491 leaves it to Qt's own handling rather than change it unasked.
                 Flickable {
                     id: crumbFlick
                     anchors.fill: parent
@@ -929,6 +931,8 @@ FocusScope {
                     }
                 }
             }
+
+            ScrollWheel { lineHeight: App.listRowHeight }
         }
 
         GridView {
@@ -1099,6 +1103,9 @@ FocusScope {
                     }
                 }
             }
+
+            // A notch is one row of tiles: three lines of a third of one.
+            ScrollWheel { lineHeight: grid.cellHeight / 3 }
         }
 
         RowLayout {

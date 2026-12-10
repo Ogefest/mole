@@ -299,6 +299,8 @@ Item {
                     }
                 }
             }
+
+            ScrollWheel {}
         }
 
         Rectangle {
@@ -369,6 +371,8 @@ Item {
                     font.pixelSize: 11
                 }
             }
+
+            ScrollWheel {}
         }
     }
 }

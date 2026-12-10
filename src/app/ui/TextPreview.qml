@@ -256,6 +256,8 @@ Item {
                 // A list rather than a Repeater: ten thousand lines is an ordinary
                 // source file, and a delegate per row that is recycled costs what
                 // is on screen instead of what is in the file.
+                // ScrollWheel: none -- not interactive: it follows the text's own
+                // scroll, which has the handler. See MOLE-491.
                 ListView {
                     id: numberList
                     anchors.fill: parent
@@ -289,8 +291,8 @@ Item {
             clip: true
 
             // A notch is three lines of the body, in the font and size it is set
-            // in -- source, a log and a rendered page alike. See PreviewWheel.qml.
-            PreviewWheel {
+            // in -- source, a log and a rendered page alike. See ScrollWheel.qml.
+            ScrollWheel {
                 flickable: scroll.contentItem
                 lineHeight: bodyLine.lineSpacing
             }

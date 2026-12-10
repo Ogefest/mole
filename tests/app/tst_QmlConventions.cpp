@@ -28,6 +28,7 @@ private slots:
     void everyKeyTheMenuAdvertisesIsAKeyTheWindowDeclares();
     void noIconOnlyControlIsSmallerThanTheFloor();
     void everyDialogIsBuiltOnTheOneBase();
+    void everyViewThatScrollsTakesTheWheelTheSameWay();
     void noImageDecodeIsBoundToALiveSize();
     void theMenuHeadingsAreTheOnesTheDocumentsAndTheTooltipsName();
 
@@ -534,6 +535,57 @@ void TestQmlConventions::everyDialogIsBuiltOnTheOneBase()
         QVERIFY2(
             base.contains(line), qPrintable(QStringLiteral("ui/MoleDialog.qml does not say: %1").arg(line)));
     }
+}
+
+void TestQmlConventions::everyViewThatScrollsTakesTheWheelTheSameWay()
+{
+    // **Fixed in the previews, then in the search results, then reported in the
+    // next view along.** A view left to Qt Quick's default turns a notch into a
+    // flick velocity, and a wheel that reports a notch in pieces -- most mice, and
+    // every wheel under Wayland -- moves it next to nothing. ScrollWheel.qml is the
+    // one answer; this is what makes it the answer everywhere rather than
+    // wherever somebody noticed. Each view that scrolls declares it inside its own
+    // block, or says why not in a comment directly above it that starts
+    // `ScrollWheel: none`. See MOLE-472, MOLE-488 and MOLE-491.
+    static const QRegularExpression opensAView(
+        QStringLiteral("^(\\s*)(ListView|GridView|TableView|TreeView|ScrollView|Flickable)\\s*\\{"));
+    QStringList missing;
+    int views = 0;
+    for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it) {
+        if (it.key().endsWith(QStringLiteral("ScrollWheel.qml")))
+            continue;
+        const QStringList lines = it.value().split(QLatin1Char('\n'));
+        for (int line = 0; line < lines.size(); ++line) {
+            const QRegularExpressionMatch opener = opensAView.match(lines.at(line));
+            if (!opener.hasMatch())
+                continue;
+            ++views;
+            bool exempt = false;
+            for (int above = line - 1; above >= 0; --above) {
+                const QString text = lines.at(above).trimmed();
+                if (!text.startsWith(QStringLiteral("//")))
+                    break;
+                if (text.contains(QStringLiteral("ScrollWheel: none")))
+                    exempt = true;
+            }
+            bool declared = false;
+            for (int at = line + 1; at < lines.size(); ++at) {
+                if (lines.at(at) == opener.captured(1) + QLatin1Char('}'))
+                    break;
+                if (lines.at(at).trimmed().startsWith(QStringLiteral("ScrollWheel {")))
+                    declared = true;
+            }
+            if (!declared && !exempt)
+                missing.append(QStringLiteral("%1:%2 (%3)").arg(it.key()).arg(line + 1).arg(opener.captured(2)));
+        }
+    }
+    QVERIFY2(views > 20, qPrintable(QStringLiteral("only %1 scrolling views found; the pattern is wrong").arg(views)));
+    missing.sort();
+    QVERIFY2(missing.isEmpty(),
+        qPrintable(QStringLiteral("%1 views scroll with Qt's default wheel, which a wheel reporting in pieces "
+                                  "barely moves -- declare ScrollWheel inside each, or say why not:\n  %2")
+                       .arg(missing.size())
+                       .arg(missing.join(QStringLiteral("\n  ")))));
 }
 
 void TestQmlConventions::theMenuHeadingsAreTheOnesTheDocumentsAndTheTooltipsName()

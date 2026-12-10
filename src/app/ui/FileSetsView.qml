@@ -262,6 +262,8 @@ Item {
                                 }
                             }
                         }
+
+                        ScrollWheel { lineHeight: 36 }
                     }
                 }
 
@@ -361,6 +363,8 @@ Item {
                                 }
                             }
                         }
+
+                        ScrollWheel { lineHeight: 30 }
                     }
                 }
             }

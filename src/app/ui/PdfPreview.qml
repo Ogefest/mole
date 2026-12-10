@@ -117,8 +117,8 @@ Item {
             ScrollBar.vertical: ScrollBar {}
             // A page is not a line -- three of them a notch would turn the wheel
             // into a page-flipper -- so a document moves by lines of text, as a
-            // picture does. See PreviewWheel.qml.
-            PreviewWheel { flickable: pages }
+            // picture does. See ScrollWheel.qml.
+            ScrollWheel { flickable: pages }
 
             // What the position strip reports: whichever page is at the top of
             // the viewport, which is the one being read.

@@ -204,6 +204,8 @@ Item {
                     }
                 }
             }
+
+            ScrollWheel {}
         }
 
         Rectangle {
@@ -276,6 +278,8 @@ Item {
                     elide: Text.ElideRight
                 }
             }
+
+            ScrollWheel {}
         }
     }
 }
