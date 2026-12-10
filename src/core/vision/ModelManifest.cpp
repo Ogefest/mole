@@ -53,7 +53,7 @@ QJsonObject ModelEntry::toJson() const
     };
 }
 
-std::optional<ModelEntry> ModelEntry::fromJson(const QJsonObject& object)
+std::optional<ModelEntry> ModelEntry::fromJson(const QJsonObject& object, Sources sources)
 {
     ModelEntry entry;
     entry.role = object.value(QStringLiteral("role")).toString();
@@ -95,7 +95,7 @@ std::optional<ModelEntry> ModelEntry::fromJson(const QJsonObject& object)
                 file.sources.append(url);
         }
         if (!modelManifest::isPlainName(file.name) || names.contains(file.name) || file.size <= 0
-            || !sha256.match(file.sha256).hasMatch() || file.sources.isEmpty()) {
+            || !sha256.match(file.sha256).hasMatch() || (sources == Sources::Required && file.sources.isEmpty())) {
             qCDebug(modelLog) << "model" << entry.revision << "has a file this build cannot fetch:" << file.name;
             return std::nullopt;
         }

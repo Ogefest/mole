@@ -60,7 +60,17 @@ struct ModelEntry
     /// role or family, a name that is not a plain name, a hash that is not a
     /// SHA-256, a file with no HTTPS source. Says nothing about why, on purpose --
     /// see ModelManifest::parse().
-    static std::optional<ModelEntry> fromJson(const QJsonObject& object);
+    ///
+    /// `Sources::Required` is for an entry being offered, which is useless with
+    /// nothing to fetch it from. `Sources::Ignored` is for one already installed:
+    /// its files are on the disk, and where they came from no longer matters --
+    /// including a source a later build would refuse.
+    enum class Sources
+    {
+        Required,
+        Ignored,
+    };
+    static std::optional<ModelEntry> fromJson(const QJsonObject& object, Sources sources = Sources::Required);
 };
 
 /// The list of models Mole may download, as `models.json` on `main` states it.

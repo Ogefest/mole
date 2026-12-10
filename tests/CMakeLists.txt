@@ -506,6 +506,12 @@ mole_add_test(tst_UpdateCheck          SOURCES ui/tst_UpdateCheck.cpp          L
 # here reaches the internet. See MOLE-475.
 mole_add_test(tst_ModelCatalog         SOURCES ui/tst_ModelCatalog.cpp         LIBS mole_ui)
 
+# Downloading a model and installing it all or nothing: sources in order, every
+# file proven against its hash, a cancelled download continued with a Range, and a
+# full disk refused before a byte is asked for. Against a scripted local server.
+# See MOLE-476.
+mole_add_test(tst_ModelDownload        SOURCES ui/tst_ModelDownload.cpp        LIBS mole_ui)
+
 # --- the assembled application ----------------------------------------------
 #
 # From here down every suite needs the window, a plugin or a server, and each of

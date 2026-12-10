@@ -119,6 +119,8 @@ add_library(mole_core STATIC
 
     vision/ModelManifest.h
     vision/ModelManifest.cpp
+    vision/ModelStore.h
+    vision/ModelStore.cpp
     index/ScanTask.h
     index/ScanTask.cpp
     index/IndexSearchTask.h

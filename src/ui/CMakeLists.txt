@@ -15,6 +15,8 @@ add_library(mole_ui STATIC
     UpdateCheck.cpp
     ModelCatalog.h
     ModelCatalog.cpp
+    ModelDownloadTask.h
+    ModelDownloadTask.cpp
 
     models/CommandPaletteModel.h
     models/CommandPaletteModel.cpp
