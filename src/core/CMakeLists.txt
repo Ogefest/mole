@@ -135,6 +135,8 @@ add_library(mole_core STATIC
 
     search/SearchQuery.h
     search/SearchQuery.cpp
+    search/TextQuery.h
+    search/TextQuery.cpp
     search/QueryLine.h
     search/QueryLine.cpp
     search/LiveSearchTask.h

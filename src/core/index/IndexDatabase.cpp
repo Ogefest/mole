@@ -1,6 +1,7 @@
 #include "core/index/IndexDatabase.h"
 
 #include "core/data/SqliteError.h"
+#include "core/search/TextQuery.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -1134,6 +1135,36 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query) co
     // old bytes; what it does instead is decided by whatever the compiler puts there
     // next. See MOLE-185.
     const SearchPlan plan = planSearch(query, SearchSource::Index);
+
+    // `text:`, answered by a join to the transcripts rather than a subquery, so
+    // each row can carry the words that matched and be ranked by how well. Every
+    // `text:` in the query is ANDed into one expression. The transcript meets its
+    // file on all four parts of its key, so a stale one is never an answer.
+    QStringList textExpressions;
+    for (const SearchPredicate& predicate : plan.pushedDown()) {
+        if (predicate.field != SearchPredicate::Field::ImageText)
+            continue;
+        const QString expression = fullTextExpression(predicate.text);
+        // Only punctuation was typed: no word, so no image has it.
+        if (expression.isEmpty())
+            return QList<IndexSearchHit>();
+        textExpressions.append(QLatin1Char('(') + expression + QLatin1Char(')'));
+    }
+    const bool byText = !textExpressions.isEmpty();
+    if (byText) {
+        if (!m_fullText)
+            return VfsError::make(VfsError::NotSupported, QStringLiteral("This build's SQLite cannot search text"));
+        sql = QStringLiteral(
+            "SELECT f.name, v.root_uri, f.path, f.parent_path, f.is_dir, f.size, f.mtime, v.label, f.uri, "
+            "snippet(derived_text, 0, '[', ']', '…', 12), bm25(derived_text) "
+            "FROM files f JOIN volumes v ON v.id = f.volume_id AND v.generation = f.generation "
+            "JOIN derived d ON d.volume_id = f.volume_id AND d.path = f.path AND d.size = f.size "
+            "AND d.modified = f.mtime AND d.kind = 'text' "
+            "JOIN derived_text ON derived_text.rowid = d.id "
+            "WHERE derived_text MATCH ?");
+        bindings.append(textExpressions.join(QStringLiteral(" AND ")));
+    }
+
     for (const SearchPredicate& predicate : plan.pushedDown()) {
         switch (predicate.field) {
         case SearchPredicate::Field::Name:
@@ -1260,7 +1291,11 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query) co
             break;
         }
         case SearchPredicate::Field::Path:
+        case SearchPredicate::Field::Content:
             // Never pushed down; the planner does not hand these over.
+            break;
+        case SearchPredicate::Field::ImageText:
+            // Joined above, before this loop.
             break;
         }
     }
@@ -1270,7 +1305,10 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query) co
         bindings.append(query.volumeId);
     }
 
-    sql += QStringLiteral(" ORDER BY f.is_dir DESC, f.name COLLATE NOCASE LIMIT ?");
+    // Best match first when the words on an image were asked for: that is the
+    // ranking the person asked for most plainly.
+    sql += byText ? QStringLiteral(" ORDER BY bm25(derived_text) LIMIT ?")
+                  : QStringLiteral(" ORDER BY f.is_dir DESC, f.name COLLATE NOCASE LIMIT ?");
     bindings.append(query.effectiveLimit());
 
     QSqlQuery statement(db);
@@ -1297,6 +1335,10 @@ Result<QList<IndexSearchHit>> IndexDatabase::search(const SearchQuery& query) co
         hit.size = statement.value(5).toLongLong();
         hit.modifiedEpoch = statement.value(6).toLongLong();
         hit.volumeLabel = statement.value(7).toString();
+        if (byText) {
+            hit.snippet = statement.value(9).toString();
+            hit.rank = statement.value(10).toDouble();
+        }
         hits.append(hit);
     }
     return hits;
@@ -1546,6 +1588,9 @@ Result<QList<DerivedTextHit>> IndexDatabase::matchText(const QString& expression
         return VfsError::make(VfsError::IoError, QStringLiteral("Index is not open"));
     if (!m_fullText)
         return VfsError::make(VfsError::NotSupported, QStringLiteral("This build's SQLite cannot search text"));
+    // Nothing to look for matches nothing, rather than being a syntax error.
+    if (expression.trimmed().isEmpty())
+        return QList<DerivedTextHit>();
     QSqlDatabase db = connectionForCurrentThread();
     if (!db.isOpen())
         return noConnection().error();

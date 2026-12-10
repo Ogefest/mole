@@ -163,6 +163,12 @@ public:
     /// A content search that answers with a list of names makes somebody open
     /// every one of them to find out which it meant.
     void setContentMatch(const QString& uri, const ContentMatch& match);
+    /// An order of the search's own, by uri, best first: what `text:` ranks its
+    /// rows by. It holds until somebody sorts by a column, which drops it --
+    /// that is the person asking for another order. Folders still lead. See
+    /// MOLE-480.
+    void setRanking(QHash<QString, int> rankOfUri);
+    bool isRanked() const { return !m_ranking.isEmpty(); }
     /// How many rows are still only what a scan remembered.
     Q_INVOKABLE int fromIndexCount() const { return static_cast<int>(m_indexed.size()); }
 
@@ -284,6 +290,7 @@ private:
     QHash<QString, IndexedRow> m_indexed;
     /// Why each row is a hit, by uri. Only a content search fills it.
     QHash<QString, ContentMatch> m_matches;
+    QHash<QString, int> m_ranking;
 
     /// Drops selected uris that are no longer present.
     void pruneSelection();

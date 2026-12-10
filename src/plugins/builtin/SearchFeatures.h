@@ -93,6 +93,9 @@ class LiveSearchController final : public FeatureController
     /// runs last and only over what everything else has kept.
     Q_PROPERTY(QString contentText READ contentText WRITE setContentText NOTIFY criteriaChanged)
     Q_PROPERTY(bool contentRegex READ contentRegex WRITE setContentRegex NOTIFY criteriaChanged)
+    /// Words read from an image, as `text:` asks for them. Answered from the
+    /// index alone. See MOLE-480.
+    Q_PROPERTY(QString imageText READ imageText WRITE setImageText NOTIFY criteriaChanged)
     Q_PROPERTY(bool searchBinary READ searchBinary WRITE setSearchBinary NOTIFY criteriaChanged)
     /// Whether a scan also records what each file says about itself. Off by
     /// default: the cost is bounded per file and unbounded in aggregate, so it
@@ -184,6 +187,8 @@ public:
     QString unpushedNote() const { return m_unpushedNote; }
     QString contentText() const { return m_contentText; }
     void setContentText(const QString& text);
+    QString imageText() const { return m_imageText; }
+    void setImageText(const QString& text);
     bool contentRegex() const { return m_contentRegex; }
     void setContentRegex(bool asRegex);
     bool searchBinary() const { return m_searchBinary; }
@@ -365,6 +370,9 @@ private:
     /// Asks the index and reports the count through `doneFormat`, which takes
     /// it as %1. Both scopes that reach the index come through here, so the two
     /// differ in what they say and in nothing else.
+    /// `text:`: answered from the index alone, over whatever of this folder is
+    /// indexed, and said plainly when nothing here read images. See MOLE-480.
+    void startImageTextSearch(SearchQuery query);
     void startIndexSearch(const SearchQuery& query, const QString& doneFormat);
     /// Everything the form is asking for, as one query.
     SearchQuery buildQuery() const;
@@ -414,6 +422,7 @@ private:
     QString m_excluded;
     QString m_unpushedNote;
     QString m_contentText;
+    QString m_imageText;
     bool m_contentRegex = false;
     bool m_searchBinary = false;
     bool m_scanReadsMetadata = ScanOptions::dialogDefaults().metadata;

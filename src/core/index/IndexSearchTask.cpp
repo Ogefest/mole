@@ -54,6 +54,8 @@ void IndexSearchTask::run()
     // evaluator the walk uses -- so a criterion the database cannot express
     // narrows the answer rather than being lost on the way out of it.
     const SearchPlan plan = planSearch(m_query, SearchSource::Index);
+    QStringList rankedUris;
+    QStringList snippets;
     FileEntryList entries;
     entries.reserve(hits.value().size());
     for (const IndexSearchHit& hit : hits.value()) {
@@ -72,6 +74,10 @@ void IndexSearchTask::run()
         if (!plan.matches(entry, m_io))
             continue;
         entries.append(entry);
+        if (!hit.snippet.isEmpty() || hit.rank != 0) {
+            rankedUris.append(hit.uri);
+            snippets.append(hit.snippet);
+        }
     }
 
     // As many rows as the query was allowed means the volume had more to say,
@@ -84,6 +90,8 @@ void IndexSearchTask::run()
 
     m_hitCount = static_cast<int>(entries.size());
     emit resultsReady(entries);
+    if (!rankedUris.isEmpty())
+        emit snippetsReady(rankedUris, snippets);
 
     setProgress(100);
     setStatusText(m_truncated

@@ -40,6 +40,9 @@ public:
 signals:
     /// Delivered on the UI thread before finished().
     void resultsReady(const mole::FileEntryList& entries);
+    /// For a search asking `text:`: the rows' uris best first, each with the
+    /// words that matched, delivered after resultsReady(). See MOLE-480.
+    void snippetsReady(const QStringList& uris, const QStringList& snippets);
 
 protected:
     void run() override;

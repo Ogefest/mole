@@ -129,6 +129,12 @@ struct SearchPredicate
         /// on one that was never scanned, which is why the cost is a member.
         Metadata,
         Under, ///< the entry sits under this uri
+        /// Words read from an image by OCR, as `text:` asks for them. Answered
+        /// from the index alone and never by a walk: reading images to answer one
+        /// search is the cost the ladder exists to refuse. `text` is what was
+        /// typed; core/search/TextQuery.h turns it into the full-text expression.
+        /// See MOLE-480 and ADR-0109.
+        ImageText,
     };
 
     enum class Match {
@@ -188,6 +194,11 @@ struct SearchPredicate
     /// by what is in the file rather than by its suffix, because a suffix list
     /// is wrong about the files people actually have.
     static SearchPredicate content(const QString& text, bool asRegex = false, bool caseSensitive = false);
+    /// Words read from an image. Index only; a walk answers it with nothing.
+    static SearchPredicate imageText(const QString& text);
+    /// Whether this criterion can be answered only from the index: a walk that
+    /// meets it finds no file matching, rather than every file.
+    bool isIndexOnly() const { return field == Field::ImageText; }
     /// A fact the file states about itself, matched as text.
     static SearchPredicate metadataIs(const QString& key, const QString& value);
     /// The same fact as a number, in a range. Either bound on its own.

@@ -107,6 +107,11 @@ struct IndexSearchHit
     qint64 size = 0;
     qint64 modifiedEpoch = 0;
     QString volumeLabel;
+    /// For a search asking `text:`: the part of the transcript that matched,
+    /// with the matched words between [ and ], and FTS5's bm25() -- lower is a
+    /// better match. Empty and 0 otherwise. See MOLE-480.
+    QString snippet;
+    double rank = 0;
 };
 
 /// What a scan derived from a file's contents: the text read out of an image,

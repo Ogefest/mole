@@ -600,6 +600,7 @@ MOLE_SEARCH_SETTER(setIncludeHidden, m_includeHidden, bool)
 MOLE_SEARCH_SETTER(setMaxDepth, m_maxDepth, int)
 MOLE_SEARCH_SETTER(setExcluded, m_excluded, const QString&)
 MOLE_SEARCH_SETTER(setContentText, m_contentText, const QString&)
+MOLE_SEARCH_SETTER(setImageText, m_imageText, const QString&)
 MOLE_SEARCH_SETTER(setContentRegex, m_contentRegex, bool)
 MOLE_SEARCH_SETTER(setSearchBinary, m_searchBinary, bool)
 MOLE_SEARCH_SETTER(setScanReadsMetadata, m_scanReadsMetadata, bool)
@@ -661,6 +662,7 @@ SearchQuery LiveSearchController::buildQuery() const
 
     for (auto it = m_factCriteria.cbegin(); it != m_factCriteria.cend(); ++it)
         query.addIfSet(SearchPredicate::metadataIs(it.key(), it.value().toString().trimmed()));
+    query.addIfSet(SearchPredicate::imageText(m_imageText));
 
     query.excluded = splitList(m_excluded);
     query.maxDepth = m_maxDepth;
@@ -733,6 +735,10 @@ namespace {
             { QStringLiteral("accessed"), QStringLiteral("the same, where the drive says") },
             { QStringLiteral("path"), QStringLiteral("anywhere in the folder path") },
             { QStringLiteral("content"), QStringLiteral("text inside the file") },
+            // Not content:. That key reads a file's bytes live, and stretching it
+            // to mean "or a transcript, if one exists" would give one word two
+            // engines with two freshnesses -- what ADR-0005 refused. See MOLE-480.
+            { QStringLiteral("text"), QStringLiteral("words read from an image") },
             { QStringLiteral("kind"), QStringLiteral("file or folder") },
             { QStringLiteral("hidden"), QStringLiteral("yes or no") },
             { QStringLiteral("depth"), QStringLiteral("0 for this folder alone") },
@@ -811,6 +817,7 @@ void LiveSearchController::setQueryLine(const QString& text)
     const QStringList known = queryKeys();
     QStringList names;
     QStringList content;
+    QStringList imageText;
     QStringList paths;
     QVariantMap facts;
     m_extension.clear();
@@ -922,6 +929,19 @@ void LiveSearchController::setQueryLine(const QString& text)
             m_excludePath = term.negate;
         } else if (key == QLatin1String("content")) {
             content.append(value);
+        } else if (key == QLatin1String("text")) {
+            // Refused here rather than answered with nothing, because nothing
+            // would read as "no image says that". See MOLE-480.
+            if (m_services.index && m_services.index->isOpen() && !m_services.index->fullTextAvailable()) {
+                m_queryLineError = QStringLiteral("this build's SQLite cannot search text");
+                m_queryLineErrorAt = term.position;
+                m_rewriting = false;
+                emit queryLineChanged();
+                return;
+            }
+            // Quoted inside the value -- text:'"wyniki kwartalne"' -- is a phrase,
+            // and the double quotes travel to the expression as they are.
+            imageText.append(value);
         } else if (key == QLatin1String("kind")) {
             m_kindMode = value.startsWith(QLatin1String("f"), Qt::CaseInsensitive)
                     && !value.startsWith(QLatin1String("fo"), Qt::CaseInsensitive)
@@ -945,6 +965,7 @@ void LiveSearchController::setQueryLine(const QString& text)
     m_queryText = names.join(QLatin1Char(' '));
     m_pathText = paths.join(QLatin1Char(' '));
     m_contentText = content.join(QLatin1Char(' '));
+    m_imageText = imageText.join(QLatin1Char(' '));
     m_factCriteria = facts;
     // Through the setter, so the subtitle and the coverage note follow it. The
     // rewrite it asks for is suppressed while m_rewriting is set, which is what
@@ -1001,6 +1022,7 @@ void LiveSearchController::rewriteQueryLine()
     add(QStringLiteral("accessed"), m_accessedFrom);
     add(QStringLiteral("path"), m_pathText, QueryTerm::Op::Is, m_excludePath);
     add(QStringLiteral("content"), m_contentText);
+    add(QStringLiteral("text"), m_imageText);
     if (m_kindMode == 1)
         add(QStringLiteral("kind"), QStringLiteral("file"));
     else if (m_kindMode == 2)
@@ -1195,6 +1217,56 @@ void LiveSearchController::notePlan(const SearchQuery& query, SearchSource sourc
               .arg(said.join(QStringLiteral(", ")));
 }
 
+void LiveSearchController::startImageTextSearch(SearchQuery query)
+{
+    // The index whether or not it was switched off for this tab: there is no
+    // other engine for this question, and turning the index off means "do not
+    // answer from memory what a walk could answer live" -- which this is not.
+    const std::optional<IndexVolume> whole = coveringVolume();
+    const QList<IndexVolume> volumes = whole ? QList<IndexVolume> { *whole } : volumesInsideRoot();
+    if (volumes.isEmpty()) {
+        setStatusText(QStringLiteral("Text in images is searched only in indexed folders"));
+        return;
+    }
+
+    // A volume whose scan did not read images -- or was made before the index
+    // could record that it had -- has no transcripts, and saying nothing would
+    // read as "no image here says that".
+    QStringList unread;
+    for (const IndexVolume& volume : volumes) {
+        if (!volume.imageOptionsKnown || !volume.scan || !volume.scan->imageText)
+            unread.append(volume.label.isEmpty() ? volume.rootUri : volume.label);
+    }
+
+    QString done = QStringLiteral("%1 from the index");
+    if (whole && !unread.isEmpty()) {
+        setStatusText(QStringLiteral("Text in images is searched only in folders indexed with it — %1 was "
+                                     "indexed without reading text in images")
+                          .arg(unread.first()));
+        return;
+    }
+    if (whole) {
+        query.volumeId = whole->id;
+        done += QStringLiteral(" — ") + indexNote();
+    } else {
+        query.volumeId = -1; // the volumes inside, narrowed to the folder by its path
+        done += QStringLiteral(" — the rest of this folder is not indexed");
+        if (unread.size() == volumes.size()) {
+            setStatusText(QStringLiteral("Text in images is searched only in folders indexed with it — none "
+                                         "of the %1 indexed here read text in images")
+                              .arg(volumes.size()));
+            return;
+        }
+        if (!unread.isEmpty()) {
+            done += QStringLiteral(", and %1 of the %2 indexed folders here did not read text in images")
+                        .arg(unread.size())
+                        .arg(volumes.size());
+        }
+    }
+    notePlan(query, SearchSource::Index);
+    startIndexSearch(query, done);
+}
+
 void LiveSearchController::startIndexSearch(const SearchQuery& query, const QString& doneFormat)
 {
     auto* indexTask = new IndexSearchTask(m_services.index, query);
@@ -1214,6 +1286,24 @@ void LiveSearchController::startIndexSearch(const SearchQuery& query, const QStr
         if (m_indexTask == indexTask)
             m_results->setEntries(hits);
     });
+    // `text:` -- best match first, and the words that matched under each row,
+    // where content: puts its line. A snippet has no line number, which is how
+    // the row knows to print none. See MOLE-480.
+    connect(indexTask, &IndexSearchTask::snippetsReady, this,
+        [this, indexTask](const QStringList& uris, const QStringList& snippets) {
+            if (m_indexTask != indexTask)
+                return;
+            QHash<QString, int> ranking;
+            for (qsizetype i = 0; i < uris.size(); ++i) {
+                ranking.insert(uris.at(i), static_cast<int>(i));
+                ContentMatch match;
+                match.line = snippets.value(i);
+                match.lineNumber = 0;
+                match.length = 0;
+                m_results->setContentMatch(uris.at(i), match);
+            }
+            m_results->setRanking(std::move(ranking));
+        });
     connect(indexTask, &Task::finished, this, [this, indexTask, doneFormat] {
         if (m_indexTask != indexTask)
             return;
@@ -1303,6 +1393,13 @@ void LiveSearchController::start()
     // is not, because a volume can be a whole disk -- and rather than the answer
     // being narrowed by hand afterwards, the narrowing is part of the question.
     query.addIfSet(SearchPredicate::underPath(m_rootUri));
+
+    // Words read from an image are only in the index, so the walk is never the
+    // engine for them -- a walk would answer "nothing" for images nobody read.
+    if (!m_imageText.trimmed().isEmpty()) {
+        startImageTextSearch(std::move(query));
+        return;
+    }
 
     // Which engine answers, and saying so. ADR-0005: the index when it covers the
     // whole subtree and has not been turned off, a walk otherwise.
@@ -1519,6 +1616,7 @@ QVariantMap LiveSearchController::saveState() const
         { QStringLiteral("maxDepth"), m_maxDepth },
         { QStringLiteral("excluded"), m_excluded },
         { QStringLiteral("contentText"), m_contentText },
+        { QStringLiteral("imageText"), m_imageText },
         { QStringLiteral("contentRegex"), m_contentRegex },
         { QStringLiteral("searchBinary"), m_searchBinary },
         { QStringLiteral("factCriteria"), m_factCriteria },
@@ -1561,6 +1659,7 @@ void LiveSearchController::restoreState(const QVariantMap& state)
     setMaxDepth(state.value(QStringLiteral("maxDepth"), -1).toInt());
     setExcluded(state.value(QStringLiteral("excluded")).toString());
     setContentText(state.value(QStringLiteral("contentText")).toString());
+    setImageText(state.value(QStringLiteral("imageText")).toString());
     setContentRegex(state.value(QStringLiteral("contentRegex"), false).toBool());
     setSearchBinary(state.value(QStringLiteral("searchBinary"), false).toBool());
     setFactCriteria(state.value(QStringLiteral("factCriteria")).toMap());

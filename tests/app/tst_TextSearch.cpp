@@ -1,0 +1,293 @@
+#include "plugins/builtin/BuiltinPlugin.h"
+#include "plugins/builtin/SearchFeatures.h"
+#include "support/MoleTestMain.h"
+#include "support/TestSupport.h"
+#include "ui/AppController.h"
+#include "ui/models/FileListModel.h"
+#include "ui/models/TabsModel.h"
+#include "ui/models/TaskListModel.h"
+
+#include "core/index/IndexDatabase.h"
+#include "core/index/ScanOptions.h"
+#include "core/vfs/VfsManager.h"
+#include "core/vfs/backends/MemoryFileSystem.h"
+
+#include <QFile>
+
+using namespace mole;
+using namespace mole::test;
+
+/// `text:` in the search tab: answered from the index's transcripts alone,
+/// ranked best first, each row carrying the words that matched -- and a scope
+/// that has no transcripts says so rather than answering "nothing". See
+/// MOLE-480.
+///
+/// The transcripts are written straight into the index rather than read by a
+/// model, so this runs on every build: what it holds is the search, and the
+/// reading is tst_ImageScan's.
+class TestTextSearch : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void init();
+    void cleanup();
+
+    void theWordsOnAnImageFindItAndTheRowShowsThem();
+    void theBestMatchLeadsUntilAColumnIsChosen();
+    void itCombinesWithTheOtherCriteria();
+    void aFolderNobodyIndexedSaysTextIsOnlyInTheIndex();
+    void aVolumeIndexedWithoutReadingImagesIsNamed();
+    void aMixedScopeSaysHowManyFoldersWereNotRead();
+    void theLineAndASavedSearchKeepIt();
+
+private:
+    /// A volume at `root`, written directly, with a transcript for each file
+    /// when `read` is true and the scan recorded as having read images.
+    void addVolume(const QString& root, const QList<QPair<QString, QString>>& files, bool read);
+    LiveSearchController* searchOver(const QString& root);
+    bool runToEnd(LiveSearchController* search);
+    QStringList namesInOrder(const FileListModel* results) const;
+    QString matchLineOf(const FileListModel* results, const QString& name) const;
+
+    PrivateProfile m_profile;
+    std::unique_ptr<TempTree> m_tree;
+    std::unique_ptr<AppController> m_app;
+    std::shared_ptr<MemoryFileSystem> m_mem;
+};
+
+void TestTextSearch::initTestCase()
+{
+    QVERIFY(m_profile.isValid());
+    qputenv("MOLE_PLUGIN_PATH", QByteArray(MOLE_TEST_PLUGIN_DIR));
+}
+
+void TestTextSearch::init()
+{
+    m_profile.clearVolatileState();
+    QFile::remove(QString::fromLocal8Bit(qgetenv("MOLE_INDEX_PATH")));
+
+    m_tree = std::make_unique<TempTree>();
+    QVERIFY(m_tree->isValid());
+    std::vector<std::unique_ptr<IPlugin>> plugins;
+    plugins.push_back(std::make_unique<BuiltinPlugin>(m_tree->rootUri().toString()));
+    m_app = std::make_unique<AppController>();
+    QString error;
+    QVERIFY2(m_app->initialise(std::move(plugins), &error), qPrintable(error));
+    QVERIFY(m_app->services().index->fullTextAvailable());
+
+    m_mem = std::make_shared<MemoryFileSystem>();
+    Mount scratch;
+    scratch.id = QStringLiteral("scratch");
+    scratch.displayName = QStringLiteral("Scratch");
+    scratch.root = VfsUri::fromString(QStringLiteral("mem:///"));
+    scratch.fileSystem = m_mem;
+    QVERIFY(!m_app->services().vfs->addMount(scratch).isEmpty());
+    m_mem->addFile(QStringLiteral("/shots/placeholder.txt"), QByteArray("x"));
+    m_mem->addFile(QStringLiteral("/plain/placeholder.txt"), QByteArray("x"));
+}
+
+void TestTextSearch::cleanup()
+{
+    m_app.reset();
+    m_mem.reset();
+    m_tree.reset();
+}
+
+void TestTextSearch::addVolume(const QString& root, const QList<QPair<QString, QString>>& files, bool read)
+{
+    IndexDatabase* index = m_app->services().index;
+    UsingTheIndexOnPurpose direct(index);
+    const QString rootPath = VfsUri::fromString(root).path();
+    const Result<qint64> volume = index->upsertVolume(VfsUri::fromString(root), rootPath.section('/', -1));
+    QVERIFY(volume.ok());
+    const Result<qint64> scan = index->beginScan(volume.value());
+    QVERIFY(scan.ok());
+
+    QList<IndexedFile> rows;
+    QList<DerivedResult> transcripts;
+    qint64 size = 100;
+    for (const auto& [name, text] : files) {
+        IndexedFile row;
+        row.name = name;
+        row.parentPath = rootPath;
+        row.path = rootPath + QLatin1Char('/') + name;
+        row.extension = name.section('.', -1);
+        row.size = ++size; // different sizes, so a size criterion can tell them apart
+        row.modifiedEpoch = 1700000000;
+        rows.append(row);
+        DerivedResult result;
+        result.volumeId = volume.value();
+        result.path = row.path;
+        result.size = row.size;
+        result.modifiedEpoch = row.modifiedEpoch;
+        result.kind = DerivedKind::Text;
+        result.revision = QStringLiteral("r1");
+        result.text = text;
+        transcripts.append(result);
+    }
+    QVERIFY(index->insertBatch(volume.value(), scan.value(), rows).ok());
+    ScanOptions options;
+    options.imageText = read;
+    QVERIFY(index->commitScan(volume.value(), scan.value(), QDateTime::currentDateTime(), options).ok());
+    if (read)
+        QVERIFY(index->writeDerived(transcripts).ok());
+    QVERIFY(refreshIndexSummary(m_app->services().indexSummary));
+}
+
+LiveSearchController* TestTextSearch::searchOver(const QString& root)
+{
+    const int row = m_app->tabs()->openTab(QStringLiteral("mole.livesearch"));
+    if (row < 0)
+        return nullptr;
+    auto* search = qobject_cast<LiveSearchController*>(m_app->tabs()->controllerAt(row));
+    if (search)
+        search->setRootUri(root);
+    return search;
+}
+
+bool TestTextSearch::runToEnd(LiveSearchController* search)
+{
+    search->start();
+    return waitFor([search] { return !search->isRunning(); }, 20000);
+}
+
+QStringList TestTextSearch::namesInOrder(const FileListModel* results) const
+{
+    QStringList names;
+    for (int row = 0; row < results->rowCount(); ++row)
+        names.append(results->index(row, 0).data(FileListModel::NameRole).toString());
+    return names;
+}
+
+QString TestTextSearch::matchLineOf(const FileListModel* results, const QString& name) const
+{
+    for (int row = 0; row < results->rowCount(); ++row) {
+        const QModelIndex at = results->index(row, 0);
+        if (at.data(FileListModel::NameRole).toString() == name)
+            return at.data(FileListModel::MatchLineRole).toString();
+    }
+    return QStringLiteral("<no such row>");
+}
+
+void TestTextSearch::theWordsOnAnImageFindItAndTheRowShowsThem()
+{
+    addVolume(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("meeting.png"), QStringLiteral("Prezentacja wyników kwartalnych dla zarządu") },
+            { QStringLiteral("title.png"), QStringLiteral("Prezentacja") },
+            { QStringLiteral("cat.png"), QStringLiteral("") } },
+        true);
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("text:\"prezentacja wyniki\""));
+    QVERIFY2(search->queryLineError().isEmpty(), qPrintable(search->queryLineError()));
+    QVERIFY(runToEnd(search));
+
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("meeting.png") });
+    const QString shown = matchLineOf(search->results(), QStringLiteral("meeting.png"));
+    QVERIFY2(shown.contains(QStringLiteral("[Prezentacja]")) && shown.contains(QStringLiteral("[wyników]")),
+        qPrintable(shown));
+    QCOMPARE(search->results()->index(0, 0).data(FileListModel::MatchLineNumberRole).toInt(), 0);
+    QVERIFY2(search->statusText().contains(QStringLiteral("from the index")), qPrintable(search->statusText()));
+}
+
+void TestTextSearch::theBestMatchLeadsUntilAColumnIsChosen()
+{
+    // bm25 prefers the short transcript where the word is most of the text; by
+    // name, "aaa-long" would lead.
+    addVolume(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("aaa-long.png"),
+              QStringLiteral("faktura numer siedem wystawiona dnia dziesiątego grudnia przez dział księgowości "
+                             "firmy na kwotę netto do zapłaty w terminie czternastu dni od daty") },
+            { QStringLiteral("zzz-short.png"), QStringLiteral("faktura faktura") } },
+        true);
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("text:faktura"));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(namesInOrder(search->results()),
+        (QStringList { QStringLiteral("zzz-short.png"), QStringLiteral("aaa-long.png") }));
+    QVERIFY(search->results()->isRanked());
+
+    // Sorting by a column is asking for that order instead -- even the one that
+    // was already set.
+    search->results()->setSortKey(FileListModel::SortKey::Name);
+    QCOMPARE(namesInOrder(search->results()),
+        (QStringList { QStringLiteral("aaa-long.png"), QStringLiteral("zzz-short.png") }));
+    QVERIFY(!search->results()->isRanked());
+}
+
+void TestTextSearch::itCombinesWithTheOtherCriteria()
+{
+    addVolume(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("receipt.png"), QStringLiteral("paragon fiskalny") },
+            { QStringLiteral("receipt.jpg"), QStringLiteral("paragon fiskalny") } },
+        true);
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("text:paragon ext:jpg"));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("receipt.jpg") });
+}
+
+void TestTextSearch::aFolderNobodyIndexedSaysTextIsOnlyInTheIndex()
+{
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///plain"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("text:paragon"));
+    search->start();
+    QVERIFY(!search->isRunning());
+    QCOMPARE(search->statusText(), QStringLiteral("Text in images is searched only in indexed folders"));
+    QCOMPARE(search->results()->rowCount(), 0);
+}
+
+void TestTextSearch::aVolumeIndexedWithoutReadingImagesIsNamed()
+{
+    addVolume(QStringLiteral("mem:///shots"), { { QStringLiteral("receipt.png"), QString() } }, false);
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("text:paragon"));
+    search->start();
+    QVERIFY(!search->isRunning());
+    QVERIFY2(search->statusText().startsWith(QStringLiteral("Text in images is searched only in")),
+        qPrintable(search->statusText()));
+    QVERIFY2(search->statusText().contains(QStringLiteral("shots")), qPrintable(search->statusText()));
+}
+
+void TestTextSearch::aMixedScopeSaysHowManyFoldersWereNotRead()
+{
+    addVolume(QStringLiteral("mem:///all/read"), { { QStringLiteral("a.png"), QStringLiteral("paragon") } }, true);
+    addVolume(QStringLiteral("mem:///all/unread"), { { QStringLiteral("b.png"), QString() } }, false);
+    m_mem->addFile(QStringLiteral("/all/read/a.png"), QByteArray("x"));
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///all"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("text:paragon"));
+    QVERIFY(runToEnd(search));
+    QCOMPARE(namesInOrder(search->results()), QStringList { QStringLiteral("a.png") });
+    QVERIFY2(search->statusText().contains(QStringLiteral("1 of the 2 indexed folders here did not read text")),
+        qPrintable(search->statusText()));
+}
+
+void TestTextSearch::theLineAndASavedSearchKeepIt()
+{
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+    search->setQueryLine(QStringLiteral("text:'\"wyniki kwartalne\" zarząd'"));
+    QVERIFY(search->queryLineError().isEmpty());
+    QCOMPARE(search->imageText(), QStringLiteral("\"wyniki kwartalne\" zarząd"));
+
+    // The tab's own memory, as a session restores it.
+    const QVariantMap state = search->saveState();
+    LiveSearchController* again = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(again);
+    again->restoreState(state);
+    QCOMPARE(again->imageText(), search->imageText());
+
+    // A field set by hand reaches the line.
+    again->setImageText(QStringLiteral("faktura"));
+    QVERIFY2(again->queryLine().contains(QStringLiteral("text:faktura")), qPrintable(again->queryLine()));
+}
+
+MOLE_TEST_MAIN(TestTextSearch)
+#include "tst_TextSearch.moc"

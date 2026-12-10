@@ -1,5 +1,7 @@
 #include "ui/models/FileListModel.h"
 
+#include <climits>
+
 #include "ui/ThumbnailSource.h"
 
 #include "core/text/DateWords.h"
@@ -346,6 +348,7 @@ void FileListModel::clear()
     m_all.clear();
     m_visible.clear();
     m_selected.clear();
+    m_ranking.clear();
     m_measured.clear();
     m_indexed.clear();
     m_matches.clear();
@@ -385,10 +388,24 @@ void FileListModel::setFilterText(const QString& text)
     emit selectionChanged();
 }
 
+void FileListModel::setRanking(QHash<QString, int> rankOfUri)
+{
+    if (m_ranking == rankOfUri)
+        return;
+    m_ranking = std::move(rankOfUri);
+    beginResetModel();
+    rebuildVisible();
+    endResetModel();
+    emit sortChanged();
+}
+
 void FileListModel::setSortKey(SortKey key)
 {
-    if (m_sortKey == key)
+    // Choosing a column is choosing an order, so a ranking gives way even when
+    // the column is the one already set.
+    if (m_sortKey == key && m_ranking.isEmpty())
         return;
+    m_ranking.clear();
     m_sortKey = key;
     beginResetModel();
     rebuildVisible();
@@ -398,8 +415,9 @@ void FileListModel::setSortKey(SortKey key)
 
 void FileListModel::setSortDescending(bool descending)
 {
-    if (m_sortDescending == descending)
+    if (m_sortDescending == descending && m_ranking.isEmpty())
         return;
+    m_ranking.clear();
     m_sortDescending = descending;
     beginResetModel();
     rebuildVisible();
@@ -413,6 +431,13 @@ bool FileListModel::lessThan(const FileEntry& a, const FileEntry& b) const
     // scatters folders through the list and nobody wants it.
     if (a.isDir != b.isDir)
         return a.isDir;
+
+    if (!m_ranking.isEmpty()) {
+        const int ra = m_ranking.value(a.uri.toString(), INT_MAX);
+        const int rb = m_ranking.value(b.uri.toString(), INT_MAX);
+        if (ra != rb)
+            return ra < rb;
+    }
 
     int comparison = 0;
     switch (m_sortKey) {

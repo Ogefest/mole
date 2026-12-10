@@ -220,7 +220,8 @@ Rectangle {
                         objectName: "matchLine"
                         Layout.fillWidth: true
                         visible: matchLine.length > 0
-                        text: matchLineNumber + ":  " + matchLine
+                        // A transcript's snippet (text:) has no line to number. See MOLE-480.
+                        text: (matchLineNumber > 0 ? matchLineNumber + ":  " : "") + matchLine
                         elide: Text.ElideRight
                         color: App.colour.textMuted
                         font.family: App.monospaceFont

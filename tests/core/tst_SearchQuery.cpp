@@ -1,4 +1,6 @@
 #include "support/MoleTestMain.h"
+
+#include <QJsonDocument>
 #include "support/TestSupport.h"
 
 #include "core/data/FileType.h"
@@ -77,6 +79,7 @@ private slots:
     void anEnumNobodyRecognisesIsRefusedRatherThanGuessed();
     void everyEnumeratorHasAStoredNameAndNoneShareOne();
     void theCostIsNotStoredBecauseThePlannerDecidesIt();
+    void wordsOnAnImageAreAskedOfTheIndexAndAWalkFindsNone();
 
 private:
     FileEntry entryFor(const QString& uri, qint64 size = 0, bool isDir = false,
@@ -938,7 +941,7 @@ void TestSearchQuery::everyFieldAndEveryMatchSurvivesBeingWrittenDown()
 
     SearchQuery query;
     int seed = 1;
-    for (int f = 0; f <= int(Field::Under); ++f) {
+    for (int f = 0; f <= int(Field::ImageText); ++f) {
         for (int m = 0; m <= int(Match::OneOf); ++m) {
             SearchPredicate predicate;
             predicate.field = Field(f);
@@ -958,7 +961,7 @@ void TestSearchQuery::everyFieldAndEveryMatchSurvivesBeingWrittenDown()
             ++seed;
         }
     }
-    QCOMPARE(query.predicates.size(), (int(Field::Under) + 1) * (int(Match::OneOf) + 1));
+    QCOMPARE(query.predicates.size(), (int(Field::ImageText) + 1) * (int(Match::OneOf) + 1));
 
     const std::optional<SearchQuery> back = SearchQuery::fromJson(query.toJson());
     QVERIFY2(back.has_value(), "a query built here has to be one this build can read");
@@ -1098,7 +1101,7 @@ void TestSearchQuery::everyEnumeratorHasAStoredNameAndNoneShareOne()
     using Match = SearchPredicate::Match;
 
     QStringList fieldNames;
-    for (int f = 0; f <= int(Field::Under); ++f) {
+    for (int f = 0; f <= int(Field::ImageText); ++f) {
         const QString name = SearchPredicate::fieldName(Field(f));
         QVERIFY2(!name.isEmpty(), qPrintable(QStringLiteral("Field %1 has no stored name").arg(f)));
         QVERIFY2(!fieldNames.contains(name), qPrintable(name));
@@ -1199,6 +1202,43 @@ void TestSearchQuery::theCostIsNotStoredBecauseThePlannerDecidesIt()
     QVERIFY(plan.remainder().first().cost == PredicateCost::Content);
     QVERIFY2(plan.needsFile(), "a reloaded content search stopped needing the file");
     QVERIFY(plan.readsWholeFiles());
+}
+
+void TestSearchQuery::wordsOnAnImageAreAskedOfTheIndexAndAWalkFindsNone()
+{
+    // MOLE-480. A walk does not read images to answer a search, so it meets a
+    // `text:` with "no" -- and a negated one with "no" as well, because "not
+    // these words" over an image nobody read is not "yes".
+    SearchQuery query;
+    query.addIfSet(SearchPredicate::imageText(QStringLiteral("faktura")));
+    QCOMPARE(query.predicates.size(), 1);
+    QVERIFY(query.predicates.first().isIndexOnly());
+
+    const SearchPlan walk = planSearch(query, SearchSource::Walk);
+    FileEntry entry;
+    entry.name = QStringLiteral("invoice.png");
+    entry.uri = VfsUri::fromString(QStringLiteral("file:///shots/invoice.png"));
+    QVERIFY(!walk.matches(entry, SearchIo()));
+    SearchPredicate negated = SearchPredicate::imageText(QStringLiteral("faktura"));
+    negated.negate = true;
+    QVERIFY(!negated.matches(entry, SearchIo()));
+
+    const SearchPlan index = planSearch(query, SearchSource::Index);
+    QCOMPARE(index.pushedDown().size(), 1);
+    QVERIFY(index.remainder().isEmpty());
+
+    // Nothing typed is no criterion, the way an empty content: is none.
+    SearchQuery empty;
+    empty.addIfSet(SearchPredicate::imageText(QStringLiteral("  ")));
+    QVERIFY(empty.predicates.isEmpty());
+
+    // Written down and read back under its stored name.
+    const QJsonObject json = query.toJson();
+    QVERIFY(QJsonDocument(json).toJson().contains("\"imageText\""));
+    const std::optional<SearchQuery> back = SearchQuery::fromJson(json);
+    QVERIFY(back.has_value());
+    QCOMPARE(back->predicates.first().field, SearchPredicate::Field::ImageText);
+    QCOMPARE(back->predicates.first().text, QStringLiteral("faktura"));
 }
 
 MOLE_TEST_MAIN(TestSearchQuery)

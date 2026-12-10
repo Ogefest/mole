@@ -344,6 +344,10 @@ mole_add_test(tst_IndexDatabase     SOURCES core/tst_IndexDatabase.cpp LIBS Qt6:
 # to the rules it exists to keep: every address pinned, every hash recorded. See
 # MOLE-475 and ADR-0110.
 mole_add_test(tst_ModelManifest     SOURCES core/tst_ModelManifest.cpp)
+# What `text:` means as a full-text expression, held against a real FTS5 table:
+# Polish endings, phrases, diacritics, and typed operators taken literally. See
+# MOLE-480.
+mole_add_test(tst_TextQuery         SOURCES core/tst_TextQuery.cpp LIBS Qt6::Sql)
 mole_add_test(tst_ScanTask          SOURCES core/tst_ScanTask.cpp)
 mole_add_test(tst_LiveSearchTask    SOURCES core/tst_LiveSearchTask.cpp)
 mole_add_test(tst_SearchQuery       SOURCES core/tst_SearchQuery.cpp)
@@ -535,6 +539,10 @@ mole_add_test(tst_Palette           SOURCES ui/tst_Palette.cpp
 # own binary because it fills an in-memory drive and interferes with it between
 # the scan and the search, which is state the integration suite would trip over.
 mole_add_test(tst_MixedSearch       SOURCES app/tst_MixedSearch.cpp      LIBS mole_builtin)
+# `text:` in the search tab, over transcripts written straight into the index:
+# ranking, the matched words on the row, and what a scope without them says.
+# See MOLE-480.
+mole_add_test(tst_TextSearch        SOURCES app/tst_TextSearch.cpp       LIBS mole_builtin)
 mole_add_test(tst_Session           SOURCES app/tst_Session.cpp          LIBS mole_builtin)
 # The preview tab, including what F3 does to a file compressed on its own. That
 # last part needs a backend that can open one, so the archive library is linked in
