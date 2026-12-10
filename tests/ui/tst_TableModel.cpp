@@ -11,6 +11,8 @@
 #include <QThread>
 
 #include <atomic>
+#include <chrono>
+#include <future>
 
 using namespace mole;
 using namespace mole::test;
@@ -92,6 +94,12 @@ public:
         if (filter.isEmpty())
             return m_rows;
         note();
+        // A count held at the gate cannot finish however soon a pool thread picks
+        // it up, so "not counted yet" is something the test decides rather than a
+        // race it hopes to win (MOLE-470). Never held on the thread that draws: a
+        // count taken there is the fault, and it must fail the case, not hang it.
+        if (m_gate.valid() && QThread::currentThread() != m_drawing)
+            m_gate.wait_for(std::chrono::seconds(30));
         ++m_counts;
         // Every tenth row "matches", which is a table of a different size.
         return m_rows / 10;
@@ -124,6 +132,10 @@ public:
         return { 11 };
     }
 
+    /// Holds every filtered count until openGate(). Set before the count is asked.
+    void closeGate() { m_gate = m_opener.get_future().share(); }
+    void openGate() { m_opener.set_value(); }
+
     int reads() const { return m_reads; }
     int counts() const { return m_counts; }
     int samples() const { return m_samples; }
@@ -145,6 +157,8 @@ private:
     mutable std::atomic<int> m_samples { 0 };
     mutable std::atomic<int> m_sampled { 0 };
     mutable std::atomic<bool> m_onDrawingThread { false };
+    std::promise<void> m_opener;
+    std::shared_future<void> m_gate;
 };
 
 } // namespace
@@ -437,16 +451,26 @@ void TestTableModel::aFilteredCountIsTakenOnATaskAndTheGridWaitsForIt()
 
     // A filter is a scan -- no index answers a substring match across every
     // column -- and it is the other place the thread that draws used to wait.
+    // The count is held at a gate until the assertions below are made. Without it
+    // they would race a pool thread, and on a free runner the pool wins: the count
+    // was already taken when the line after applyFilter() looked (MOLE-470).
+    source->closeGate();
     model.setFilter(QStringLiteral("7"));
     model.applyFilter();
+
+    // applyFilter() came back without counting: the only count it could have
+    // finished is one on this thread, which the gate does not hold.
+    QCOMPARE(source->counts(), 0);
+    QVERIFY2(!source->wasReadOnTheDrawingThread(), "applyFilter() counted on the thread that draws");
 
     // Until the count lands the table has no size, and -1 is how this model has
     // always said so: the footer shows a blank rather than a nought that would
     // read as a table with nothing in it.
     QCOMPARE(model.matchingRows(), -1);
     QCOMPARE(model.rowCount(), 0);
-    QCOMPARE(source->counts(), 0);
     QVERIFY(model.isReading());
+
+    source->openGate();
 
     QVERIFY(waitFor([&model] { return model.matchingRows() >= 0; }, 10000));
     QCOMPARE(model.matchingRows(), 1200);
