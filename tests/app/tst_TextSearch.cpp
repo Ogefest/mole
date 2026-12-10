@@ -288,6 +288,11 @@ void TestTextSearch::theBestMatchLeadsUntilAColumnIsChosen()
     QCOMPARE(namesInOrder(search->results()),
         (QStringList { QStringLiteral("aaa-long.png"), QStringLiteral("zzz-short.png") }));
     QVERIFY(!search->results()->isRanked());
+    // Set aside rather than lost: Relevance brings it back. See MOLE-485.
+    QVERIFY(search->results()->hasRanking());
+    search->results()->sortByColumn(QStringLiteral("relevance"));
+    QCOMPARE(namesInOrder(search->results()),
+        (QStringList { QStringLiteral("zzz-short.png"), QStringLiteral("aaa-long.png") }));
 }
 
 void TestTextSearch::itCombinesWithTheOtherCriteria()

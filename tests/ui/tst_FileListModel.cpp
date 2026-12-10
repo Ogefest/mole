@@ -82,6 +82,10 @@ private slots:
     void directoriesStaySortedFirstWhenDescending();
     void sortsNamesNaturally();
     void sortsBySizeAndDate();
+    void aColumnIsChosenByNameAndClickingItAgainReversesIt();
+    void aRankingSurvivesAColumnSortAndComesBack();
+    void aNewSearchStartsWithoutTheOldRanking();
+    void withoutARankingThereIsNoRelevanceToReturnTo();
     void appendKeepsEarlierResults();
     void streamingManyResultsStaysCheap();
     void streamingScatteredResultsStaysCheap();
@@ -195,6 +199,115 @@ void TestFileListModel::sortsBySizeAndDate()
 
     model.setSortDescending(true);
     QCOMPARE(namesOf(model).first(), QStringLiteral("small"));
+}
+
+void TestFileListModel::aColumnIsChosenByNameAndClickingItAgainReversesIt()
+{
+    // What a header calls. A column that is not in use starts the way somebody
+    // means it -- A to Z, the biggest, the newest -- and the one in use turns
+    // round. See MOLE-485.
+    FileListModel model;
+    model.setEntries({ makeEntry(QStringLiteral("b"), false, 5000, QDateTime::fromSecsSinceEpoch(1000)),
+        makeEntry(QStringLiteral("a"), false, 10, QDateTime::fromSecsSinceEpoch(9000)),
+        makeEntry(QStringLiteral("c"), false, 700, QDateTime::fromSecsSinceEpoch(5000)) });
+    QCOMPARE(model.sortColumn(), QStringLiteral("name"));
+    QSignalSpy changed(&model, &FileListModel::sortChanged);
+
+    model.sortByColumn(QStringLiteral("size"));
+    QCOMPARE(namesOf(model), (QStringList { "b", "c", "a" }));
+    QCOMPARE(model.sortColumn(), QStringLiteral("size"));
+    QVERIFY(model.sortDescending());
+
+    model.sortByColumn(QStringLiteral("size"));
+    QCOMPARE(namesOf(model), (QStringList { "a", "c", "b" }));
+    QVERIFY(!model.sortDescending());
+
+    model.sortByColumn(QStringLiteral("modified"));
+    QCOMPARE(namesOf(model), (QStringList { "a", "c", "b" }));
+    QVERIFY(model.sortDescending());
+
+    model.sortByColumn(QStringLiteral("name"));
+    QCOMPARE(namesOf(model), (QStringList { "a", "b", "c" }));
+    QVERIFY(!model.sortDescending());
+    model.sortByColumn(QStringLiteral("name"));
+    QCOMPARE(namesOf(model), (QStringList { "c", "b", "a" }));
+
+    QCOMPARE(changed.size(), 5);
+
+    // A word the model does not know changes nothing rather than something.
+    model.sortByColumn(QStringLiteral("colour"));
+    QCOMPARE(namesOf(model), (QStringList { "c", "b", "a" }));
+    QCOMPARE(model.sortColumn(), QStringLiteral("name"));
+}
+
+void TestFileListModel::aRankingSurvivesAColumnSortAndComesBack()
+{
+    // `shows:` ranks by likeness. Sorting that answer by size to find the big
+    // one, and then wanting the likeness order back, used to mean running the
+    // search again: a column sort threw the ranking away. See MOLE-485.
+    FileListModel model;
+    const FileEntryList entries { makeEntry(QStringLiteral("a"), false, 10),
+        makeEntry(QStringLiteral("b"), false, 30), makeEntry(QStringLiteral("c"), false, 20) };
+    model.setEntries(entries);
+    QHash<QString, int> ranking;
+    ranking.insert(entries.at(2).uri.toString(), 0);
+    ranking.insert(entries.at(0).uri.toString(), 1);
+    ranking.insert(entries.at(1).uri.toString(), 2);
+    model.setRanking(ranking);
+    QCOMPARE(namesOf(model), (QStringList { "c", "a", "b" }));
+    QVERIFY(model.isRanked());
+    QVERIFY(model.hasRanking());
+    QCOMPARE(model.sortColumn(), QStringLiteral("relevance"));
+
+    model.sortByColumn(QStringLiteral("size"));
+    QCOMPARE(namesOf(model), (QStringList { "b", "c", "a" }));
+    QVERIFY(!model.isRanked());
+    QVERIFY2(model.hasRanking(), "a column sort is a different view of the answer, not a new answer");
+
+    model.sortByColumn(QStringLiteral("relevance"));
+    QCOMPARE(namesOf(model), (QStringList { "c", "a", "b" }));
+    QVERIFY(model.isRanked());
+    QCOMPARE(model.sortColumn(), QStringLiteral("relevance"));
+
+    // The setters a column header does not use behave the same way.
+    model.setSortDescending(true);
+    QVERIFY(!model.isRanked());
+    QVERIFY(model.hasRanking());
+}
+
+void TestFileListModel::aNewSearchStartsWithoutTheOldRanking()
+{
+    FileListModel model;
+    const FileEntryList entries { makeEntry(QStringLiteral("a")), makeEntry(QStringLiteral("b")) };
+    model.setEntries(entries);
+    QHash<QString, int> ranking;
+    ranking.insert(entries.at(1).uri.toString(), 0);
+    ranking.insert(entries.at(0).uri.toString(), 1);
+    model.setRanking(ranking);
+    model.sortByColumn(QStringLiteral("name"));
+
+    QSignalSpy changed(&model, &FileListModel::sortChanged);
+    model.clear();
+    QVERIFY(!model.hasRanking());
+    QVERIFY2(!changed.isEmpty(), "a header showing Relevance has to hear that it is gone");
+
+    // And the same ranking set again is in use again, not remembered as left.
+    model.setEntries(entries);
+    model.setRanking(ranking);
+    model.sortByColumn(QStringLiteral("size"));
+    model.setRanking(ranking);
+    QVERIFY(model.isRanked());
+    QCOMPARE(namesOf(model), (QStringList { "b", "a" }));
+}
+
+void TestFileListModel::withoutARankingThereIsNoRelevanceToReturnTo()
+{
+    FileListModel model;
+    model.setEntries({ makeEntry(QStringLiteral("b")), makeEntry(QStringLiteral("a")) });
+    model.sortByColumn(QStringLiteral("relevance"));
+    QVERIFY(!model.isRanked());
+    QCOMPARE(model.sortColumn(), QStringLiteral("name"));
+    QCOMPARE(namesOf(model), (QStringList { "a", "b" }));
 }
 
 void TestFileListModel::appendKeepsEarlierResults()

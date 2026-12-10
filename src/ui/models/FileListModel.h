@@ -23,6 +23,12 @@ class FileListModel : public QAbstractListModel
     Q_PROPERTY(int totalCount READ totalCount NOTIFY countChanged)
     Q_PROPERTY(SortKey sortKey READ sortKey WRITE setSortKey NOTIFY sortChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending WRITE setSortDescending NOTIFY sortChanged)
+    /// The order in use, as a column header names it: `relevance` while a
+    /// search's own ranking orders the rows, otherwise `name`, `size`,
+    /// `modified` or `type`.
+    Q_PROPERTY(QString sortColumn READ sortColumn NOTIFY sortChanged)
+    /// Whether there is a ranking to return to, in use or not.
+    Q_PROPERTY(bool hasRanking READ hasRanking NOTIFY sortChanged)
 
 public:
     enum Role {
@@ -163,12 +169,16 @@ public:
     /// A content search that answers with a list of names makes somebody open
     /// every one of them to find out which it meant.
     void setContentMatch(const QString& uri, const ContentMatch& match);
-    /// An order of the search's own, by uri, best first: what `text:` ranks its
-    /// rows by. It holds until somebody sorts by a column, which drops it --
-    /// that is the person asking for another order. Folders still lead. See
-    /// MOLE-480.
+    /// An order of the search's own, by uri, best first: what `text:` and
+    /// `shows:` rank their rows by. Setting one puts it in use. Sorting by a
+    /// column sets it aside rather than dropping it -- a column sort is another
+    /// view of the same answer, and `sortByColumn("relevance")` brings the
+    /// ranking back. Only clear(), which is a new answer, drops it. Folders
+    /// still lead. See MOLE-480 and MOLE-485.
     void setRanking(QHash<QString, int> rankOfUri);
-    bool isRanked() const { return !m_ranking.isEmpty(); }
+    /// Whether the ranking is what orders the rows now.
+    bool isRanked() const { return m_rankingInUse && !m_ranking.isEmpty(); }
+    bool hasRanking() const { return !m_ranking.isEmpty(); }
     /// How many rows are still only what a scan remembered.
     Q_INVOKABLE int fromIndexCount() const { return static_cast<int>(m_indexed.size()); }
 
@@ -189,6 +199,12 @@ public:
     void setSortKey(SortKey key);
     bool sortDescending() const { return m_sortDescending; }
     void setSortDescending(bool descending);
+    QString sortColumn() const;
+    /// What clicking a column header does. A column not in use starts in the
+    /// direction somebody means by it -- names A to Z, the biggest first, the
+    /// newest first -- and the column in use turns round. `relevance` returns
+    /// to the ranking, when there is one. A word it does not know is ignored.
+    Q_INVOKABLE void sortByColumn(const QString& column);
 
     // ---- measured folder sizes -------------------------------------------
     //
@@ -291,6 +307,7 @@ private:
     /// Why each row is a hit, by uri. Only a content search fills it.
     QHash<QString, ContentMatch> m_matches;
     QHash<QString, int> m_ranking;
+    bool m_rankingInUse = false;
 
     /// Drops selected uris that are no longer present.
     void pruneSelection();

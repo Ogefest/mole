@@ -348,7 +348,9 @@ void FileListModel::clear()
     m_all.clear();
     m_visible.clear();
     m_selected.clear();
+    const bool hadRanking = !m_ranking.isEmpty();
     m_ranking.clear();
+    m_rankingInUse = false;
     m_measured.clear();
     m_indexed.clear();
     m_matches.clear();
@@ -356,6 +358,9 @@ void FileListModel::clear()
     endResetModel();
     emit countChanged();
     emit selectionChanged();
+    // A header offering Relevance has to hear that there is none any more.
+    if (hadRanking)
+        emit sortChanged();
 }
 
 void FileListModel::setShowHidden(bool show)
@@ -390,9 +395,10 @@ void FileListModel::setFilterText(const QString& text)
 
 void FileListModel::setRanking(QHash<QString, int> rankOfUri)
 {
-    if (m_ranking == rankOfUri)
+    if (m_ranking == rankOfUri && m_rankingInUse)
         return;
     m_ranking = std::move(rankOfUri);
+    m_rankingInUse = true;
     beginResetModel();
     rebuildVisible();
     endResetModel();
@@ -401,11 +407,11 @@ void FileListModel::setRanking(QHash<QString, int> rankOfUri)
 
 void FileListModel::setSortKey(SortKey key)
 {
-    // Choosing a column is choosing an order, so a ranking gives way even when
+    // Choosing a column is choosing an order, so a ranking steps aside even when
     // the column is the one already set.
-    if (m_sortKey == key && m_ranking.isEmpty())
+    if (m_sortKey == key && !isRanked())
         return;
-    m_ranking.clear();
+    m_rankingInUse = false;
     m_sortKey = key;
     beginResetModel();
     rebuildVisible();
@@ -415,14 +421,72 @@ void FileListModel::setSortKey(SortKey key)
 
 void FileListModel::setSortDescending(bool descending)
 {
-    if (m_sortDescending == descending && m_ranking.isEmpty())
+    if (m_sortDescending == descending && !isRanked())
         return;
-    m_ranking.clear();
+    m_rankingInUse = false;
     m_sortDescending = descending;
     beginResetModel();
     rebuildVisible();
     endResetModel();
     emit sortChanged();
+}
+
+namespace {
+
+struct ColumnName
+{
+    FileListModel::SortKey key;
+    QLatin1StringView name;
+    /// Which way a column starts. Names read A to Z; a size or a date is
+    /// looked at for the biggest or the newest.
+    bool startsDescending;
+};
+
+constexpr ColumnName kColumns[] = {
+    { FileListModel::SortKey::Name, QLatin1StringView("name"), false },
+    { FileListModel::SortKey::Size, QLatin1StringView("size"), true },
+    { FileListModel::SortKey::Modified, QLatin1StringView("modified"), true },
+    { FileListModel::SortKey::Type, QLatin1StringView("type"), false },
+};
+
+} // namespace
+
+QString FileListModel::sortColumn() const
+{
+    if (isRanked())
+        return QStringLiteral("relevance");
+    for (const ColumnName& column : kColumns) {
+        if (column.key == m_sortKey)
+            return column.name;
+    }
+    return {};
+}
+
+void FileListModel::sortByColumn(const QString& column)
+{
+    if (column == QLatin1StringView("relevance")) {
+        if (m_ranking.isEmpty() || m_rankingInUse)
+            return;
+        m_rankingInUse = true;
+        beginResetModel();
+        rebuildVisible();
+        endResetModel();
+        emit sortChanged();
+        return;
+    }
+    for (const ColumnName& named : kColumns) {
+        if (named.name != column)
+            continue;
+        const bool turnRound = named.key == m_sortKey && !isRanked();
+        m_rankingInUse = false;
+        m_sortKey = named.key;
+        m_sortDescending = turnRound ? !m_sortDescending : named.startsDescending;
+        beginResetModel();
+        rebuildVisible();
+        endResetModel();
+        emit sortChanged();
+        return;
+    }
 }
 
 bool FileListModel::lessThan(const FileEntry& a, const FileEntry& b) const
@@ -432,7 +496,7 @@ bool FileListModel::lessThan(const FileEntry& a, const FileEntry& b) const
     if (a.isDir != b.isDir)
         return a.isDir;
 
-    if (!m_ranking.isEmpty()) {
+    if (isRanked()) {
         const int ra = m_ranking.value(a.uri.toString(), INT_MAX);
         const int rb = m_ranking.value(b.uri.toString(), INT_MAX);
         if (ra != rb)

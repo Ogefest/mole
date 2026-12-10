@@ -2,6 +2,7 @@
 #include "support/QmlAppHarness.h"
 #include "support/TestSupport.h"
 #include "ui/AppController.h"
+#include "ui/models/FileListModel.h"
 #include "ui/models/TabsModel.h"
 
 #include "core/CoreMetaTypes.h"
@@ -49,6 +50,7 @@ private slots:
     void changingAFieldWritesTheLine();
     void scopeIsSaidOnTheLineAsWellAsInTheForm();
     void theCriteriaStandUpOutsideTheSearchView();
+    void theResultsAreSortedByClickingTheirHeaders();
 
 private:
     LiveSearchController* openSearch();
@@ -423,6 +425,84 @@ void TestSearchForm::theCriteriaStandUpOutsideTheSearchView()
     QVERIFY2(extension, "the extension criterion is missing from the component");
     QVERIFY(extension->setProperty("text", QStringLiteral("csv")));
     QTRY_COMPARE(controller->property("extension").toString(), QStringLiteral("csv"));
+}
+
+namespace {
+
+FileEntry resultEntry(const QString& name, qint64 size, qint64 modifiedSecs)
+{
+    FileEntry entry;
+    entry.name = name;
+    entry.uri = VfsUri::fromString(QStringLiteral("file:///found")).child(name);
+    entry.size = size;
+    entry.modified = QDateTime::fromSecsSinceEpoch(modifiedSecs);
+    return entry;
+}
+
+QStringList namesOf(const FileListModel* model)
+{
+    QStringList out;
+    for (int row = 0; row < model->rowCount(); ++row)
+        out.append(model->nameAt(row));
+    return out;
+}
+
+} // namespace
+
+void TestSearchForm::theResultsAreSortedByClickingTheirHeaders()
+{
+    // The results could only ever be read in one order: the model could sort, and
+    // nothing on the screen asked it to. And once a column sort left a `shows:`
+    // ranking, the ranking was gone. See MOLE-485.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    FileListModel* results = search->results();
+    const FileEntryList entries { resultEntry(QStringLiteral("beach.jpg"), 3000, 1000),
+        resultEntry(QStringLiteral("alps.jpg"), 9000, 3000), resultEntry(QStringLiteral("city.jpg"), 100, 2000) };
+    results->setEntries(entries);
+    m_harness->settle(4);
+
+    QVERIFY2(shown(QStringLiteral("resultSortHeader")), "the results have no header to sort them by");
+    QVERIFY2(!shown(QStringLiteral("sortByRelevance")), "there is no ranking, so nothing to be relevant to");
+    QCOMPARE(namesOf(results), (QStringList { "alps.jpg", "beach.jpg", "city.jpg" }));
+    QVERIFY2(!labelsSaying(results->data(results->index(0, 0), FileListModel::ModifiedTextRole).toString()).isEmpty(),
+        "a row has to show the date it can be sorted by");
+
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("sortBySize"))));
+    QTRY_COMPARE(namesOf(results), (QStringList { "alps.jpg", "beach.jpg", "city.jpg" }));
+    QCOMPARE(results->sortColumn(), QStringLiteral("size"));
+    QVERIFY2(results->sortDescending(), "a size column starts with the biggest");
+    QVERIFY(!labelsSaying(QStringLiteral("Size  \u25BC")).isEmpty());
+
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("sortBySize"))));
+    QTRY_COMPARE(namesOf(results), (QStringList { "city.jpg", "beach.jpg", "alps.jpg" }));
+    QVERIFY(!labelsSaying(QStringLiteral("Size  \u25B2")).isEmpty());
+
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("sortByModified"))));
+    QTRY_COMPARE(namesOf(results), (QStringList { "alps.jpg", "city.jpg", "beach.jpg" }));
+
+    // A ranked answer offers its own order back after a column was chosen.
+    QHash<QString, int> ranking;
+    ranking.insert(entries.at(2).uri.toString(), 0);
+    ranking.insert(entries.at(0).uri.toString(), 1);
+    ranking.insert(entries.at(1).uri.toString(), 2);
+    results->setRanking(ranking);
+    m_harness->settle(2);
+    QCOMPARE(namesOf(results), (QStringList { "city.jpg", "beach.jpg", "alps.jpg" }));
+    QQuickItem* relevance = shown(QStringLiteral("sortByRelevance"));
+    QVERIFY2(relevance, "a ranked answer has to offer its ranking as an order");
+
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("sortByName"))));
+    QTRY_COMPARE(namesOf(results), (QStringList { "alps.jpg", "beach.jpg", "city.jpg" }));
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("sortByRelevance"))));
+    QTRY_COMPARE(namesOf(results), (QStringList { "city.jpg", "beach.jpg", "alps.jpg" }));
+    QCOMPARE(results->sortColumn(), QStringLiteral("relevance"));
+
+    // A new search is a new answer: its ranking, or the lack of one, is its own.
+    results->clear();
+    results->setEntries(entries);
+    m_harness->settle(2);
+    QVERIFY(!shown(QStringLiteral("sortByRelevance")));
 }
 
 int main(int argc, char** argv)

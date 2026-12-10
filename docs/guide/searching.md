@@ -295,6 +295,10 @@ a name, a folder. The other criteria narrow the candidates first, so `shows:dog 
 compares only the jpgs. Both keys can be used together, and then the results are ordered by
 how alike the images are.
 
+That order is the search's answer, and the columns above the results are other views of it:
+**Relevance** sits beside *Name*, *Modified* and *Size* whenever the search ranked what it
+found, and clicking it puts the ranked order back after you sorted by a column.
+
 **When the folder cannot answer, the line says so instead of showing an empty list**, which
 would read as "no image says that":
 
@@ -398,6 +402,11 @@ Examining twenty results leaves **one** browser tab, not twenty: the first revea
 and every reveal after it moves that same tab. The search stays where it was — its results,
 its narrowing and its scroll position — and the tab that opened carries a line back to it,
 so being three folders deep is not a puzzle.
+
+Click a column title — **Name**, **Modified**, **Size** — to sort by it, and click it again
+to turn the order round. A name sorts from A, a size from the biggest and a date from the
+newest, and folders stay at the top either way. A search that ranks its answers, `text:` or
+`shows:`, also offers **Relevance**, which returns to the order it ranked them in.
 
 Above them:
 

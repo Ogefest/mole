@@ -112,10 +112,97 @@ Rectangle {
         }
     }
 
+    /// One clickable column title. Shows which way the rows run when it is the
+    /// order in use; clicking it again turns that round. See MOLE-485.
+    component ColumnHeader: AbstractButton {
+        id: header
+        /// What FileListModel::sortByColumn() calls this order.
+        property string column
+        readonly property bool active: results.resultsModel
+                                       && results.resultsModel.sortColumn === column
+        focusPolicy: Qt.NoFocus
+        implicitHeight: 24
+        hoverEnabled: true
+        onClicked: results.resultsModel.sortByColumn(column)
+        contentItem: Label {
+            text: header.text
+                  + (header.active && header.column !== "relevance"
+                     ? (results.resultsModel.sortDescending ? "  \u25BC" : "  \u25B2") : "")
+            horizontalAlignment: header.column === "size" ? Text.AlignRight : Text.AlignLeft
+            elide: Text.ElideRight
+            font.pixelSize: App.smallTextSize
+            font.bold: header.active
+            color: header.active ? App.colour.text
+                 : (header.hovered ? App.colour.text : App.colour.textMuted)
+        }
+        background: Item {}
+    }
+
+    // The orders the rows can be put in. Clicked rather than chosen from a
+    // menu, the way a column of a table is, and Relevance only when the search
+    // ranked what it found -- `text:` and `shows:` -- since that order is the
+    // search's answer and the columns are other views of it.
+    Rectangle {
+        id: sortHeader
+        objectName: "resultSortHeader"
+        anchors.top: actions.visible ? actions.bottom : parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 1
+        visible: results.resultsModel ? results.resultsModel.count > 0 : false
+        height: visible ? headerRow.implicitHeight + 2 : 0
+        color: "transparent"
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: App.colour.border
+        }
+
+        RowLayout {
+            id: headerRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 8
+
+            ColumnHeader {
+                objectName: "sortByRelevance"
+                column: "relevance"
+                text: "Relevance"
+                visible: results.resultsModel ? results.resultsModel.hasRanking : false
+                ToolTip.text: "The order the search ranked them in, best first"
+                ToolTip.visible: hovered
+                ToolTip.delay: 600
+            }
+            ColumnHeader {
+                objectName: "sortByName"
+                Layout.fillWidth: true
+                column: "name"
+                text: "Name"
+            }
+            ColumnHeader {
+                objectName: "sortByModified"
+                Layout.preferredWidth: 130
+                column: "modified"
+                text: "Modified"
+            }
+            ColumnHeader {
+                objectName: "sortBySize"
+                Layout.preferredWidth: 80
+                column: "size"
+                text: "Size"
+            }
+        }
+    }
+
     ListView {
         id: list
         objectName: "searchResults"
-        anchors.top: actions.visible ? actions.bottom : parent.top
+        anchors.top: sortHeader.visible ? sortHeader.bottom : (actions.visible ? actions.bottom : parent.top)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -145,6 +232,7 @@ Rectangle {
             required property string parentUri
             required property bool isDir
             required property string sizeText
+            required property string modifiedText
             required property string iconText
             /// 0 seen now, 1 from a previous scan. See FileListModel::Provenance.
             required property int provenance
@@ -235,6 +323,14 @@ Rectangle {
                         color: App.colour.textFaint
                         font.pixelSize: App.smallTextSize
                     }
+                }
+
+                Label {
+                    objectName: "resultModified"
+                    Layout.preferredWidth: 130
+                    text: modifiedText
+                    color: App.colour.textMuted
+                    font.pixelSize: App.secondaryTextSize
                 }
 
                 Label {
