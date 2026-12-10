@@ -7,10 +7,13 @@ import QtQuick.Layouts
 // for recognising a file, not for editing it.
 Item {
     id: view
+    objectName: "imagePreview"
     property var controller: null
     property bool actualSize: false
 
     Flickable {
+        id: frame
+        objectName: "imageFrame"
         anchors.fill: parent
         anchors.margins: 8
         contentWidth: Math.max(width, picture.width)
@@ -18,6 +21,10 @@ Item {
         clip: true
         ScrollBar.vertical: ScrollBar {}
         ScrollBar.horizontal: ScrollBar {}
+
+        // A picture has no lines of its own, so a notch is three of the
+        // application's. See PreviewWheel.qml.
+        PreviewWheel { flickable: frame }
 
         Image {
             id: picture

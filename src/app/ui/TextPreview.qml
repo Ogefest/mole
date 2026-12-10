@@ -283,9 +283,21 @@ Item {
 
         ScrollView {
             id: scroll
+            objectName: "previewScroll"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+
+            // A notch is three lines of the body, in the font and size it is set
+            // in -- source, a log and a rendered page alike. See PreviewWheel.qml.
+            PreviewWheel {
+                flickable: scroll.contentItem
+                lineHeight: bodyLine.lineSpacing
+            }
+            FontMetrics {
+                id: bodyLine
+                font: area.font
+            }
 
             TextArea {
                 id: area

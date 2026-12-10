@@ -294,6 +294,13 @@ Item {
             ScrollBar.vertical: ScrollBar {}
             ScrollBar.horizontal: ScrollBar {}
 
+            // A notch is three rows, and Shift turns it into three rows' worth
+            // sideways. See PreviewWheel.qml.
+            PreviewWheel {
+                flickable: view
+                lineHeight: grid.rowPixels + view.rowSpacing
+            }
+
             delegate: Rectangle {
                 required property int row
                 required property int column

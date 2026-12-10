@@ -159,6 +159,11 @@ Item {
             model: view.rows
 
             ScrollBar.vertical: ScrollBar {}
+            // A notch is three rows of bytes. See PreviewWheel.qml.
+            PreviewWheel {
+                flickable: grid
+                lineHeight: view.rowHeight + grid.spacing
+            }
 
             delegate: Item {
                 required property int index

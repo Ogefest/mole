@@ -633,6 +633,12 @@ endif()
 # to be the same width in both. See MOLE-453.
 mole_add_test(tst_DataGrid          SOURCES app/tst_DataGrid.cpp        LIBS mole_qml_harness)
 
+# What a turn of the mouse wheel does in each preview that scrolls. Its own binary
+# because a wheel event needs a window to land in, and tst_Preview is headless. A
+# notch is three of the viewer's lines and a touchpad is followed to the pixel.
+# See MOLE-472.
+mole_add_test(tst_PreviewScrolling  SOURCES app/tst_PreviewScrolling.cpp LIBS mole_qml_harness)
+
 # The drive rows in the sidebar. Their own binary rather than more of the
 # walkthrough: this one configures drives and connects them, which is state the
 # walkthrough's narrative would have to step around.

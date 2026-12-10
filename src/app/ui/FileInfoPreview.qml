@@ -43,10 +43,14 @@ Item {
     }
 
     ScrollView {
+        id: scroll
+        objectName: "fileInfoScroll"
         anchors.fill: parent
         anchors.margins: 16
         clip: true
         visible: !view.showsBytes
+
+        PreviewWheel { flickable: scroll.contentItem }
 
         ColumnLayout {
             width: parent.width

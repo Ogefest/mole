@@ -64,6 +64,7 @@ set(MOLE_QML_FILES
     ui/DetailsList.qml
     ui/PreviewView.qml
     ui/ImagePreview.qml
+    ui/PreviewWheel.qml
     ui/PdfPreview.qml
     ui/TablePreview.qml
     ui/JsonLinesPreview.qml

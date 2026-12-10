@@ -88,6 +88,7 @@ Item {
                 color: App.colour.panel
 
                 ListView {
+                    id: tableList
                     objectName: "sqliteTableList"
                     anchors.fill: parent
                     anchors.margins: 4
@@ -95,10 +96,17 @@ Item {
                     spacing: 1
                     model: controller ? controller.tables : []
 
+                    readonly property real rowHeight: 26
+                    // A notch is three tables. See PreviewWheel.qml.
+                    PreviewWheel {
+                        flickable: tableList
+                        lineHeight: tableList.rowHeight + tableList.spacing
+                    }
+
                     delegate: Rectangle {
                         required property var modelData
                         width: ListView.view.width
-                        implicitHeight: 26
+                        implicitHeight: tableList.rowHeight
                         radius: 3
                         color: modelData.current ? App.colour.selection
                              : tableMouse.containsMouse ? App.colour.hover : "transparent"

@@ -1,0 +1,423 @@
+#include "plugins/builtin/PreviewFeature.h"
+#include "support/MoleTestMain.h"
+#include "support/QmlAppHarness.h"
+#include "support/TestSupport.h"
+#include "ui/AppController.h"
+#include "ui/models/TabsModel.h"
+
+#include "core/CoreMetaTypes.h"
+
+#include <QFontMetricsF>
+#include <QGuiApplication>
+#include <QImage>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QStyleHints>
+#include <QTest>
+#include <QWheelEvent>
+
+using namespace mole;
+using namespace mole::test;
+
+/// What one turn of the mouse wheel does in every preview that scrolls.
+///
+/// A notch used to be handed to each viewer's Flickable, which turns it into a
+/// flick velocity and decelerates it, so how far it went was a property of an
+/// animation rather than a distance -- and it came to a fraction of what the same
+/// notch moves anywhere else on the desktop. One shared handler, PreviewWheel.qml,
+/// now makes a notch wheelScrollLines of the viewer's own lines, and a touchpad's
+/// pixelDelta exactly that many pixels. See MOLE-472.
+///
+/// Each case asserts a distance computed here from what is on the screen -- a
+/// delegate's height, a font's line spacing -- rather than one read back from the
+/// handler, so a handler that moved its own idea of a line by the wrong amount
+/// cannot agree with itself and pass. Its own binary rather than more of
+/// tst_Preview, which is headless: a wheel event needs a window to land in.
+class TestPreviewScrolling : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void cleanup();
+
+    void aNotchMovesTheTextBodyByThreeOfItsLines();
+    void aNotchMovesAnImageAtActualSizeByThreeLinesOfText();
+    void aNotchMovesTheFileInformationByThreeLinesOfText();
+    void aNotchMovesTheBytesByThreeOfTheirRows();
+    void aNotchMovesADocumentByThreeLinesOfText();
+    void aNotchMovesTheListOfTablesByThreeOfItsRows();
+    void aNotchMovesAGridByThreeOfItsRows();
+    void shiftTurnsTheWheelSideways();
+    void theWheelStopsAtTheEnd();
+
+private:
+    struct Moved
+    {
+        qreal x = 0;
+        qreal y = 0;
+    };
+
+    /// Starts the window, at a height of its own when a case needs content that
+    /// is taller than the frame and the content is not long by itself.
+    void start(int windowHeight = 900);
+    /// Opens a file of the fixture in a preview tab and waits for its viewer.
+    PreviewTabController* preview(const QString& relativePath);
+    /// The Flickable that moves: the item itself, or a ScrollView's contentItem.
+    static QQuickItem* flickableOf(QQuickItem* item);
+    /// Sends one wheel event to the middle of `over` and waits for the view to
+    /// stop moving. Answers how far it moved, positive being down and right.
+    Moved turn(QQuickItem* over, QPoint angleDelta, QPoint pixelDelta = {},
+        Qt::KeyboardModifiers modifiers = Qt::NoModifier, int pieces = 1);
+    /// One line of the application's text, for the viewers with no lines of their
+    /// own. Qt.application.font is QGuiApplication::font().
+    static qreal applicationLine() { return QFontMetricsF(QGuiApplication::font()).lineSpacing(); }
+    /// What a notch is worth: wheelScrollLines of whatever a line is.
+    static qreal notch(qreal line) { return QGuiApplication::styleHints()->wheelScrollLines() * line; }
+    /// Whether a distance is the one asked for, to the pixel: a view may keep its
+    /// content on whole pixels, and a ScrollView's does.
+    static bool toThePixel(qreal moved, qreal expected) { return qAbs(moved - expected) < 1.0; }
+    /// Asserts a notch down moves `view` by `line` lines' worth, and a touchpad
+    /// event by its pixels exactly, and says what it measured.
+    void expectNotchAndPixels(QQuickItem* view, qreal line, const char* what);
+
+    std::unique_ptr<QmlAppHarness> m_harness;
+};
+
+void TestPreviewScrolling::cleanup()
+{
+    m_harness.reset();
+}
+
+void TestPreviewScrolling::start(int windowHeight)
+{
+    m_harness = std::make_unique<QmlAppHarness>();
+    QmlAppHarness::Options options;
+    options.windowHeight = windowHeight;
+    QString error;
+    QVERIFY2(m_harness->start(options, &error), qPrintable(error));
+}
+
+PreviewTabController* TestPreviewScrolling::preview(const QString& relativePath)
+{
+    m_harness->app()->previewFile(m_harness->fixtureUri() + QLatin1Char('/') + relativePath);
+    m_harness->settle();
+    auto* tab = qobject_cast<PreviewTabController*>(m_harness->app()->tabs()->currentController());
+    if (tab)
+        m_harness->until([tab] { return tab->viewer() != nullptr; });
+    return tab;
+}
+
+QQuickItem* TestPreviewScrolling::flickableOf(QQuickItem* item)
+{
+    if (!item)
+        return nullptr;
+    if (item->inherits("QQuickFlickable"))
+        return item;
+    return item->property("contentItem").value<QQuickItem*>();
+}
+
+TestPreviewScrolling::Moved TestPreviewScrolling::turn(
+    QQuickItem* over, QPoint angleDelta, QPoint pixelDelta, Qt::KeyboardModifiers modifiers, int pieces)
+{
+    QQuickItem* view = flickableOf(over);
+    if (!view)
+        return {};
+    const qreal x0 = view->property("contentX").toReal();
+    const qreal y0 = view->property("contentY").toReal();
+
+    const QPointF at = over->mapToScene(QPointF(over->width() / 2, over->height() / 2));
+    QWindow* window = m_harness->window();
+    // A wheel says how far it turned and nothing else; a touchpad says how far in
+    // pixels, and does so in the middle of a gesture. A wheel with a finer step
+    // -- most current mice, and every wheel under Wayland -- says one notch in
+    // several pieces, which is what `pieces` sends.
+    for (int piece = 0; piece < pieces; ++piece) {
+        QWheelEvent event(at, window->mapToGlobal(at), pixelDelta, angleDelta / pieces, Qt::NoButton, modifiers,
+            pixelDelta.isNull() ? Qt::NoScrollPhase : Qt::ScrollUpdate, false);
+        QGuiApplication::sendEvent(window, &event);
+    }
+
+    // Waited for on the view having stopped, not on a clock: the old behaviour
+    // was an animation, and how long one takes is the machine's business.
+    m_harness->until([view] { return !view->property("moving").toBool(); });
+    m_harness->settle(2);
+    return { view->property("contentX").toReal() - x0, view->property("contentY").toReal() - y0 };
+}
+
+void TestPreviewScrolling::expectNotchAndPixels(QQuickItem* view, qreal line, const char* what)
+{
+    QVERIFY2(line >= 8, qPrintable(QStringLiteral("%1: a line of %2 px is not a line").arg(what).arg(line)));
+    QQuickItem* flickable = flickableOf(view);
+    QVERIFY(flickable);
+    // Room for the largest single movement below, or the bound would decide the
+    // distance rather than the wheel. Every step goes back to where it started, so
+    // that is all the room the case needs.
+    const qreal room = flickable->property("contentHeight").toReal() - flickable->height();
+    QVERIFY2(room > qMax(notch(line), 37.0) + 1,
+        qPrintable(QStringLiteral("%1: %2 px of room to scroll is not enough to measure in").arg(what).arg(room)));
+
+    // One notch down, and back up by the same distance.
+    const Moved notched = turn(view, QPoint(0, -120));
+    qInfo("%s: a notch moved %.1f px, expected %.1f (a line is %.1f px)", what, notched.y, notch(line), line);
+    QVERIFY(toThePixel(notched.y, notch(line)));
+    QCOMPARE(notched.x, 0.0);
+    QVERIFY(toThePixel(turn(view, QPoint(0, 120)).y, -notch(line)));
+
+    // The same notch from a wheel that reports it in eighths goes exactly as far.
+    // This is the fault as it was reported: a Flickable makes a distance out of
+    // the square of a velocity, so eight small turns came to a fraction of one
+    // large one -- nothing at all, measured here before the fix, against 72 px for
+    // the whole notch.
+    const Moved pieces = turn(view, QPoint(0, -120), {}, Qt::NoModifier, 8);
+    qInfo("%s: a notch in eight pieces moved %.1f px", what, pieces.y);
+    QVERIFY(toThePixel(pieces.y, notch(line)));
+    turn(view, QPoint(0, 120));
+
+    // And a wheel with the finest step there is, one eighth of a degree at a time:
+    // a third of a pixel each, which a view on whole pixels would round to nothing
+    // if what was not moved yet were dropped rather than carried.
+    const Moved fine = turn(view, QPoint(0, -120), {}, Qt::NoModifier, 120);
+    qInfo("%s: a notch in 120 pieces moved %.1f px", what, fine.y);
+    QVERIFY(toThePixel(fine.y, notch(line)));
+    turn(view, QPoint(0, 120));
+
+    // And a touchpad's 37 pixels, followed exactly.
+    const Moved stroked = turn(view, QPoint(0, -37 * 8), QPoint(0, -37));
+    qInfo("%s: 37 px from a touchpad moved %.1f px", what, stroked.y);
+    QCOMPARE(stroked.y, 37.0);
+}
+
+void TestPreviewScrolling::aNotchMovesTheTextBodyByThreeOfItsLines()
+{
+    start();
+    QByteArray text;
+    for (int line = 1; line <= 2000; ++line)
+        text += "line " + QByteArray::number(line) + " of a long log nobody wants to read by hand\n";
+    QVERIFY(m_harness->writeFile(QStringLiteral("long.log"), text));
+    QVERIFY(preview(QStringLiteral("long.log")));
+
+    QQuickItem* body = m_harness->item(QStringLiteral("previewText"));
+    QVERIFY(body);
+    QVERIFY(m_harness->until([body] { return body->property("text").toString().size() > 1000; }));
+    QQuickItem* scroll = m_harness->item(QStringLiteral("previewScroll"));
+    QVERIFY(scroll);
+    m_harness->settle(4);
+
+    // The body's own line: the font the text is set in, at the size it is set at.
+    const qreal line = QFontMetricsF(body->property("font").value<QFont>()).lineSpacing();
+    expectNotchAndPixels(scroll, line, "text");
+}
+
+void TestPreviewScrolling::aNotchMovesAnImageAtActualSizeByThreeLinesOfText()
+{
+    start();
+    QImage picture(2400, 3600, QImage::Format_RGB32);
+    picture.fill(Qt::darkCyan);
+    QVERIFY(picture.save(m_harness->fixturePath() + QStringLiteral("/tall.png")));
+    QVERIFY(preview(QStringLiteral("tall.png")));
+
+    QQuickItem* image = m_harness->item(QStringLiteral("imagePreview"));
+    QVERIFY(image);
+    // 1:1 is the only place a picture scrolls: fitted, it is never taller than the
+    // frame.
+    image->setProperty("actualSize", true);
+    QQuickItem* frame = m_harness->item(QStringLiteral("imageFrame"));
+    QVERIFY(frame);
+    QVERIFY(m_harness->until([frame] { return frame->property("contentHeight").toReal() >= 3600; }, 20000));
+    m_harness->settle(4);
+
+    expectNotchAndPixels(frame, applicationLine(), "image");
+}
+
+void TestPreviewScrolling::aNotchMovesTheFileInformationByThreeLinesOfText()
+{
+    // A short window, because a file with nothing in it has only a handful of
+    // facts to show, and the point is a frame the facts overflow.
+    start(360);
+    QVERIFY(m_harness->writeFile(QStringLiteral("nothing-in-it"), QByteArray()));
+    PreviewTabController* tab = preview(QStringLiteral("nothing-in-it"));
+    QVERIFY(tab);
+    QCOMPARE(tab->viewerName(), QStringLiteral("File information"));
+
+    QQuickItem* scroll = m_harness->item(QStringLiteral("fileInfoScroll"));
+    QVERIFY(scroll);
+    QQuickItem* flickable = flickableOf(scroll);
+    QVERIFY(m_harness->until(
+        [flickable] { return flickable->property("contentHeight").toReal() > flickable->height() + 60; }));
+    m_harness->settle(4);
+
+    expectNotchAndPixels(scroll, applicationLine(), "file information");
+}
+
+void TestPreviewScrolling::aNotchMovesTheBytesByThreeOfTheirRows()
+{
+    start();
+    QByteArray bytes(64 * 1024, '\0');
+    for (int i = 0; i < bytes.size(); ++i)
+        bytes[i] = char(i * 7);
+    QVERIFY(m_harness->writeFile(QStringLiteral("firmware.bin"), bytes));
+    QVERIFY(preview(QStringLiteral("firmware.bin")));
+
+    QQuickItem* rows = m_harness->item(QStringLiteral("hexRows"));
+    QVERIFY(rows);
+    QVERIFY(m_harness->until([rows] { return rows->property("count").toInt() > 1000; }));
+    m_harness->settle(4);
+
+    // A row as it is drawn: the first delegate's height, plus the gap between two.
+    QQuickItem* first = nullptr;
+    QMetaObject::invokeMethod(rows, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, first), Q_ARG(int, 0));
+    QVERIFY(first);
+    expectNotchAndPixels(rows, first->height() + rows->property("spacing").toReal(), "bytes");
+}
+
+void TestPreviewScrolling::aNotchMovesADocumentByThreeLinesOfText()
+{
+    start();
+    const QString path = m_harness->fixturePath() + QStringLiteral("/report.pdf");
+    {
+        QPdfWriter writer(path);
+        writer.setPageSize(QPageSize(QPageSize::A4));
+        QPainter painter(&writer);
+        for (int page = 0; page < 8; ++page) {
+            if (page > 0)
+                writer.newPage();
+            painter.drawText(200, 200, QStringLiteral("Page %1").arg(page + 1));
+        }
+    }
+    QVERIFY(preview(QStringLiteral("report.pdf")));
+
+    QQuickItem* pages = m_harness->item(QStringLiteral("pdfPages"));
+    if (!pages)
+        QSKIP("this build has no PDF viewer");
+    QVERIFY(m_harness->until([pages] { return pages->property("count").toInt() == 8; }, 20000));
+    m_harness->settle(4);
+
+    // A page is not a line -- three of them a notch would be a page-flipper -- so
+    // a document scrolls by lines of text, as a picture does.
+    expectNotchAndPixels(pages, applicationLine(), "document");
+}
+
+void TestPreviewScrolling::aNotchMovesTheListOfTablesByThreeOfItsRows()
+{
+    start();
+    const QString path = m_harness->fixturePath() + QStringLiteral("/many.sqlite");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("wheel"));
+        db.setDatabaseName(path);
+        QVERIFY(db.open());
+        QSqlQuery query(db);
+        for (int table = 0; table < 120; ++table)
+            QVERIFY(query.exec(QStringLiteral("CREATE TABLE t%1 (id INTEGER)").arg(table, 3, 10, QLatin1Char('0'))));
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("wheel"));
+    QVERIFY(preview(QStringLiteral("many.sqlite")));
+
+    QQuickItem* tables = m_harness->item(QStringLiteral("sqliteTableList"));
+    QVERIFY(tables);
+    QVERIFY(m_harness->until([tables] { return tables->property("count").toInt() == 120; }, 20000));
+    m_harness->settle(4);
+
+    QQuickItem* first = nullptr;
+    QMetaObject::invokeMethod(tables, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, first), Q_ARG(int, 0));
+    QVERIFY(first);
+    expectNotchAndPixels(tables, first->height() + tables->property("spacing").toReal(), "list of tables");
+}
+
+void TestPreviewScrolling::aNotchMovesAGridByThreeOfItsRows()
+{
+    start();
+    QByteArray csv = "id,name,amount\n";
+    for (int row = 0; row < 600; ++row)
+        csv += QByteArray::number(row) + ",item " + QByteArray::number(row) + "," + QByteArray::number(row * 3) + "\n";
+    QVERIFY(m_harness->writeFile(QStringLiteral("ledger.csv"), csv));
+    QVERIFY(preview(QStringLiteral("ledger.csv")));
+
+    QQuickItem* grid = m_harness->item(QStringLiteral("tableGrid"));
+    QVERIFY(grid);
+    QVERIFY(m_harness->until([grid] { return grid->property("rows").toInt() >= 600; }, 20000));
+    m_harness->settle(4);
+
+    qreal row = 0;
+    QMetaObject::invokeMethod(grid, "rowHeight", Q_RETURN_ARG(qreal, row), Q_ARG(int, 0));
+    expectNotchAndPixels(grid, row + grid->property("rowSpacing").toReal(), "grid");
+}
+
+void TestPreviewScrolling::shiftTurnsTheWheelSideways()
+{
+    // An unwrapped source file and a picture at 1:1 are the two things that are
+    // wider than the frame, and most mice have one wheel.
+    start();
+    QByteArray text;
+    for (int line = 0; line < 400; ++line)
+        text += QByteArray(600, 'x') + "\n";
+    QVERIFY(m_harness->writeFile(QStringLiteral("wide.txt"), text));
+    QVERIFY(preview(QStringLiteral("wide.txt")));
+
+    QQuickItem* body = m_harness->item(QStringLiteral("previewText"));
+    QVERIFY(body);
+    QVERIFY(m_harness->until([body] { return body->property("text").toString().size() > 1000; }));
+    QQuickItem* scroll = m_harness->item(QStringLiteral("previewScroll"));
+    QVERIFY(scroll);
+    m_harness->settle(4);
+    const qreal line = QFontMetricsF(body->property("font").value<QFont>()).lineSpacing();
+
+    const Moved shifted = turn(scroll, QPoint(0, -120), {}, Qt::ShiftModifier);
+    QVERIFY(toThePixel(shifted.x, notch(line)));
+    QCOMPARE(shifted.y, 0.0);
+
+    // A wheel that turns sideways by itself is followed the same way.
+    const Moved tilted = turn(scroll, QPoint(-120, 0));
+    QVERIFY(toThePixel(tilted.x, notch(line)));
+    QCOMPARE(tilted.y, 0.0);
+
+    // And a touchpad stroked sideways, exactly.
+    QCOMPARE(turn(scroll, QPoint(-40 * 8, 0), QPoint(-40, 0)).x, 40.0);
+}
+
+void TestPreviewScrolling::theWheelStopsAtTheEnd()
+{
+    start();
+    QByteArray text;
+    for (int line = 1; line <= 300; ++line)
+        text += "line " + QByteArray::number(line) + "\n";
+    QVERIFY(m_harness->writeFile(QStringLiteral("short.log"), text));
+    QVERIFY(preview(QStringLiteral("short.log")));
+
+    QQuickItem* body = m_harness->item(QStringLiteral("previewText"));
+    QVERIFY(body);
+    QVERIFY(m_harness->until([body] { return body->property("text").toString().size() > 1000; }));
+    QQuickItem* scroll = m_harness->item(QStringLiteral("previewScroll"));
+    QQuickItem* view = flickableOf(scroll);
+    QVERIFY(view);
+    m_harness->settle(4);
+
+    // Up at the top goes nowhere.
+    QCOMPARE(turn(scroll, QPoint(0, 120)).y, 0.0);
+    QCOMPARE(view->property("contentY").toReal(), view->property("originY").toReal());
+
+    // A turn far past the end lands on the end and not beyond it.
+    turn(scroll, QPoint(0, -120 * 1000));
+    const qreal end = view->property("originY").toReal() + view->property("contentHeight").toReal()
+        + view->property("bottomMargin").toReal() - view->height();
+    QCOMPARE(view->property("contentY").toReal(), end);
+    QCOMPARE(turn(scroll, QPoint(0, -120)).y, 0.0);
+}
+
+int main(int argc, char** argv)
+{
+    QGuiApplication app(argc, argv);
+    app.setOrganizationName(QStringLiteral("Mole"));
+    app.setApplicationName(QStringLiteral("mole-tests"));
+    mole::registerCoreMetaTypes();
+
+    TestPreviewScrolling testObject;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&testObject, argc, argv);
+}
+
+#include "tst_PreviewScrolling.moc"
