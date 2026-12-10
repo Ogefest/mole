@@ -25,6 +25,24 @@ Rectangle {
         list.forceActiveFocus()
     }
 
+    /// What a double-click and Enter do: what a pane does with the same row. A
+    /// folder is entered, an archive is opened as one, and any other file goes
+    /// to the desktop's own application for it. See MOLE-489.
+    function openCurrent() {
+        if (list.currentIndex < 0 || !resultsModel)
+            return
+        const uri = resultsModel.uriAt(list.currentIndex)
+        if (uri.length === 0)
+            return
+        if (resultsModel.isDirAt(list.currentIndex))
+            App.goTo(uri)
+        else if (App.isMountableArchive(uri))
+            App.openArchive(uri)
+        else
+            App.openExternally(uri)
+    }
+
+    /// Show in folder, and Ctrl+Enter.
     function revealCurrent() {
         if (list.currentIndex < 0 || !resultsModel)
             return
@@ -82,7 +100,7 @@ Rectangle {
                 font.pixelSize: App.secondaryTextSize
                 focusPolicy: Qt.NoFocus
                 enabled: list.currentIndex >= 0
-                ToolTip.text: "Open the folder this is in, with the cursor on it  (Enter)"
+                ToolTip.text: "Open the folder this is in, with the cursor on it  (Ctrl+Enter)"
                 ToolTip.visible: hovered
                 ToolTip.delay: 600
                 onClicked: results.revealCurrent()
@@ -232,8 +250,20 @@ Rectangle {
             lineHeight: results.rowHeight
         }
 
-        Keys.onReturnPressed: results.revealCurrent()
-        Keys.onEnterPressed: results.revealCurrent()
+        // Enter opens, the way it does in a pane; with Ctrl it shows where the
+        // result is instead. See MOLE-489.
+        Keys.onReturnPressed: function(event) {
+            if (event.modifiers & Qt.ControlModifier)
+                results.revealCurrent()
+            else
+                results.openCurrent()
+        }
+        Keys.onEnterPressed: function(event) {
+            if (event.modifiers & Qt.ControlModifier)
+                results.revealCurrent()
+            else
+                results.openCurrent()
+        }
 
         delegate: ItemDelegate {
             required property int index
@@ -257,7 +287,7 @@ Rectangle {
             onClicked: list.currentIndex = index
             onDoubleClicked: {
                 list.currentIndex = index
-                results.revealCurrent()
+                results.openCurrent()
             }
 
             background: Rectangle {

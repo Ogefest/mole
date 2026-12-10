@@ -394,9 +394,11 @@ second query. The count reads "3 of 41" while a filter is on.
 
 ![Actions on the results](images/12b-search-results.png)
 
-The results are a listing, not a wall: arrows move, `Enter` opens the folder holding a
-match **with the cursor on it**, and `F3` previews without leaving. `Down` out of the query
-box walks straight into the answers.
+The results are a listing, not a wall: arrows move, and a double-click or `Enter` opens a
+result the way a pane would — a folder is entered, an archive is opened, and a file goes to
+the application your desktop uses for it. `Ctrl+Enter` opens the folder holding a match
+**with the cursor on it**, and `F3` previews without leaving. `Down` out of the query box
+walks straight into the answers.
 
 Examining twenty results leaves **one** browser tab, not twenty: the first reveal opens one
 and every reveal after it moves that same tab. The search stays where it was — its results,
@@ -410,7 +412,7 @@ newest, and folders stay at the top either way. A search that ranks its answers,
 
 Above them:
 
-- **Show in folder** — the natural end of most searches.
+- **Show in folder** (`Ctrl+Enter`) — when where it is matters more than what is in it.
 - **Preview** — look without leaving the results.
 - **Build a set** — turn what was found into a named file set, so the work carries on
   over that set instead of ending when the tab closes. It is a snapshot of what is on

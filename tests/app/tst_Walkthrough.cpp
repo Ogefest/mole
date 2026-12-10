@@ -2285,10 +2285,11 @@ void TestWalkthrough::searchResultsAreWalkableAndLeadSomewhere()
 
     m_harness->screenshot(QStringLiteral("12b-search-results"));
 
-    // Enter is "show me where this is": the folder holding it, cursor on the file.
+    // Ctrl+Enter is "show me where this is": the folder holding it, cursor on the
+    // file. Enter alone opens the file, as it does in a pane. See MOLE-489.
     const QString wanted = search->results()->uriAt(list->property("currentIndex").toInt());
     QVERIFY(!wanted.isEmpty());
-    m_harness->key(Qt::Key_Return);
+    m_harness->key(Qt::Key_Return, Qt::ControlModifier);
 
     QVERIFY2(m_harness->until(
                  [this, wanted] {
@@ -2297,7 +2298,7 @@ void TestWalkthrough::searchResultsAreWalkableAndLeadSomewhere()
                          && pane->files()->uriAt(pane->currentIndex()) == wanted;
                  },
                  10000),
-        "Enter on a result opens its folder with the cursor on it");
+        "Ctrl+Enter on a result opens its folder with the cursor on it");
 }
 
 void TestWalkthrough::compressingTheSelectionMakesAnArchiveBesideIt()

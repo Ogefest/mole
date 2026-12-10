@@ -2,6 +2,7 @@
 #include "support/QmlAppHarness.h"
 #include "support/TestSupport.h"
 #include "ui/AppController.h"
+#include "ui/FileLauncher.h"
 #include "ui/models/FileListModel.h"
 #include "ui/models/TabsModel.h"
 
@@ -51,6 +52,7 @@ private slots:
     void scopeIsSaidOnTheLineAsWellAsInTheForm();
     void theCriteriaStandUpOutsideTheSearchView();
     void theResultsAreSortedByClickingTheirHeaders();
+    void aResultOpensTheWayARowInAPaneDoes();
 
 private:
     LiveSearchController* openSearch();
@@ -503,6 +505,55 @@ void TestSearchForm::theResultsAreSortedByClickingTheirHeaders()
     results->setEntries(entries);
     m_harness->settle(2);
     QVERIFY(!shown(QStringLiteral("sortByRelevance")));
+}
+
+void TestSearchForm::aResultOpensTheWayARowInAPaneDoes()
+{
+    // Double-clicking a result used to open a browser tab on its folder, with the
+    // cursor on it, and Enter did the same. Somebody who double-clicks a file
+    // expects the file, the way a pane opens it. Showing where it is stays one
+    // button and Ctrl+Enter away. See MOLE-489.
+    QVERIFY(m_harness->writeFile(QStringLiteral("shots/receipt.png"), QByteArray("not really a png")));
+    QStringList opened;
+    m_harness->app()->launcher()->setOpenHook([&opened](const QString& path) {
+        opened.append(path);
+        return true;
+    });
+
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    FileEntry entry;
+    entry.name = QStringLiteral("receipt.png");
+    entry.uri = VfsUri::fromString(m_harness->fixtureUri() + QStringLiteral("/shots/receipt.png"));
+    entry.size = 16;
+    entry.modified = QDateTime::fromSecsSinceEpoch(1700000000);
+    search->results()->setEntries({ entry });
+    m_harness->settle(4);
+    const int tabs = m_harness->app()->tabs()->rowCount();
+
+    const QList<QQuickItem*> named = labelsSaying(QStringLiteral("receipt.png"));
+    QVERIFY2(!named.isEmpty(), "the result is not on screen");
+    m_harness->doubleClick(m_harness->centreOf(named.first()));
+    QVERIFY2(m_harness->until([&opened] { return !opened.isEmpty(); }, 5000),
+        "a double-click on a file result has to open the file");
+    QCOMPARE(opened.first(), m_harness->fixturePath() + QStringLiteral("/shots/receipt.png"));
+    m_harness->settle(2);
+    QCOMPARE(m_harness->app()->tabs()->rowCount(), tabs);
+
+    // Enter is the keyboard's double-click.
+    QQuickItem* list = shown(QStringLiteral("searchResults"));
+    QVERIFY(list);
+    list->forceActiveFocus();
+    opened.clear();
+    m_harness->key(Qt::Key_Return);
+    QVERIFY2(m_harness->until([&opened] { return opened.size() == 1; }, 5000), "Enter has to open it too");
+    QCOMPARE(m_harness->app()->tabs()->rowCount(), tabs);
+
+    // And Ctrl+Enter is "show me where it is".
+    m_harness->key(Qt::Key_Return, Qt::ControlModifier);
+    QVERIFY2(m_harness->until([this, tabs] { return m_harness->app()->tabs()->rowCount() == tabs + 1; }, 5000),
+        "Ctrl+Enter has to show the result in its folder");
+    QCOMPARE(opened.size(), 1);
 }
 
 int main(int argc, char** argv)
