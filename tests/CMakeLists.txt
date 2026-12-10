@@ -340,6 +340,10 @@ mole_add_test(tst_TaskManager       SOURCES core/tst_TaskManager.cpp)
 mole_add_test(tst_DriveCheckTask    SOURCES core/tst_DriveCheckTask.cpp)
 mole_add_test(tst_DriveActionTasks  SOURCES core/tst_DriveActionTasks.cpp)
 mole_add_test(tst_IndexDatabase     SOURCES core/tst_IndexDatabase.cpp LIBS Qt6::Sql)
+# Which models a models.json offers this build, and the repository's own list held
+# to the rules it exists to keep: every address pinned, every hash recorded. See
+# MOLE-475 and ADR-0110.
+mole_add_test(tst_ModelManifest     SOURCES core/tst_ModelManifest.cpp)
 mole_add_test(tst_ScanTask          SOURCES core/tst_ScanTask.cpp)
 mole_add_test(tst_LiveSearchTask    SOURCES core/tst_LiveSearchTask.cpp)
 mole_add_test(tst_SearchQuery       SOURCES core/tst_SearchQuery.cpp)
@@ -496,6 +500,11 @@ mole_add_test(tst_CommandPalette       SOURCES ui/tst_CommandPalette.cpp       L
 # silence, and silence is the state that looks exactly like the check working.
 # Nothing here reaches the internet -- see MOLE-324.
 mole_add_test(tst_UpdateCheck          SOURCES ui/tst_UpdateCheck.cpp          LIBS mole_ui)
+
+# The list of models, fetched the way the update check fetches latest.json and
+# kept for when the network is not there. Against a scripted local server: nothing
+# here reaches the internet. See MOLE-475.
+mole_add_test(tst_ModelCatalog         SOURCES ui/tst_ModelCatalog.cpp         LIBS mole_ui)
 
 # --- the assembled application ----------------------------------------------
 #

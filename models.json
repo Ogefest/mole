@@ -1,0 +1,99 @@
+{
+  "format": 1,
+  "models": [
+    {
+      "role": "image-text",
+      "family": "ppocr",
+      "revision": "ppocr-v5-mobile-latin-1",
+      "title": "PaddleOCR PP-OCRv5, Latin script",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "homepage": "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx",
+      "files": [
+        {
+          "name": "det.onnx",
+          "size": 4826518,
+          "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+          "sources": [
+            "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx"
+          ]
+        },
+        {
+          "name": "rec.onnx",
+          "size": 8042023,
+          "sha256": "7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498",
+          "sources": [
+            "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.onnx"
+          ]
+        },
+        {
+          "name": "rec.yml",
+          "size": 6817,
+          "sha256": "0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84",
+          "sources": [
+            "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.yml"
+          ]
+        }
+      ],
+      "parameters": {
+        "detection": "det.onnx",
+        "recognition": "rec.onnx",
+        "dictionary": "rec.yml",
+        "maxSide": 4000,
+        "binaryThreshold": 0.3,
+        "boxThreshold": 0.6,
+        "unclipRatio": 1.5,
+        "minBoxSide": 3,
+        "lineHeight": 48,
+        "minLineWidth": 320,
+        "minConfidence": 0.5,
+        "secondsPerImage": [0.22, 0.54]
+      }
+    },
+    {
+      "role": "image-search",
+      "family": "siglip2",
+      "revision": "siglip2-base-p16-224-fp16-1",
+      "title": "SigLIP 2, base",
+      "licence": "Apache-2.0",
+      "licenceUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "homepage": "https://huggingface.co/google/siglip2-base-patch16-224",
+      "files": [
+        {
+          "name": "vision.onnx",
+          "size": 186039516,
+          "sha256": "a1959f7bd3993a607e48839f6d01e25b876fe76afda301b028b78eef68aabd95",
+          "sources": [
+            "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/vision_model_fp16.onnx"
+          ]
+        },
+        {
+          "name": "text.onnx",
+          "size": 564862230,
+          "sha256": "711da56ada0a4aa11c7dd3320df741081a3cae4f0ae1b5e5c6d5b294738d0eb0",
+          "sources": [
+            "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/text_model_fp16.onnx"
+          ]
+        },
+        {
+          "name": "tokenizer.model",
+          "size": 4241003,
+          "sha256": "61a7b147390c64585d6c3543dd6fc636906c9af3865a5548f27f31aee1d4c8e2",
+          "sources": [
+            "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/tokenizer.model"
+          ]
+        }
+      ],
+      "parameters": {
+        "image": "vision.onnx",
+        "text": "text.onnx",
+        "tokenizer": "tokenizer.model",
+        "imageSize": 224,
+        "textLength": 64,
+        "dimension": 768,
+        "threshold": 0.08,
+        "secondsPerImage": [0.08, 0.28]
+      }
+    }
+  ]
+}

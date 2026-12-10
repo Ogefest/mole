@@ -13,6 +13,8 @@ add_library(mole_ui STATIC
     SessionStore.cpp
     UpdateCheck.h
     UpdateCheck.cpp
+    ModelCatalog.h
+    ModelCatalog.cpp
 
     models/CommandPaletteModel.h
     models/CommandPaletteModel.cpp

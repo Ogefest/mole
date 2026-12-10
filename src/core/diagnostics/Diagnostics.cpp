@@ -15,6 +15,7 @@ Q_LOGGING_CATEGORY(networkLog, "mole.net", QtInfoMsg)
 Q_LOGGING_CATEGORY(curlLog, "mole.curl", QtInfoMsg)
 Q_LOGGING_CATEGORY(updateLog, "mole.update", QtInfoMsg)
 Q_LOGGING_CATEGORY(storeLog, "mole.store", QtInfoMsg)
+Q_LOGGING_CATEGORY(modelLog, "mole.model", QtInfoMsg)
 
 namespace diagnostics {
     namespace {
@@ -32,6 +33,7 @@ namespace diagnostics {
             { "curl", "mole.curl" },
             { "update", "mole.update" },
             { "store", "mole.store" },
+            { "model", "mole.model" },
         };
 
     } // namespace

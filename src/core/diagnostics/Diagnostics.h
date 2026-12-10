@@ -40,10 +40,16 @@ Q_DECLARE_LOGGING_CATEGORY(storeLog)
 /// is the only place with an answer.
 Q_DECLARE_LOGGING_CATEGORY(updateLog)
 
+/// The models that read text in images and describe them: the list of models
+/// fetched, what it offered and what it skipped, every download and every
+/// source a download fell through, and why the vision module was or was not
+/// loaded. Asked for as `model`.
+Q_DECLARE_LOGGING_CATEGORY(modelLog)
+
 namespace diagnostics {
 
     /// Turns on the detail asked for in the `MOLE_LOG` environment variable, a
-    /// comma-separated list of `task`, `drive`, `net`, `curl`, `update`, or `all`.
+    /// comma-separated list of `task`, `drive`, `net`, `curl`, `update`, `model`, or `all`.
     ///
     /// Every category is silent by default at debug level and audible at warning
     /// level, so a truncated download or a failed job leaves a line in the session

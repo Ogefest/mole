@@ -529,7 +529,7 @@ that third-party code uses, so the API cannot quietly rot.
 | `MOLE_LOG_PATH` | where the session log is written, instead of the user profile |
 | `MOLE_STAGING_DIR` | where a payload is staged while it is written, instead of the temporary directory |
 | `MOLE_UPDATE_MANIFEST` | where to ask what the newest release is, instead of the published manifest |
-| `MOLE_LOG` | what to record in detail: `task`, `drive`, `net`, `curl`, `update`, `store`, or `all` |
+| `MOLE_LOG` | what to record in detail: `task`, `drive`, `net`, `curl`, `update`, `store`, `model`, or `all` |
 | `MOLE_PASSPHRASE` | unlocks the credential store for `mole-tasks`, which has nobody to ask |
 | `MOLE_SCREENSHOT_DIR` | where `tst_Walkthrough` writes its pictures |
 
@@ -545,6 +545,7 @@ MOLE_LOG=net,curl mole      # every network transfer, and libcurl's own account 
 MOLE_LOG=task,drive mole    # what every job did, and every operation on every drive
 MOLE_LOG=update mole        # whether it looked for a newer release, and what it decided
 MOLE_LOG=store mole         # a settings file that could not be written, or could not be read
+MOLE_LOG=model mole         # the list of models, every download, and why vision is or is not available
 MOLE_LOG=all mole           # all of them
 ```
 
