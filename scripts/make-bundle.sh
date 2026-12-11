@@ -184,7 +184,11 @@ collect_deps() {
 }
 
 echo "  collecting Qt plugins"
-for group in platforms platformthemes sqldrivers imageformats iconengines multimedia \
+# tls is where Qt 6 keeps its TLS backends. Without it every HTTPS request the bundle
+# made -- the update check, the model catalogue, a model download -- failed with "No
+# functional TLS backend was found". The OpenSSL backend loads libssl at run time,
+# which the bundle already carries for libcurl. See MOLE-502.
+for group in platforms platformthemes sqldrivers imageformats iconengines multimedia tls \
              xcbglintegrations wayland-shell-integration wayland-decoration-client \
              wayland-graphics-integration-client; do
     [[ -d "$QT_ROOT/plugins/$group" ]] || continue

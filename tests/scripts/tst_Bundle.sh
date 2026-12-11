@@ -53,7 +53,10 @@ grep -q '; do$' <<<"$(printf '%s' "$groups" | tail -1)" \
 lines=$(printf '%s\n' "$groups" | grep -c .)
 [ "$lines" -le 6 ] \
     || fail "the plugin-group list came back $lines lines long; the parse has stopped working"
-for group in platforms sqldrivers imageformats multimedia; do
+# tls since MOLE-502: Qt 6 keeps its TLS backends in plugins, and without the group
+# every HTTPS request the bundle made -- the update check, the model catalogue, a
+# model download -- failed with "No functional TLS backend was found".
+for group in platforms sqldrivers imageformats multimedia tls; do
     grep -qw "$group" <<<"$groups" \
         || fail "the bundler does not collect Qt's $group plugins"
 done

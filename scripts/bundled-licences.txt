@@ -69,6 +69,7 @@ usr/plugins/multimedia/*.so                      LGPL-3.0-only
 usr/plugins/platforms/*.so                       LGPL-3.0-only
 usr/plugins/platformthemes/*.so                  LGPL-3.0-only
 usr/plugins/sqldrivers/libqsqlite.so             LGPL-3.0-only
+usr/plugins/tls/*.so                             LGPL-3.0-only
 usr/plugins/wayland-decoration-client/*.so       LGPL-3.0-only
 usr/plugins/wayland-graphics-integration-client/*.so LGPL-3.0-only
 usr/plugins/wayland-shell-integration/*.so       LGPL-3.0-only
