@@ -63,6 +63,7 @@ private slots:
     void theHeaderIsOneRowUnderTheLine();
     void theFormsFieldsAreCompactAndSpacedApart();
     void wordsHaveOneBoxAndASwitchToLookInsideFiles();
+    void aNewAnswerStartsAtItsTop();
 
 private:
     LiveSearchController* openSearch();
@@ -859,6 +860,138 @@ void TestSearchForm::wordsHaveOneBoxAndASwitchToLookInsideFiles()
     m_harness->settle(2);
     QVERIFY(!inside->property("enabled").toBool());
     QVERIFY(!shown(QStringLiteral("contentCost")));
+}
+
+void TestSearchForm::aNewAnswerStartsAtItsTop()
+{
+    // Scrolled down one answer, the next was shown scrolled just as far: its first
+    // rows, the best when it is ranked, were above the view. See MOLE-499.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    const auto answer = [](const QString& prefix) {
+        FileEntryList rows;
+        for (int i = 0; i < 80; ++i)
+            rows.append(resultEntry(
+                QStringLiteral("%1-%2.txt").arg(prefix).arg(i, 2, 10, QLatin1Char('0')), 10, 1000));
+        return rows;
+    };
+    // Rows that show where they matched are taller than rows that do not, so the
+    // first answer's rows are not all of one height -- as an answer from the words
+    // on images is not.
+    const FileEntryList first = answer(QStringLiteral("first"));
+    search->results()->setEntries(first);
+    for (qsizetype i = 0; i < first.size(); i += 2) {
+        ContentMatch line;
+        line.line = QStringLiteral("the words that matched");
+        line.lineNumber = 1;
+        search->results()->setContentMatch(first.at(i).uri.toString(), line);
+    }
+    // Found in more than one way, so the chips over the answer are shown -- and
+    // they go when the answer is cleared and come back with the next one, which
+    // moves the top of the list.
+    QHash<QString, int> how;
+    for (qsizetype i = 0; i < first.size(); ++i)
+        how.insert(first.at(i).uri.toString(), i % 3 ? MatchedName : MatchedImageText);
+    search->results()->addMatchSources(how);
+    m_harness->settle(6);
+    QQuickItem* list = shown(QStringLiteral("searchResults"));
+    QVERIFY(list);
+    QVERIFY2(shown(QStringLiteral("sourceChip2")), "the chips are not shown, so this measures nothing");
+    const auto top = [list] { return list->property("originY").toReal(); };
+    // The row drawn at the top of the view, which is the claim: "at the top" is
+    // the answer's first row being the first one seen.
+    const auto firstSeen = [list] {
+        int row = -1;
+        QMetaObject::invokeMethod(list, "indexAt", Q_RETURN_ARG(int, row), Q_ARG(qreal, 20),
+            Q_ARG(qreal, list->property("contentY").toReal() + 2));
+        return row;
+    };
+    const auto atEnd = [&] {
+        list->setProperty("contentY", top() + list->property("contentHeight").toReal() - list->height());
+        return list->property("contentY").toReal() > top() + 100;
+    };
+    // Down there, a row was chosen -- clicked, or reached with the keys -- and the
+    // list has the keyboard.
+    list->forceActiveFocus();
+    list->setProperty("currentIndex", 70);
+    QVERIFY(atEnd());
+    m_harness->settle(2);
+
+    // Rows a walk adds to the answer on screen leave the view where it is.
+    const qreal scrolled = list->property("contentY").toReal();
+    search->results()->mergeEntries({ resultEntry(QStringLiteral("zzz-late.txt"), 10, 1000) });
+    m_harness->settle(4);
+    QCOMPARE(list->property("contentY").toReal(), scrolled);
+
+    // A new search clears the answer and fills it again -- from a walk, by adding
+    // to the empty list batch by batch, which is the case that showed it.
+    search->results()->clear();
+    m_harness->settle(1);
+    //
+    // A walk does not find rows in the order they are listed: a later folder can
+    // hold names that sort first, and they are inserted above what is on screen.
+    // A ListView keeps the rows on screen where they are when that happens, so
+    // the start of the answer ended up above the view.
+    const FileEntryList second = answer(QStringLiteral("second"));
+    for (qsizetype at = second.size() - 20; at >= 0; at -= 20) {
+        search->results()->mergeEntries(second.mid(at, 20));
+        m_harness->settle(1);
+    }
+    m_harness->settle(4);
+    qInfo("after a walk: contentY %.0f originY %.0f first seen %d, row 0 %s",
+        list->property("contentY").toReal(), top(), firstSeen(),
+        qPrintable(search->results()->index(0, 0).data(FileListModel::NameRole).toString()));
+    QVERIFY2(qAbs(list->property("contentY").toReal() - top()) < 1,
+        qPrintable(QStringLiteral("the new answer is shown %1 px down")
+                .arg(list->property("contentY").toReal() - top())));
+    QCOMPARE(firstSeen(), 0);
+
+    // An index answer arrives, and then its ranking reorders it: the row that was
+    // first by name, and current, can land anywhere.
+    search->results()->clear();
+    const FileEntryList ranked = answer(QStringLiteral("ranked"));
+    search->results()->setEntries(ranked);
+    m_harness->settle(4);
+    QHash<QString, int> order;
+    for (qsizetype i = 0; i < ranked.size(); ++i)
+        order.insert(ranked.at(i).uri.toString(), int(ranked.size() - 1 - i));
+    search->results()->setRanking(order);
+    m_harness->settle(6);
+    QVERIFY2(qAbs(list->property("contentY").toReal() - top()) < 1,
+        qPrintable(QStringLiteral("a ranked answer is shown %1 px down")
+                .arg(list->property("contentY").toReal() - top())));
+
+    // And narrowing it replaces it as a whole, so it starts at the top too.
+    QVERIFY(atEnd());
+    m_harness->settle(2);
+    search->results()->setFilterText(QStringLiteral("second-1"));
+    search->results()->setFilterText(QString());
+    m_harness->settle(6);
+    QVERIFY2(
+        qAbs(list->property("contentY").toReal() - top()) < 1, "a narrowed answer is shown part way down");
+
+    // And the whole way round: two real searches of a folder, one after the other.
+    for (int i = 0; i < 80; ++i) {
+        QVERIFY(m_harness->writeFile(QStringLiteral("many/alpha-%1.txt").arg(i, 2, 10, QLatin1Char('0'))));
+        QVERIFY(m_harness->writeFile(QStringLiteral("many/beta-%1.txt").arg(i, 2, 10, QLatin1Char('0'))));
+    }
+    search->setRootUri(m_harness->fixtureUri() + QStringLiteral("/many"));
+    search->setQueryLine(QStringLiteral("alpha"));
+    search->start();
+    QVERIFY(m_harness->until([search] { return !search->isRunning(); }, 10000));
+    m_harness->settle(6);
+    QCOMPARE(search->results()->rowCount(), 80);
+    list->setProperty("currentIndex", 70);
+    QVERIFY(atEnd());
+    m_harness->settle(2);
+    search->setQueryLine(QStringLiteral("beta"));
+    search->start();
+    QVERIFY(m_harness->until([search] { return !search->isRunning(); }, 10000));
+    m_harness->settle(6);
+    QCOMPARE(search->results()->rowCount(), 80);
+    QVERIFY2(qAbs(list->property("contentY").toReal() - top()) < 1,
+        qPrintable(QStringLiteral("the next search is shown %1 px down")
+                .arg(list->property("contentY").toReal() - top())));
 }
 
 int main(int argc, char** argv)

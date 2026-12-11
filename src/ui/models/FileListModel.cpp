@@ -150,6 +150,14 @@ void FileListModel::appendEntries(const FileEntryList& entries)
         return;
     }
 
+    insertIntoVisible(std::move(fresh));
+    emit countChanged();
+}
+
+void FileListModel::insertIntoVisible(QList<int> fresh)
+{
+    if (fresh.isEmpty())
+        return;
     const auto order = [this](int a, int b) { return lessThan(m_all.at(a), m_all.at(b)); };
     std::stable_sort(fresh.begin(), fresh.end(), order);
 
@@ -197,8 +205,6 @@ void FileListModel::appendEntries(const FileEntryList& entries)
         incoming += count;
         at += count;
     }
-
-    emit countChanged();
 }
 
 void FileListModel::mergeEntries(const FileEntryList& entries)
@@ -563,11 +569,36 @@ void FileListModel::addMatchSources(const QHash<QString, int>& sourcesOfUri)
     for (auto it = sourcesOfUri.cbegin(); it != sourcesOfUri.cend(); ++it)
         m_sources[it.key()] |= it.value();
     // A row whose ways of matching are all switched off has to go, and the
-    // rows were added before anybody knew how they matched.
+    // rows were added before anybody knew how they matched -- and one that now
+    // matches a way that is shown comes back.
+    //
+    // Row by row rather than a reset. This runs after every batch a walk adds,
+    // and a reset puts the view back at its first row: with a chip off, somebody
+    // reading a long answer while the walk went on was thrown back to the top
+    // each time. See MOLE-499.
     if (m_hiddenSources != 0) {
-        beginResetModel();
-        rebuildVisible();
-        endResetModel();
+        for (qsizetype row = m_visible.size() - 1; row >= 0;) {
+            if (passesFilters(m_all.at(m_visible.at(row)))) {
+                --row;
+                continue;
+            }
+            // A run of rows going together is one removal.
+            qsizetype first = row;
+            while (first > 0 && !passesFilters(m_all.at(m_visible.at(first - 1))))
+                --first;
+            beginRemoveRows(QModelIndex(), static_cast<int>(first), static_cast<int>(row));
+            m_visible.remove(first, row - first + 1);
+            endRemoveRows();
+            row = first - 1;
+        }
+        const QSet<int> shown(m_visible.cbegin(), m_visible.cend());
+        QList<int> back;
+        for (qsizetype offset = 0; offset < m_all.size(); ++offset) {
+            const int at = static_cast<int>(offset);
+            if (!shown.contains(at) && !m_withdrawn.contains(at) && passesFilters(m_all.at(offset)))
+                back.append(at);
+        }
+        insertIntoVisible(std::move(back));
         emit countChanged();
     } else if (!m_visible.isEmpty()) {
         emit dataChanged(index(0, 0), index(static_cast<int>(m_visible.size()) - 1, 0), { MatchSourcesRole });

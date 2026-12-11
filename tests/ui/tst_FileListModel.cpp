@@ -92,6 +92,7 @@ private slots:
     void streamingManyResultsStaysCheap();
     void streamingScatteredResultsStaysCheap();
     void streamingInsertsRowsInsteadOfResetting();
+    void learningHowRowsMatchedUnderAHiddenChipDoesNotReset();
     void clearEmptiesTheModel();
     void exposesRolesQmlNeeds();
     void theModifiedColumnReadsYearMonthDayInEveryLocale();
@@ -491,6 +492,44 @@ void TestFileListModel::streamingScatteredResultsStaysCheap()
     const QStringList names = namesOf(model);
     QCOMPARE(names.first(), QStringLiteral("file-00000000.txt"));
     QCOMPARE(names.at(1), QStringLiteral("file-00000001.txt"));
+}
+
+/// With a chip switched off, every batch a walk adds was followed by a reset
+/// once its rows' ways of matching were known -- and a reset puts the view back
+/// at the top, so somebody reading a long answer while the walk went on was
+/// thrown back to its first row each time. Rows that go, go; rows that come
+/// back, come back; nothing else moves. See MOLE-499.
+void TestFileListModel::learningHowRowsMatchedUnderAHiddenChipDoesNotReset()
+{
+    constexpr int byName = 1; // MatchSource in core/index/IndexDatabase.h
+    constexpr int byImageText = 2;
+    FileListModel model;
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    model.setEntries({ makeEntry(QStringLiteral("a.txt")), makeEntry(QStringLiteral("b.txt")),
+        makeEntry(QStringLiteral("c.txt")), makeEntry(QStringLiteral("d.txt")) });
+    const auto uri = [](const char* name) {
+        return VfsUri::fromString(QStringLiteral("file:///data")).child(QString::fromLatin1(name)).toString();
+    };
+    model.addMatchSources({ { uri("a.txt"), byName }, { uri("b.txt"), byImageText }, { uri("c.txt"), byName },
+        { uri("d.txt"), byImageText } });
+    model.setHiddenSources(byImageText);
+    QCOMPARE(namesOf(model), QStringList({ QStringLiteral("a.txt"), QStringLiteral("c.txt") }));
+
+    QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+    QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+
+    // A walk's batch: rows first, how they matched after.
+    model.appendEntries({ makeEntry(QStringLiteral("e.txt")), makeEntry(QStringLiteral("f.txt")) });
+    model.addMatchSources(
+        { { uri("e.txt"), byImageText }, { uri("f.txt"), byName }, { uri("b.txt"), byName } });
+
+    QCOMPARE(reset.count(), 0);
+    QVERIFY(removed.count() >= 1); // e, found only by a hidden way
+    QVERIFY(inserted.count() >= 2); // e and f arriving, and b, now found by its name too
+    QCOMPARE(namesOf(model),
+        QStringList({ QStringLiteral("a.txt"), QStringLiteral("b.txt"), QStringLiteral("c.txt"),
+            QStringLiteral("f.txt") }));
 }
 
 /// The point of the whole thing. A reset tells the view "everything you knew is

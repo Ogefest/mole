@@ -18,6 +18,14 @@ Rectangle {
     /// One result's height, and so one line of the mouse wheel.
     readonly property int rowHeight: 34
 
+    /// A new answer starts at its top, with its first row current. Called by the
+    /// view when a search starts, and here whenever the answer is replaced as a
+    /// whole or its first rows arrive. See MOLE-499.
+    function toTop() {
+        list.currentIndex = list.count > 0 ? 0 : -1
+        list.positionViewAtBeginning()
+    }
+
     /// Called by the view when the keyboard should come here.
     function takeFocus() {
         if (list.currentIndex < 0 && list.count > 0)
@@ -290,7 +298,24 @@ Rectangle {
         // Results arrive after this view exists, and a model that had no rows
         // leaves the cursor at -1. Arriving at a list of answers should put it on
         // the first one rather than nowhere.
-        onCountChanged: if (currentIndex < 0 && count > 0) currentIndex = 0
+        //
+        // And the first rows of an answer are shown from the top: what the list
+        // was scrolled to belonged to the last answer. Later rows a walk adds
+        // leave the view where somebody has put it. See MOLE-499.
+        property int countBefore: 0
+        onCountChanged: {
+            if (countBefore === 0 && count > 0)
+                results.toTop()
+            else if (currentIndex < 0 && count > 0)
+                currentIndex = 0
+            countBefore = count
+        }
+        // Replaced as a whole -- a new answer, its ranking, a sort, a chip -- is a
+        // different list, so it is read from its first row.
+        Connections {
+            target: results.resultsModel
+            function onModelReset() { results.toTop() }
+        }
         ScrollBar.vertical: ScrollBar {}
         // A notch is three rows, and a wheel that reports it in pieces moves as
         // far as one that does not -- the default Flickable moved it next to

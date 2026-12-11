@@ -332,6 +332,9 @@ signals:
 
 private:
     void rebuildVisible();
+    /// These rows of m_all into the visible list, each where the order puts it,
+    /// announced as insertions of runs rather than as a reset.
+    void insertIntoVisible(QList<int> fresh);
     int annotationFor(const QString& uri) const { return m_annotations.value(uri, NoAnnotation); }
     /// Puts one visible row back where the sort order says it belongs, as a
     /// single move the view can follow. Returns the row it ended up at.

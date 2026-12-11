@@ -336,6 +336,16 @@ Item {
             }
         }
 
+        // Every search starts at the top of its answer, whatever the last one
+        // was scrolled to. See MOLE-499.
+        Connections {
+            target: view.controller
+            function onRunningChanged() {
+                if (view.controller.running)
+                    resultList.toTop()
+            }
+        }
+
         SearchResultList {
             id: resultList
             Layout.fillWidth: true
