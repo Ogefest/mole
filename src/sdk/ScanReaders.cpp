@@ -230,8 +230,10 @@ namespace {
             const QByteArray bytes = stream.value()->readAll();
             // By its contents, as everything else in Mole is: a screenshot saved
             // without a suffix is an image, and a text file called .png is not.
-            if (!FileType::identify(entry.name, QByteArrayView(bytes).left(FileType::kSampleBytes))
-                     .startsWith(QLatin1String("image/")))
+            // Not QByteArrayView::left(), which is Qt 6.5 and this builds on 6.4.
+            const QByteArrayView sample(
+                bytes.constData(), qMin<qsizetype>(bytes.size(), FileType::kSampleBytes));
+            if (!FileType::identify(entry.name, sample).startsWith(QLatin1String("image/")))
                 return answer;
 
             QBuffer buffer;

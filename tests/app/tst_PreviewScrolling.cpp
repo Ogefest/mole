@@ -264,7 +264,7 @@ void TestPreviewScrolling::aNotchMovesTheFileInformationByThreeLinesOfText()
 {
     // A short window, because a file with nothing in it has only a handful of
     // facts to show, and the point is a frame the facts overflow.
-    start(360);
+    start(320);
     QVERIFY(m_harness->writeFile(QStringLiteral("nothing-in-it"), QByteArray()));
     PreviewTabController* tab = preview(QStringLiteral("nothing-in-it"));
     QVERIFY(tab);
