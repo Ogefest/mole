@@ -192,6 +192,10 @@ if(BASH_PROGRAM)
     # tag and the push are real and none of it leaves the machine. See MOLE-118.
     mole_add_shell_test(tst_Release
                         SCRIPT scripts/tst_Release.sh)
+    # The gate's run on the baseline Qt, and the half of it that goes stale in
+    # silence: that the machine it builds is the release workflow's. See MOLE-504.
+    mole_add_shell_test(tst_BaselineQt
+                        SCRIPT scripts/tst_BaselineQt.sh)
     # And what the tag it pushes sets off. Structural, because whether a runner
     # publishes anything is a fact about GitHub -- what is held here is everything
     # that would make that run wrong. See MOLE-120.

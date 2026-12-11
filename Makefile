@@ -23,7 +23,7 @@ REPO_VERSION := $(shell sed -n 's/^ *VERSION \([0-9][0-9.]*\)$$/\1/p' CMakeLists
 # Every target here is a name rather than a file. Three were missing -- asan,
 # run-gdb and screenshots-check -- so a file of that name in the tree would have
 # made make think the work was already done. See MOLE-390.
-.PHONY: all build build-dir configure optimised release run run-gdb test packages deb rpm appimage onnxruntime start-check test-live test-heavy test-verbose asan tsan clean distclean format tidy help guide-images where-the-log-is \
+.PHONY: all build build-dir configure optimised release run run-gdb test packages deb rpm appimage onnxruntime start-check test-live test-heavy test-baseline test-verbose asan tsan clean distclean format tidy help guide-images where-the-log-is \
         install uninstall bundle licence-check screenshots screenshots-check version
 
 all: build
@@ -133,6 +133,15 @@ test-live: build
 ##             payload is reported as a skip rather than filling a disk.
 test-heavy: build
 	@scripts/testbed/test-heavy.sh $(BUILD_DIR)
+
+## test-baseline: the fast tier on the Qt the release is built with, in a container
+##                The Ubuntu and the packages the release workflow uses, read out
+##                of it; the work tree as it stands, built from scratch. Needs
+##                docker. `make release` runs it before the live tiers, because
+##                the tiers here run on this machine's Qt and v0.1.6 did not
+##                build on the baseline's. See MOLE-504.
+test-baseline:
+	@scripts/baseline-qt.sh
 
 ## test-verbose: same, printing every assertion
 test-verbose: build

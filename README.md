@@ -414,7 +414,8 @@ The indexes tab lists the installed models with their size and removes them.
 | `make screenshots` | drive the real interface headlessly and photograph each verified state |
 | `make guide-images` | the same, copied into the user guide |
 | `make optimised` | optimised build with debug info |
-| `make release` | cut a release: all three test tiers, version, changelog marker, commit, tag, push |
+| `make test-baseline` | the whole suite on the Qt the release is built with, in an Ubuntu container (needs docker) |
+| `make release` | cut a release: all three test tiers and the suite on the baseline Qt, version, changelog marker, commit, tag, push |
 | `make format` | apply `.clang-format` across the tree |
 | `make tidy` | run `clang-tidy` over the compilation database |
 | `make help` | list all targets |

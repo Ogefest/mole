@@ -158,6 +158,26 @@ note "$MAKE test"
 "$MAKE" test || die "the suite is not green"
 note "green"
 
+# **The same suite on the Qt the project requires, which is not this machine's.**
+# The tiers here run on whatever Qt the development machine has, and the release
+# workflow builds on the baseline -- the Ubuntu its `runs-on` names, with the Qt
+# 6.4 that CMakeLists.txt asks for. v0.1.6 passed every tier here on 6.8, was
+# tagged and pushed, and stopped on the runner over QByteArrayView::left(), which
+# is 6.5. A tag run cannot be fixed from main, so the version was burned.
+#
+# Before the live tiers rather than after them: it is the shorter of the two, and a
+# tree that does not build there is not worth two hours against the testbed. No
+# docker is a refusal rather than a skip, for the reason the tiers give below. See
+# MOLE-504 and ADR-0115.
+step "the baseline Qt"
+note "scripts/baseline-qt.sh"
+bash scripts/baseline-qt.sh
+case $? in
+    0) note "green, on the Qt the release is built with" ;;
+    3) die "the baseline Qt could not be run: docker is not available on this machine" ;;
+    *) die "the suite is not green on the baseline Qt" ;;
+esac
+
 # The tiers that need the live environment. This is the only place they will ever
 # be a precondition of anything: they can only run from a machine that can reach
 # that environment, and whatever publishes a release cannot. So everything needing

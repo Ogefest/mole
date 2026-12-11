@@ -115,6 +115,21 @@ echo "  10 GiB copy    SKIPPED-none    412 MiB/s"
 EOF
     chmod +x "$repo/scripts/testbed/test-live.sh" "$repo/scripts/testbed/test-heavy.sh"
 
+    # **The suite again, on the Qt the project requires rather than this machine's.**
+    # It answers the way the real one does: 3 when there is no docker to run it in,
+    # and an ordinary non-zero when the tree does not build or a case fails there.
+    # See MOLE-504.
+    cat > "$repo/scripts/baseline-qt.sh" <<'EOF'
+#!/usr/bin/env bash
+test ! -f no-docker || { echo "skipped: the baseline Qt is run in a container and docker is not available"; exit 3; }
+test ! -f baseline-fails || {
+    echo "error: 'class QByteArrayView' has no member named 'left'"
+    exit 1
+}
+echo "the suite is green on Qt 6.4.2"
+EOF
+    chmod +x "$repo/scripts/baseline-qt.sh"
+
     git -C "$repo" config user.name "Test"
     git -C "$repo" config user.email "test@example.invalid"
     git -C "$repo" remote add origin "$SHELLTEST_TMP/remote.git"
@@ -234,6 +249,40 @@ said "the suite is not green"
 [ "$(git -C "$repo" rev-parse HEAD)" = "$before" ] || fail "it committed something"
 [ -z "$(git -C "$repo" status --porcelain)" ] || fail "it left the tree dirty"
 [ -z "$(git -C "$repo" tag --list)" ] || fail "a tag was made anyway"
+
+begin "a tree that is not green on the baseline Qt is refused, and nothing is touched"
+# **The fault this exists for.** v0.1.6 passed every tier here on Qt 6.8, was tagged
+# and pushed, and did not build on the runner's 6.4: a tag run cannot be fixed from
+# main, so the version was burned. See MOLE-503 and MOLE-504.
+repo=$(fixture)
+touch "$repo/baseline-fails"
+git -C "$repo" add -A && git -C "$repo" commit -q -m "Something only a newer Qt has"
+before=$(git -C "$repo" rev-parse HEAD)
+cut_release "$repo" IGNORE=1
+[ "$SCRIPT_STATUS" != 0 ] || fail "a release was cut over a tree that fails on the baseline Qt"
+said "the suite is not green on the baseline Qt"
+said "has no member named 'left'"
+[ "$(git -C "$repo" rev-parse HEAD)" = "$before" ] || fail "it committed something"
+[ -z "$(git -C "$repo" status --porcelain)" ] || fail "it left the tree dirty"
+[ -z "$(git -C "$repo" tag --list)" ] || fail "a tag was made anyway"
+
+begin "no docker to run the baseline Qt in is a refusal, not a pass"
+repo=$(fixture)
+touch "$repo/no-docker"
+git -C "$repo" add -A && git -C "$repo" commit -q -m "No docker on this machine"
+cut_release "$repo" IGNORE=1
+[ "$SCRIPT_STATUS" != 0 ] || fail "a release was cut without the baseline Qt being asked"
+said "the baseline Qt could not be run: docker is not available on this machine"
+[ -z "$(git -C "$repo" tag --list)" ] || fail "a tag was made anyway"
+
+begin "the baseline Qt is asked before the live tiers, which are the long ones"
+repo=$(fixture)
+touch "$repo/baseline-fails" "$repo/live-fails"
+git -C "$repo" add -A && git -C "$repo" commit -q -m "Both would fail"
+cut_release "$repo" IGNORE=1
+[ "$SCRIPT_STATUS" != 0 ] || fail "a release was cut over two failures"
+said "the suite is not green on the baseline Qt"
+grep -q "test-live tier" "$SCRIPT_OUTPUT" && fail "the live tier ran before the baseline Qt was asked"
 
 begin "an environment that is not configured is a refusal, not a pass"
 repo=$(fixture)
