@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QPointer>
 #include <QSemaphore>
+#include <QSignalSpy>
 #include <QTimeZone>
 
 using namespace mole;
@@ -277,6 +278,25 @@ void TestMixedSearch::theIndexCanBeSwitchedOffForAFolderItCoversInPart()
     QVERIFY(waitFor([search] { return !search->isRunning(); }, 20000));
     QVERIFY2(
         !search->statusText().contains(QStringLiteral("from the index")), qPrintable(search->statusText()));
+
+    // And the form hears about it when the index arrives after the tab did --
+    // at start-up, or when a scan finishes -- rather than only when the folder
+    // changes. It did not: the property notified on the folder alone, the form
+    // read it once, before the index had been summarised, and kept it grey.
+    LiveSearchController* early = searchOver(memUri(QStringLiteral("/tree")));
+    QVERIFY(early);
+    for (const char* name : { "indexTakesPart", "indexCoversRoot", "indexNote" }) {
+        const QMetaProperty property
+            = early->metaObject()->property(early->metaObject()->indexOfProperty(name));
+        QVERIFY(property.hasNotifySignal());
+        QSignalSpy told(early, property.notifySignal());
+        const QString folder = QStringLiteral("/tree/second-%1").arg(QLatin1String(name));
+        m_mem->addFile(folder + QStringLiteral("/note.txt"), QByteArray("x"));
+        QVERIFY(index(memUri(folder), QStringLiteral("second")));
+        QVERIFY2(waitFor([&told] { return told.count() > 0; }, 5000),
+            qPrintable(
+                QStringLiteral("%1 changed with the index and nothing said so").arg(QLatin1String(name))));
+    }
 
     // A folder with no index anywhere in it has nothing to switch off.
     LiveSearchController* elsewhere = searchOver(memUri(QStringLiteral("/tree/plain")));

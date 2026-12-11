@@ -156,15 +156,15 @@ class LiveSearchController final : public FeatureController
     Q_PROPERTY(bool useIndex READ useIndex WRITE setUseIndex NOTIFY criteriaChanged)
     /// True when an indexed volume's root is a prefix of this folder, so the index
     /// covers the whole subtree. Partial coverage counts as none.
-    Q_PROPERTY(bool indexCoversRoot READ indexCoversRoot NOTIFY rootUriChanged)
+    Q_PROPERTY(bool indexCoversRoot READ indexCoversRoot NOTIFY coverageChanged)
     /// Whether the index answers for any of this folder: all of it, or folders
     /// inside it (ADR-0038). What decides whether "Use the index" is offered --
     /// it used to be indexCoversRoot, and a partly indexed folder used the index
     /// with no way to say not to. See MOLE-500.
-    Q_PROPERTY(bool indexTakesPart READ indexTakesPart NOTIFY rootUriChanged)
+    Q_PROPERTY(bool indexTakesPart READ indexTakesPart NOTIFY coverageChanged)
     /// "last scanned 2 hours ago", for the form to show beside the toggle. Empty
     /// when nothing covers this folder.
-    Q_PROPERTY(QString indexNote READ indexNote NOTIFY rootUriChanged)
+    Q_PROPERTY(QString indexNote READ indexNote NOTIFY coverageChanged)
     Q_PROPERTY(bool running READ isRunning NOTIFY runningChanged)
     Q_PROPERTY(bool truncated READ isTruncated NOTIFY statusChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
