@@ -122,6 +122,9 @@ Item {
 
                 Menu {
                     id: scopeMenu
+                    // See ui/DimVeil.qml: Qt's own dim washes this interface out.
+                    Overlay.modal: DimVeil {}
+                    Overlay.modeless: DimVeil {}
                     MenuItem {
                         objectName: "scopeThisFolder"
                         text: controller ? "This folder — " + controller.rootUri : "This folder"
@@ -267,9 +270,12 @@ Item {
             // on, and they have their room. See MOLE-490.
             readonly property bool answering: controller
                 && (controller.running === true || (controller.results ? controller.results.count > 0 : false))
+            // Room under the last row, so the form does not run into the results'
+            // toolbar. See MOLE-496.
+            bottomPadding: 12
             Layout.maximumHeight: answering && parent
-                                  ? Math.min(advanced.implicitHeight, Math.round((parent.height - y) / 3))
-                                  : advanced.implicitHeight
+                                  ? Math.min(advanced.implicitHeight + bottomPadding, Math.round((parent.height - y) / 3))
+                                  : advanced.implicitHeight + bottomPadding
 
             // The criteria, in a component of their own since MOLE-168, because a
             // chain's filter step asks the same questions of the same controller.

@@ -18,6 +18,8 @@
 #include <QQuickWindow>
 #include <QTest>
 
+#include <functional>
+
 using namespace mole;
 using namespace mole::test;
 
@@ -59,6 +61,7 @@ private slots:
     void theWaysTheWordsMatchedAreChipsThatNarrow();
     void theAnswerIsNarrowedByKindDateAndSize();
     void theHeaderIsOneRowUnderTheLine();
+    void theFormsFieldsAreCompactAndSpacedApart();
 
 private:
     LiveSearchController* openSearch();
@@ -754,6 +757,58 @@ void TestSearchForm::theHeaderIsOneRowUnderTheLine()
     QTRY_VERIFY(search->everywhere());
     QVERIFY2(scope->property("text").toString().contains(QStringLiteral("everywhere indexed")),
         qPrintable(scope->property("text").toString()));
+}
+
+void TestSearchForm::theFormsFieldsAreCompactAndSpacedApart()
+{
+    // Material's own field is 56 px tall with 16 px inside it, and the form set them
+    // 6 px apart: a line of small text in a box four times its height, the boxes
+    // touching. See MOLE-496.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    search->results()->setEntries({ resultEntry(QStringLiteral("a.txt"), 1, 1000) });
+    m_harness->settle(4);
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("advancedToggle"))));
+    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("advancedArea")) != nullptr; }));
+    m_harness->settle(4);
+
+    // Every field and picker the form shows, and the one over the results.
+    QList<QQuickItem*> inputs;
+    std::function<void(QQuickItem*)> gather = [&](QQuickItem* item) {
+        if (!item || !item->isVisible())
+            return;
+        // By class, since the style's own parts are text inputs too: a field or a
+        // picker is a control the form named.
+        bool control = false;
+        for (const QMetaObject* meta = item->metaObject(); meta; meta = meta->superClass()) {
+            const QByteArray name = meta->className();
+            control = control || name == "QQuickTextField" || name == "QQuickComboBox";
+        }
+        if (control && !item->objectName().isEmpty())
+            inputs.append(item);
+        for (QQuickItem* child : item->childItems())
+            gather(child);
+    };
+    gather(shown(QStringLiteral("advancedCriteria")));
+    inputs.append(shown(QStringLiteral("narrowResultsField")));
+    QVERIFY(inputs.size() >= 8);
+    for (QQuickItem* input : std::as_const(inputs)) {
+        QVERIFY(input);
+        QVERIFY2(input->height() <= 34 && input->height() >= 24,
+            qPrintable(QStringLiteral("%1 is %2 px tall").arg(input->objectName()).arg(input->height())));
+    }
+
+    // Apart from each other, and from their labels.
+    QQuickItem* words = shown(QStringLiteral("searchQueryField"));
+    QQuickItem* extension = shown(QStringLiteral("extensionField"));
+    QVERIFY(words && extension);
+    const qreal between = band(extension).first - band(words).second;
+    QVERIFY2(between >= 10, qPrintable(QStringLiteral("%1 px between two rows").arg(between)));
+    const QList<QQuickItem*> wordsLabel = labelsSaying(QStringLiteral("Words"));
+    QVERIFY(!wordsLabel.isEmpty());
+    const qreal labelGap = words->mapToScene(QPointF(0, 0)).x()
+        - wordsLabel.first()->mapToScene(QPointF(wordsLabel.first()->width(), 0)).x();
+    QVERIFY2(labelGap >= 12, qPrintable(QStringLiteral("%1 px between a label and its field").arg(labelGap)));
 }
 
 int main(int argc, char** argv)

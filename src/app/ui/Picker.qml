@@ -70,6 +70,39 @@ ComboBox {
             picker.measuredRowWidth = width
     }
 
+    /// As tall as a FormField beside it, for a form rather than a toolbar. The
+    /// style's own picker is 56 px with 16 px inside, and a form row with one of
+    /// those beside a 30 px field is a row the picker decides the height of. See
+    /// MOLE-496 and ui/FormField.qml.
+    property bool compact: false
+
+    Binding {
+        target: picker
+        property: "implicitHeight"
+        value: 30
+        when: picker.compact
+    }
+    // The text sits in a field of the style's own with its own padding, so that is
+    // where the room is taken back.
+    Binding {
+        target: picker.contentItem
+        property: "topPadding"
+        value: 0
+        when: picker.compact
+    }
+    Binding {
+        target: picker.contentItem
+        property: "bottomPadding"
+        value: 0
+        when: picker.compact
+    }
+    Binding {
+        target: picker.contentItem
+        property: "leftPadding"
+        value: 8
+        when: picker.compact
+    }
+
     onModelChanged: remeasure()
     onFontChanged: remeasure()
     Component.onCompleted: remeasure()

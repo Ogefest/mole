@@ -55,6 +55,7 @@ set(MOLE_QML_FILES
     ui/LinkMark.qml
     ui/LinkTip.qml
     ui/Picker.qml
+    ui/FormField.qml
     ui/BrowserView.qml
     ui/LiveSearchView.qml
     ui/SearchCriteria.qml

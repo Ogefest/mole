@@ -131,7 +131,7 @@ Rectangle {
 
             // Narrowing by name, where the work on these rows is: it used to be
             // a row of its own above them. See MOLE-494.
-            TextField {
+            FormField {
                 objectName: "narrowResultsField"
                 Layout.preferredWidth: 200
                 placeholderText: "Filter names…"

@@ -41,8 +41,12 @@ GridLayout {
     property bool answerHasFacets: false
 
     columns: 6
-    columnSpacing: 8
-    rowSpacing: 6
+    // Wider than the fields are padded: the room is between the boxes, not inside
+    // them. The check boxes here drop the style's 15 px above and below for the
+    // same reason -- one of them made its row half again as tall as the rest.
+    // See MOLE-496.
+    columnSpacing: 14
+    rowSpacing: 10
 
     // Where to search is a field, not a tab. Searching everything ever
     // scanned used to be a separate window with its own form and its own
@@ -54,6 +58,7 @@ GridLayout {
     // `everywhere:yes` on the line does the same thing.
     Label { text: "Search in"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     Picker {
+        compact: true
         objectName: "searchScope"
         Layout.columnSpan: 2
         Layout.preferredWidth: 200
@@ -62,7 +67,7 @@ GridLayout {
         font.pixelSize: App.secondaryTextSize
         onActivated: if (controller) controller.everywhere = (currentIndex === 1)
     }
-    TextField {
+    FormField {
         objectName: "searchRootField"
         Layout.fillWidth: true
         Layout.columnSpan: 3
@@ -79,6 +84,7 @@ GridLayout {
     // invisible item, so a row that could show neither would pull the
     // next one up into it.
     Picker {
+        compact: true
         objectName: "searchVolume"
         Layout.fillWidth: true
         Layout.columnSpan: 3
@@ -96,7 +102,7 @@ GridLayout {
     // what a file says about itself, and the picker beside them narrows that to
     // the name when the name is what is meant.
     Label { text: "Words"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         id: queryField
         objectName: "searchQueryField"
         Layout.fillWidth: true
@@ -114,6 +120,7 @@ GridLayout {
     // and `name:`; the last two read the words as a pattern for the name. See
     // MOLE-493.
     Picker {
+        compact: true
         objectName: "nameMode"
         Layout.preferredWidth: 150
         model: ["anywhere", "in names", "name matches", "name expression"]
@@ -130,7 +137,7 @@ GridLayout {
     }
 
     Label { text: "Extension"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         objectName: "extensionField"
         Layout.columnSpan: 5
         Layout.preferredWidth: 160
@@ -144,7 +151,7 @@ GridLayout {
     // forgotten and the contents are what you remember. Last in the
     // form because it is last to be paid for.
     Label { text: "Text inside"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         objectName: "contentField"
         Layout.columnSpan: 3
         Layout.fillWidth: true
@@ -154,6 +161,7 @@ GridLayout {
         onTextEdited: if (controller) controller.contentText = text
     }
     CheckBox {
+        verticalPadding: 4
         objectName: "contentRegexToggle"
         text: "expression"
         font.pixelSize: App.secondaryTextSize
@@ -161,6 +169,7 @@ GridLayout {
         onToggled: if (controller) controller.contentRegex = checked
     }
     CheckBox {
+        verticalPadding: 4
         objectName: "searchBinaryToggle"
         text: "binary too"
         font.pixelSize: App.secondaryTextSize
@@ -186,13 +195,13 @@ GridLayout {
         objectName: "factCriteria"
         Layout.columnSpan: 5
         Layout.fillWidth: true
-        spacing: 4
+        spacing: 8
 
         Repeater {
             model: controller ? controller.factKeys : []
             delegate: RowLayout {
                 required property string modelData
-                spacing: 6
+                spacing: 10
 
                 Label {
                     Layout.preferredWidth: 130
@@ -201,7 +210,7 @@ GridLayout {
                     font.family: App.monospaceFont
                     font.pixelSize: App.smallTextSize
                 }
-                TextField {
+                FormField {
                     objectName: "factField_" + modelData
                     Layout.preferredWidth: 220
                     font.pixelSize: App.secondaryTextSize
@@ -240,6 +249,7 @@ GridLayout {
         Repeater {
             model: controller ? controller.allTypeClasses : []
             delegate: CheckBox {
+                verticalPadding: 4
                 required property string modelData
                 text: modelData
                 font.pixelSize: App.secondaryTextSize
@@ -260,7 +270,7 @@ GridLayout {
     }
 
     Label { visible: !criteria.answerHasFacets; text: "Changed"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         visible: !criteria.answerHasFacets
         objectName: "modifiedFromField"
         Layout.preferredWidth: 130
@@ -270,7 +280,7 @@ GridLayout {
         onTextEdited: if (controller) controller.modifiedFrom = text
     }
     Label { visible: !criteria.answerHasFacets; text: "to"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         visible: !criteria.answerHasFacets
         objectName: "modifiedToField"
         Layout.preferredWidth: 130
@@ -282,7 +292,7 @@ GridLayout {
     Item { visible: !criteria.answerHasFacets; Layout.fillWidth: true; Layout.columnSpan: 2 }
 
     Label { text: "Path has"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         objectName: "pathField"
         Layout.columnSpan: 4
         Layout.fillWidth: true
@@ -292,6 +302,7 @@ GridLayout {
         onTextEdited: if (controller) controller.pathText = text
     }
     CheckBox {
+        verticalPadding: 4
         objectName: "excludePathToggle"
         text: "not"
         font.pixelSize: App.secondaryTextSize
@@ -300,7 +311,7 @@ GridLayout {
     }
 
     Label { text: "Skip folders"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         objectName: "excludedField"
         Layout.columnSpan: 5
         Layout.fillWidth: true
@@ -314,9 +325,11 @@ GridLayout {
     RowLayout {
         Layout.columnSpan: 5
         Layout.fillWidth: true
-        spacing: 8
+        spacing: 12
 
         Picker {
+
+            compact: true
             objectName: "kindMode"
             Layout.preferredWidth: 150
             model: ["files and folders", "files only", "folders only"]
@@ -325,6 +338,7 @@ GridLayout {
             onActivated: if (controller) controller.kindMode = currentIndex
         }
         CheckBox {
+            verticalPadding: 4
             objectName: "wholeWordToggle"
             text: "whole words"
             font.pixelSize: App.secondaryTextSize
@@ -332,6 +346,7 @@ GridLayout {
             onToggled: if (controller) controller.wholeWord = checked
         }
         CheckBox {
+            verticalPadding: 4
             objectName: "emptyOnlyToggle"
             text: "empty only"
             font.pixelSize: App.secondaryTextSize
@@ -339,6 +354,7 @@ GridLayout {
             onToggled: if (controller) controller.emptyOnly = checked
         }
         CheckBox {
+            verticalPadding: 4
             objectName: "hiddenToggle"
             text: "hidden files"
             font.pixelSize: App.secondaryTextSize
@@ -346,6 +362,7 @@ GridLayout {
             onToggled: if (controller) controller.includeHidden = checked
         }
         CheckBox {
+            verticalPadding: 4
             objectName: "thisFolderOnlyToggle"
             text: "this folder only"
             font.pixelSize: App.secondaryTextSize
@@ -356,7 +373,7 @@ GridLayout {
     }
 
     Label { visible: !criteria.answerHasFacets; text: "Size from"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         visible: !criteria.answerHasFacets
         id: minSizeField
         objectName: "minSizeField"
@@ -366,7 +383,7 @@ GridLayout {
         onTextEdited: if (controller) controller.setSizeRange(minSizeField.text, maxSizeField.text)
     }
     Label { visible: !criteria.answerHasFacets; text: "to"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    TextField {
+    FormField {
         visible: !criteria.answerHasFacets
         id: maxSizeField
         objectName: "maxSizeField"
@@ -382,6 +399,7 @@ GridLayout {
     // about a folder: searching everywhere indexed is the index by
     // definition, so there is nothing there to turn off.
     CheckBox {
+        verticalPadding: 4
         objectName: "useIndexToggle"
         Layout.columnSpan: 2
         visible: !(controller && controller.everywhere)
