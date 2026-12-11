@@ -70,17 +70,29 @@ GridLayout {
     FormField {
         objectName: "searchRootField"
         Layout.fillWidth: true
-        Layout.columnSpan: 3
+        Layout.columnSpan: 2
         visible: !(controller && controller.everywhere)
         text: controller ? controller.rootUri : ""
         selectByMouse: true
         font.pixelSize: App.secondaryTextSize
         onEditingFinished: if (controller) controller.rootUri = text
     }
+    // Beside the folder it limits, since MOLE-498: it was at the end of a row
+    // called Shape, with four switches that had nothing to do with it. Gone with
+    // the folder when the scope is everywhere indexed, which has no folder.
+    CheckBox {
+        objectName: "thisFolderOnlyToggle"
+        verticalPadding: 4
+        visible: !(controller && controller.everywhere)
+        text: "this folder only"
+        font.pixelSize: App.secondaryTextSize
+        checked: controller ? controller.maxDepth === 0 : false
+        onToggled: if (controller) controller.maxDepth = checked ? 0 : -1
+    }
     // In its place when the scope is everywhere: which of the scanned
     // volumes, and how much each holds. The retired tab's one control.
-    // Exactly one of the two is visible, which is what keeps this row at
-    // six cells however the scope is set -- a GridLayout skips an
+    // Exactly one of the two (the folder with its switch, or this) is visible,
+    // which is what keeps this row at six cells however the scope is set -- a GridLayout skips an
     // invisible item, so a row that could show neither would pull the
     // next one up into it.
     Picker {
@@ -142,17 +154,32 @@ GridLayout {
     // which one opens every file. `content:` on the line is still the criterion
     // every row must also meet. See MOLE-497 and ADR-0113.
     Item { Layout.preferredWidth: 1; Layout.preferredHeight: 1 }
-    CheckBox {
-        objectName: "searchInsideToggle"
-        verticalPadding: 4
+    RowLayout {
         Layout.columnSpan: 5
-        text: "Also look inside the files"
-        font.pixelSize: App.secondaryTextSize
-        // Plain words only: a name pattern is about the name. And not everywhere
-        // indexed, which is answered from the index and never walked.
-        enabled: controller ? controller.wordsAskEverything && !controller.everywhere : false
-        checked: controller ? controller.searchInside : false
-        onToggled: if (controller) controller.searchInside = checked
+        spacing: 12
+
+        CheckBox {
+            objectName: "searchInsideToggle"
+            verticalPadding: 4
+            text: "Also look inside the files"
+            font.pixelSize: App.secondaryTextSize
+            // Plain words only: a name pattern is about the name. And not
+            // everywhere indexed, which is answered from the index and never
+            // walked.
+            enabled: controller ? controller.wordsAskEverything && !controller.everywhere : false
+            checked: controller ? controller.searchInside : false
+            onToggled: if (controller) controller.searchInside = checked
+        }
+        // With the words it changes, since MOLE-498. Whole words make the words
+        // a name, which is why the switch beside it greys when this is on.
+        CheckBox {
+            objectName: "wholeWordToggle"
+            verticalPadding: 4
+            text: "whole words"
+            font.pixelSize: App.secondaryTextSize
+            checked: controller ? controller.wholeWord : false
+            onToggled: if (controller) controller.wholeWord = checked
+        }
     }
 
     Label {
@@ -180,7 +207,9 @@ GridLayout {
 
     // Always visible, greyed when the scope has nothing recorded. A
     // missing field is a capability nobody ever discovers.
-    Label { text: "It says"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    // "File details" since MOLE-498, the name the chips over the results give the
+    // same thing. It was "It says", which nobody could guess.
+    Label { text: "File details"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     ColumnLayout {
         objectName: "factCriteria"
         Layout.columnSpan: 5
@@ -311,14 +340,16 @@ GridLayout {
         onTextEdited: if (controller) controller.excluded = text
     }
 
-    Label { text: "Shape"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    // What kind of entry to list. This row was "Shape" and held five switches
+    // with nothing in common; whole words went to the words and this folder only
+    // to the folder, and what is left is what is shown. See MOLE-498.
+    Label { text: "Show"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
     RowLayout {
         Layout.columnSpan: 5
         Layout.fillWidth: true
         spacing: 12
 
         Picker {
-
             compact: true
             objectName: "kindMode"
             Layout.preferredWidth: 150
@@ -326,14 +357,6 @@ GridLayout {
             currentIndex: controller ? controller.kindMode : 0
             font.pixelSize: App.secondaryTextSize
             onActivated: if (controller) controller.kindMode = currentIndex
-        }
-        CheckBox {
-            verticalPadding: 4
-            objectName: "wholeWordToggle"
-            text: "whole words"
-            font.pixelSize: App.secondaryTextSize
-            checked: controller ? controller.wholeWord : false
-            onToggled: if (controller) controller.wholeWord = checked
         }
         CheckBox {
             verticalPadding: 4
@@ -350,14 +373,6 @@ GridLayout {
             font.pixelSize: App.secondaryTextSize
             checked: controller ? controller.includeHidden : true
             onToggled: if (controller) controller.includeHidden = checked
-        }
-        CheckBox {
-            verticalPadding: 4
-            objectName: "thisFolderOnlyToggle"
-            text: "this folder only"
-            font.pixelSize: App.secondaryTextSize
-            checked: controller ? controller.maxDepth === 0 : false
-            onToggled: if (controller) controller.maxDepth = checked ? 0 : -1
         }
         Item { Layout.fillWidth: true }
     }

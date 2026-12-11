@@ -160,7 +160,7 @@ void TestSearchForm::everyCriterionIsReachable()
     QQuickItem* toggle = shown(QStringLiteral("advancedToggle"));
     QVERIFY(toggle);
     QVERIFY(m_harness->clickOn(toggle));
-    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("thisFolderOnlyToggle")) != nullptr; }));
+    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("searchQueryField")) != nullptr; }));
     m_harness->settle(4);
 
     QQuickItem* grid = shown(QStringLiteral("advancedCriteria"));
@@ -193,7 +193,7 @@ void TestSearchForm::everyCriterionIsReachable()
         QVERIFY(flickable->setProperty("contentY", content - area->height()));
         m_harness->settle(4);
 
-        QQuickItem* last = shown(QStringLiteral("thisFolderOnlyToggle"));
+        QQuickItem* last = shown(QStringLiteral("hiddenToggle"));
         QVERIFY(last);
         const auto [lastTop, lastBottom] = band(last);
         QVERIFY2(lastTop >= areaTop && lastBottom <= areaBottom + 1,
@@ -318,7 +318,7 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
         QQuickItem* toggle = shown(QStringLiteral("advancedToggle"));
         QVERIFY(toggle);
         QVERIFY(m_harness->clickOn(toggle));
-        QVERIFY(m_harness->until([this] { return shown(QStringLiteral("thisFolderOnlyToggle")) != nullptr; }));
+        QVERIFY(m_harness->until([this] { return shown(QStringLiteral("searchQueryField")) != nullptr; }));
     }
     m_harness->settle(4);
 
@@ -337,7 +337,10 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
         pairs.append({ QStringLiteral("Extension"), QStringLiteral("extensionField") });
         pairs.append({ QStringLiteral("Path has"), QStringLiteral("pathField") });
         pairs.append({ QStringLiteral("Skip folders"), QStringLiteral("excludedField") });
-        pairs.append({ QStringLiteral("Shape"), QStringLiteral("kindMode") });
+        // "Show" and "File details" since MOLE-498: the row called Shape held five
+        // unrelated switches, and It says was File details everywhere else.
+        pairs.append({ QStringLiteral("Show"), QStringLiteral("kindMode") });
+        pairs.append({ QStringLiteral("File details"), QStringLiteral("factCriteria") });
     }
 
     QStringList apart;
@@ -392,6 +395,25 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
                 qPrintable(QStringLiteral("%1 is still in More").arg(QString::fromLatin1(gone))));
         }
     }
+
+    // And a switch sits with the thing it changes: whole words with the words, this
+    // folder only with where the search is aimed. See MOLE-498.
+    const auto sameRow = [this](const char* one, const char* other) {
+        QQuickItem* a = shown(QString::fromLatin1(one));
+        QQuickItem* b = shown(QString::fromLatin1(other));
+        if (!a || !b)
+            return false;
+        const auto [aTop, aBottom] = band(a);
+        const auto [bTop, bBottom] = band(b);
+        return aTop < bBottom && aBottom > bTop;
+    };
+    QVERIFY2(sameRow("wholeWordToggle", "searchInsideToggle"), "whole words is not with the words");
+    if (!everywhere)
+        QVERIFY2(
+            sameRow("thisFolderOnlyToggle", "searchRootField"), "this folder only is not with the folder");
+    QVERIFY2(
+        labelsSaying(QStringLiteral("Shape")).isEmpty() && labelsSaying(QStringLiteral("It says")).isEmpty(),
+        "a row still has its old name");
 
     QVERIFY2(apart.isEmpty(),
         qPrintable(QStringLiteral("%1 of %2 labels are on a different row from their field:\n  %3")
@@ -608,7 +630,7 @@ void TestSearchForm::theResultsKeepTheirRoomWithMoreOpen()
     QVERIFY(flickable);
     QVERIFY(flickable->setProperty("contentY", content - area->height()));
     m_harness->settle(4);
-    QQuickItem* last = shown(QStringLiteral("thisFolderOnlyToggle"));
+    QQuickItem* last = shown(QStringLiteral("hiddenToggle"));
     QVERIFY(last);
     const auto [areaTop, areaBottom] = band(area);
     const auto [lastTop, lastBottom] = band(last);

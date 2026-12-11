@@ -99,8 +99,11 @@ is the control that matters, and why every index says its own age in the *Indexe
   remember the folder and not the file. *not* inverts it, as it does for the name.
 - **Skip folders**: `node_modules, .git, build`. It stops the walk descending rather than
   filtering what came back, which is the whole difference on a disk with source code on it.
-- **Shape**: files, folders, or both; empty files; hidden files; and *this folder only*.
-- **It says**, for what the files state about themselves — a camera, an author, a duration.
+- **Show**: files, folders, or both; empty files only; hidden files.
+- **This folder only**, beside the folder at the top, stops the search going into folders
+  inside it.
+- **File details**, for what the files state about themselves — a camera, an author, a
+  duration. The chip over the results with the same name counts the rows found that way.
   See *Metadata* below.
 
 Everything is *and*. A criterion the index cannot answer is checked afterwards rather than
