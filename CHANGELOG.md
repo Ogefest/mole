@@ -65,6 +65,8 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+## 0.1.7 — released 2026-12-11
+
 2026-12-11 #MOLE-503 0.1.6 was tagged and never published, because it did not build on Qt 6.4; everything listed under it ships in this release
 
 ## 0.1.6 — released 2026-12-11
