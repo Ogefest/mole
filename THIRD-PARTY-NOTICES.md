@@ -55,8 +55,18 @@ options that were weighed and which one was taken.
 
 ## Additionally present in `make bundle` output
 
-The self-contained bundle copies whatever the build machine's Qt depends on.
-On a typical Linux system that is roughly 120 shared libraries, including:
+The self-contained artefacts, the tarball and the AppImage, carry the Qt modules
+Mole uses, the QML modules its interface imports, and whatever those and Mole's own
+dependencies need on the machine the artefact is built on. That comes to between
+160 and 210 shared libraries. **Every one of them is listed, with the licence it
+is taken under, in
+[`scripts/bundled-licences.txt`](scripts/bundled-licences.txt)**, and
+`scripts/licence-check.sh` refuses an artefact carrying a library that is not in
+that file or whose licence an Apache-2.0 application cannot carry. See
+[ADR-0114](docs/adr/0114-a-bundle-carries-what-mole-uses-and-every-library-has-a-licence-on-record.md).
+They are not carried: the ffmpeg libraries and their codecs, left to the host's
+own ffmpeg (MOLE-322); libsmbclient (ADR-0094); and the parts of Qt that are not
+LGPL, such as Qt Quick 3D and Qt Quick Timeline. The main groups:
 
 | Component | Licence | Text |
 |---|---|---|

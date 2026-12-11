@@ -1,0 +1,279 @@
+# What every library a self-contained artefact carries is licensed under.
+#
+# scripts/licence-check.sh reads this for the tarball and the AppImage: every
+# shared object under the artefact's usr/ has to match a line here, and the licence
+# on that line has to be one the script's LICENCES_ABSORBED says an Apache-2.0
+# application can carry. A library with no line fails the check, which is the
+# point -- a library is looked up on the day it first appears in a bundle, not
+# after somebody notices it in a published one. See MOLE-322, which is what went
+# out before anything asked.
+#
+# One line per library or group:
+#
+#   <path glob, from the artefact root>   <SPDX identifier it is taken under>   # what it is
+#
+# `*` stays inside one directory, so usr/qml/QtQuick/* is the QtQuick module's own
+# files and not QtQuick/Timeline's, which is another module under another licence.
+# A library offered under a choice of licences is listed under the one this project
+# takes it under, and the comment says what the choice was.
+#
+# Qt's modules are listed one by one rather than as libQt6*, because Qt is not one
+# licence: Qt Quick 3D, Qt Quick Timeline, the Shader Tools, Qt Charts and others
+# are GPL-3.0 or commercial, never LGPL, and a glob would let them through.
+
+# ------------------------------------------------------------------- Qt, LGPL-3.0
+#
+# The modules Mole links and the QML modules its .qml files import, with what those
+# pull in. scripts/make-bundle.sh copies only those; anything else of Qt's that
+# turns up here is something to look up rather than to add on sight.
+
+usr/lib/libQt6Concurrent.so*                     LGPL-3.0-only
+usr/lib/libQt6Core.so*                           LGPL-3.0-only
+usr/lib/libQt6DBus.so*                           LGPL-3.0-only
+usr/lib/libQt6EglFSDeviceIntegration.so*         LGPL-3.0-only
+usr/lib/libQt6EglFsKmsSupport.so*                LGPL-3.0-only
+usr/lib/libQt6EglFsKmsGbmSupport.so*             LGPL-3.0-only
+usr/lib/libQt6Gui.so*                            LGPL-3.0-only
+usr/lib/libQt6Multimedia.so*                     LGPL-3.0-only
+usr/lib/libQt6MultimediaQuick.so*                LGPL-3.0-only
+usr/lib/libQt6Network.so*                        LGPL-3.0-only
+usr/lib/libQt6OpenGL.so*                         LGPL-3.0-only
+usr/lib/libQt6Pdf.so*                            LGPL-3.0-only
+usr/lib/libQt6Qml.so*                            LGPL-3.0-only
+usr/lib/libQt6QmlMeta.so*                        LGPL-3.0-only
+usr/lib/libQt6QmlModels.so*                      LGPL-3.0-only
+usr/lib/libQt6QmlWorkerScript.so*                LGPL-3.0-only
+usr/lib/libQt6Quick.so*                          LGPL-3.0-only
+usr/lib/libQt6QuickControls2.so*                 LGPL-3.0-only
+usr/lib/libQt6QuickControls2Basic.so*            LGPL-3.0-only
+usr/lib/libQt6QuickControls2BasicStyleImpl.so*   LGPL-3.0-only
+usr/lib/libQt6QuickControls2Impl.so*             LGPL-3.0-only
+usr/lib/libQt6QuickControls2Material.so*         LGPL-3.0-only
+usr/lib/libQt6QuickControls2MaterialStyleImpl.so* LGPL-3.0-only
+usr/lib/libQt6QuickLayouts.so*                   LGPL-3.0-only
+usr/lib/libQt6QuickShapes.so*                    LGPL-3.0-only
+usr/lib/libQt6QuickTemplates2.so*                LGPL-3.0-only
+usr/lib/libQt6Sql.so*                            LGPL-3.0-only
+usr/lib/libQt6Svg.so*                            LGPL-3.0-only
+usr/lib/libQt6WaylandClient.so*                  LGPL-3.0-only
+usr/lib/libQt6WaylandEglClientHwIntegration.so*  LGPL-3.0-only
+usr/lib/libQt6WlShellIntegration.so*             LGPL-3.0-only
+usr/lib/libQt6XcbQpa.so*                         LGPL-3.0-only
+
+# Qt's plugins, by the groups make-bundle.sh copies. The Wayland groups are Qt
+# Wayland's client side, which is LGPL; its compositor side is GPL-3.0 and is in a
+# group the bundle does not copy.
+usr/plugins/iconengines/*.so                     LGPL-3.0-only
+usr/plugins/imageformats/*.so                    LGPL-3.0-only
+usr/plugins/multimedia/*.so                      LGPL-3.0-only
+usr/plugins/platforms/*.so                       LGPL-3.0-only
+usr/plugins/platformthemes/*.so                  LGPL-3.0-only
+usr/plugins/sqldrivers/libqsqlite.so             LGPL-3.0-only
+usr/plugins/wayland-decoration-client/*.so       LGPL-3.0-only
+usr/plugins/wayland-graphics-integration-client/*.so LGPL-3.0-only
+usr/plugins/wayland-shell-integration/*.so       LGPL-3.0-only
+usr/plugins/xcbglintegrations/*.so               LGPL-3.0-only
+
+# The QML modules, one directory each.
+usr/qml/QML/*.so                                 LGPL-3.0-only
+usr/qml/QtMultimedia/*.so                        LGPL-3.0-only
+usr/qml/QtQml/*.so                               LGPL-3.0-only
+usr/qml/QtQml/Models/*.so                        LGPL-3.0-only
+usr/qml/QtQml/WorkerScript/*.so                  LGPL-3.0-only
+usr/qml/QtQuick/*.so                             LGPL-3.0-only
+usr/qml/QtQuick/Controls/*.so                    LGPL-3.0-only
+usr/qml/QtQuick/Controls/Basic/*.so              LGPL-3.0-only
+usr/qml/QtQuick/Controls/Basic/impl/*.so         LGPL-3.0-only
+usr/qml/QtQuick/Controls/impl/*.so               LGPL-3.0-only
+usr/qml/QtQuick/Controls/Material/*.so           LGPL-3.0-only
+usr/qml/QtQuick/Controls/Material/impl/*.so      LGPL-3.0-only
+usr/qml/QtQuick/Layouts/*.so                     LGPL-3.0-only
+usr/qml/QtQuick/Shapes/*.so                      LGPL-3.0-only
+usr/qml/QtQuick/Templates/*.so                   LGPL-3.0-only
+usr/qml/QtQuick/Window/*.so                      LGPL-3.0-only
+
+# ------------------------------------------------------------- everything else
+#
+# What Mole links directly (THIRD-PARTY-NOTICES.md has a row for each), and what Qt
+# and those libraries need in turn on the machines the artefacts are built on:
+# Ubuntu 24.04 for the tarball, AlmaLinux 9 for the AppImage, and a developer's
+# Debian for `make bundle`.
+
+usr/lib/libacl.so*                 LGPL-2.1-or-later
+usr/lib/libapparmor.so*            LGPL-2.1-only
+usr/lib/libarchive.so*             BSD-2-Clause
+usr/lib/libarrow.so*               Apache-2.0
+usr/lib/libasyncns.so*             LGPL-2.1-or-later
+usr/lib/libatk-1.0.so*             LGPL-2.0-or-later
+usr/lib/libatk-bridge-2.0.so*      LGPL-2.1-or-later
+usr/lib/libatomic.so*              GPL-3.0-or-later-WITH-GCC-exception-3.1
+usr/lib/libatspi.so*               LGPL-2.1-or-later
+usr/lib/libattr.so*                LGPL-2.1-or-later
+usr/lib/libb2.so*                  CC0-1.0
+usr/lib/libblkid.so*               LGPL-2.1-or-later
+usr/lib/libbrotlicommon.so*        MIT
+usr/lib/libbrotlidec.so*           MIT
+usr/lib/libbrotlienc.so*           MIT
+usr/lib/libbsd.so*                 BSD-3-Clause
+usr/lib/libbz2.so*                 bzip2-1.0.6
+usr/lib/libcairo.so*               LGPL-2.1-only          # or MPL-1.1
+usr/lib/libcairo-gobject.so*       LGPL-2.1-only          # or MPL-1.1
+usr/lib/libcap.so*                 BSD-3-Clause           # or GPL-2.0-only
+usr/lib/libcloudproviders.so*      LGPL-3.0-or-later
+usr/lib/libcom_err.so*             MIT
+usr/lib/libcrypt.so*               LGPL-2.1-or-later      # libxcrypt
+usr/lib/libcrypto.so*              Apache-2.0             # OpenSSL 3
+usr/lib/libcurl.so*                curl
+usr/lib/libcurl-gnutls.so*         curl
+usr/lib/libdatrie.so*              LGPL-2.1-or-later
+usr/lib/libdbus-1.so*              AFL-2.1                # or GPL-2.0-or-later
+usr/lib/libdouble-conversion.so*   BSD-3-Clause
+usr/lib/libduktape.so*             MIT
+usr/lib/libepoxy.so*               MIT
+usr/lib/libevdev.so*               MIT
+usr/lib/libevent-*.so*             BSD-3-Clause
+usr/lib/libexpat.so*               MIT
+usr/lib/libffi.so*                 MIT
+usr/lib/libFLAC.so*                BSD-3-Clause
+usr/lib/libfontconfig.so*          HPND
+usr/lib/libfreetype.so*            FTL                    # or GPL-2.0-or-later
+usr/lib/libfribidi.so*             LGPL-2.1-or-later
+usr/lib/libgcrypt.so*              LGPL-2.1-or-later
+usr/lib/libgdk-3.so*               LGPL-2.1-or-later
+usr/lib/libgdk_pixbuf-2.0.so*      LGPL-2.1-or-later
+usr/lib/libgio-2.0.so*             LGPL-2.1-or-later
+usr/lib/libgit2.so*                GPL-2.0-only-WITH-linking-exception
+usr/lib/libglib-2.0.so*            LGPL-2.1-or-later
+usr/lib/libgmodule-2.0.so*         LGPL-2.1-or-later
+usr/lib/libgmp.so*                 LGPL-3.0-or-later      # or GPL-2.0-or-later
+usr/lib/libgnutls.so*              LGPL-2.1-or-later
+usr/lib/libgobject-2.0.so*         LGPL-2.1-or-later
+usr/lib/libgomp.so*                GPL-3.0-or-later-WITH-GCC-exception-3.1
+usr/lib/libgpg-error.so*           LGPL-2.1-or-later
+usr/lib/libgraphite2.so*           LGPL-2.1-or-later      # or MPL-2.0 or GPL-2.0-or-later
+usr/lib/libgsm.so*                 TU-Berlin-1.0
+usr/lib/libgssapi_krb5.so*         MIT
+usr/lib/libgtk-3.so*               LGPL-2.1-or-later
+usr/lib/libgudev-1.0.so*           LGPL-2.1-or-later
+usr/lib/libharfbuzz.so*            MIT
+usr/lib/libhogweed.so*             LGPL-3.0-or-later      # or GPL-2.0-or-later
+usr/lib/libhttp_parser.so*         MIT
+usr/lib/libICE.so*                 X11
+usr/lib/libicudata.so*             ICU
+usr/lib/libicui18n.so*             ICU
+usr/lib/libicuuc.so*               ICU
+usr/lib/libidn2.so*                LGPL-3.0-or-later      # or GPL-2.0-or-later
+usr/lib/libinput.so*               MIT
+usr/lib/libjpeg.so*                IJG                    # libjpeg-turbo, with BSD-3-Clause and Zlib parts
+usr/lib/libk5crypto.so*            MIT
+usr/lib/libkeyutils.so*            LGPL-2.1-or-later
+usr/lib/libkrb5.so*                MIT
+usr/lib/libkrb5support.so*         MIT
+usr/lib/liblber.so*                OLDAP-2.8
+usr/lib/libldap.so*                OLDAP-2.8
+usr/lib/libllhttp.so*              MIT
+usr/lib/libltdl.so*                LGPL-2.1-or-later
+usr/lib/liblz4.so*                 BSD-2-Clause
+usr/lib/liblzma.so*                0BSD
+usr/lib/libmbedcrypto.so*          Apache-2.0             # or GPL-2.0-or-later
+usr/lib/libmbedtls.so*             Apache-2.0             # or GPL-2.0-or-later
+usr/lib/libmbedx509.so*            Apache-2.0             # or GPL-2.0-or-later
+usr/lib/libmd.so*                  BSD-3-Clause
+usr/lib/libmd4c.so*                MIT
+usr/lib/libmount.so*               LGPL-2.1-or-later
+usr/lib/libmp3lame.so*             LGPL-2.0-or-later
+usr/lib/libmpg123.so*              LGPL-2.1-only
+usr/lib/libmtdev.so*               MIT
+usr/lib/libnettle.so*              LGPL-3.0-or-later      # or GPL-2.0-or-later
+usr/lib/libnfs.so*                 LGPL-2.1-or-later
+usr/lib/libnghttp2.so*             MIT
+usr/lib/libnghttp3.so*             MIT
+usr/lib/libngtcp2.so*              MIT
+usr/lib/libngtcp2_crypto_*.so*     MIT
+usr/lib/libogg.so*                 BSD-3-Clause
+usr/lib/libopenjp2.so*             BSD-2-Clause
+usr/lib/libopus.so*                BSD-3-Clause
+usr/lib/libp11-kit.so*             BSD-3-Clause
+usr/lib/libpango-1.0.so*           LGPL-2.1-or-later
+usr/lib/libpangocairo-1.0.so*      LGPL-2.1-or-later
+usr/lib/libpangoft2-1.0.so*        LGPL-2.1-or-later
+usr/lib/libparquet.so*             Apache-2.0
+usr/lib/libpcre.so*                BSD-3-Clause
+usr/lib/libpcre2-*.so*             BSD-3-Clause
+usr/lib/libpixman-1.so*            MIT
+usr/lib/libpng16.so*               libpng-2.0
+usr/lib/libprotobuf.so*            BSD-3-Clause
+usr/lib/libproxy.so*               LGPL-2.1-or-later
+usr/lib/libpsl.so*                 MIT
+usr/lib/libpulse.so*               LGPL-2.1-or-later
+usr/lib/libpulsecommon-*.so*       LGPL-2.1-or-later
+usr/lib/libpxbackend-1.0.so*       LGPL-2.1-or-later
+usr/lib/libqpdf.so*                Apache-2.0
+usr/lib/librtmp.so*                LGPL-2.1-or-later
+usr/lib/libsasl2.so*               BSD-Attribution-HPND-disclaimer
+usr/lib/libSDL2-2.0.so*            Zlib
+usr/lib/libselinux.so*             Public-Domain
+usr/lib/libSM.so*                  X11
+usr/lib/libsnappy.so*              BSD-3-Clause
+usr/lib/libsndfile.so*             LGPL-2.1-or-later
+usr/lib/libsqlite3.so*             blessing
+usr/lib/libssh.so*                 LGPL-2.1-or-later
+usr/lib/libssh2.so*                BSD-3-Clause
+usr/lib/libssl.so*                 Apache-2.0             # OpenSSL 3
+usr/lib/libsystemd.so*             LGPL-2.1-or-later
+usr/lib/libtasn1.so*               LGPL-2.1-or-later
+usr/lib/libthai.so*                LGPL-2.1-or-later
+usr/lib/libthrift-*.so*            Apache-2.0
+usr/lib/libts.so*                  LGPL-2.1-only
+usr/lib/libudev.so*                LGPL-2.1-or-later
+usr/lib/libunistring.so*           LGPL-3.0-or-later      # or GPL-2.0-or-later
+usr/lib/liburiparser.so*           BSD-3-Clause
+usr/lib/libuuid.so*                BSD-3-Clause
+usr/lib/libva.so*                  MIT
+usr/lib/libva-*.so*                MIT
+usr/lib/libvorbis.so*              BSD-3-Clause
+usr/lib/libvorbisenc.so*           BSD-3-Clause
+usr/lib/libvterm.so*               MIT
+usr/lib/libwacom.so*               HPND
+usr/lib/libX*.so*                  X11
+usr/lib/libxcb-*.so*               X11
+usr/lib/libxkbcommon.so*           MIT
+usr/lib/libxkbcommon-x11.so*       MIT
+usr/lib/libxml2.so*                MIT
+usr/lib/libxxhash.so*              BSD-2-Clause
+usr/lib/libz.so*                   Zlib
+usr/lib/libzstd.so*                BSD-3-Clause           # or GPL-2.0-only
+
+# Beside Mole's own modules rather than in usr/lib, because only the vision module
+# loads it. Fetched by `make onnxruntime` from Microsoft's release.
+usr/lib*/mole/modules/libonnxruntime.so*  MIT
+
+# ------------------------------------------------------------------ refused
+#
+# Libraries that have been in a bundle, or would be without a rule against them, and
+# that it may not carry. Listed so the check names the licence rather than only
+# saying it has never heard of them; the licence is not in LICENCES_ABSORBED, so a
+# line here is a refusal and not a permission.
+#
+# The distribution's video codecs, which v0.1.0 went out carrying, and which
+# make-bundle.sh now leaves to the host with the rest of the ffmpeg stack. See
+# MOLE-322.
+usr/lib/libx264.so*                GPL-2.0-or-later
+usr/lib/libx265.so*                GPL-2.0-or-later
+usr/lib/libxvidcore.so*            GPL-2.0-or-later
+usr/lib/libzvbi.so*                GPL-2.0-or-later
+usr/lib/libfdk-aac.so*             FDK-AAC                # not free software at all
+# Windows shares, which a self-contained artefact is built without. See ADR-0094.
+usr/lib/libsmbclient.so*           GPL-3.0-or-later
+# The parts of Qt offered under the GPL or a commercial licence, never the LGPL.
+# make-bundle.sh copies only the QML modules Mole imports, which is what keeps
+# these out; the AppImage carried every one of them until it did.
+usr/lib/libQt6Quick3D*.so*         GPL-3.0-only
+usr/lib/libQt6QuickTimeline*.so*   GPL-3.0-only
+usr/lib/libQt6ShaderTools.so*      GPL-3.0-only
+usr/lib/libQt6WaylandCompositor*.so* GPL-3.0-only
+usr/lib/libQt6Charts*.so*          GPL-3.0-only
+usr/lib/libQt6Graphs*.so*          GPL-3.0-only
+usr/lib/libQt6DataVisualization*.so* GPL-3.0-only
+usr/lib/libQt6VirtualKeyboard*.so* GPL-3.0-only
+usr/lib/libQt6Lottie*.so*          GPL-3.0-only

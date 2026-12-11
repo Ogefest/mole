@@ -16,6 +16,7 @@ Verified against the current build:
 | A Qt module nobody has checked cannot slip in | **OK** | the check reads every `find_package(Qt6 … COMPONENTS …)` line and refuses anything not on an allowlist, so adding a module means looking its licence up |
 | Qt is unmodified | **OK** | no Qt source is vendored; the system Qt is used as installed |
 | The user can replace Qt with their own build | **OK** | see *Relinking* below |
+| Every library a bundle carries has a licence an Apache-2.0 artefact can carry | **OK** | every shared object in the tarball or the AppImage has to match a line in `scripts/bundled-licences.txt`, under a licence on the check's list of ones it can carry; an unknown library or a GPL one fails. See [ADR-0114](adr/0114-a-bundle-carries-what-mole-uses-and-every-library-has-a-licence-on-record.md) and MOLE-322 |
 | Every linked library has a row in the notices | **OK** | the check reads every `find_package` and `pkg_check_modules` name and refuses one the notices do not mention |
 | Every licence text the notices name is shipped | **OK** | the required list is derived from `THIRD-PARTY-NOTICES.md` rather than written down twice |
 | Qt use is stated prominently | **OK** | `NOTICE`, the README, and Help → About in the app |

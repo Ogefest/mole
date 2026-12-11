@@ -244,6 +244,111 @@ check_replaceable() {
     fi
 }
 
+# 6. Every library a bundle carries, and what it is licensed under.
+#
+#    The questions above were all about Qt, and a bundle carries two hundred
+#    libraries that are not Qt. Nothing asked about those, so v0.1.0 went out with
+#    libx264 and libx265 inside it -- GPL-2.0-or-later, in an Apache-2.0 artefact --
+#    and this script said "Compliant." It was answering its own question correctly;
+#    the question was too small. See MOLE-322.
+#
+#    So every shared object under the artefact's usr/ has to be in
+#    scripts/bundled-licences.txt, which says what it is licensed under, and that
+#    licence has to be one an Apache-2.0 application can carry. **An allowlist, for
+#    the reason the Qt module list is one**: a library nobody has looked up fails
+#    here, on the day it first appears, rather than going out because nobody had
+#    thought to forbid it. Mole's own plugins and modules are Mole's, and are not
+#    asked.
+#
+#    A .deb or an .rpm carries no libraries of its own -- the distribution supplies
+#    them and has met their terms -- and is named as not asked.
+readonly LICENCE_TABLE="$SOURCE/scripts/bundled-licences.txt"
+
+# The licences an Apache-2.0 artefact can carry a library under: permissive ones,
+# the LGPL (dynamically linked and replaceable, which is what check 5 holds Qt to
+# and what the launcher's LD_LIBRARY_PATH gives every library here), and the two
+# GPL variants whose exception is exactly for this. A dual-licensed library is in
+# the table under the licence it is taken under.
+readonly LICENCES_ABSORBED=(
+    MIT X11 ISC BSD-2-Clause BSD-3-Clause BSD-4-Clause-UC 0BSD Zlib Apache-2.0
+    bzip2-1.0.6 libpng-2.0 IJG FTL Unicode-3.0 curl OLDAP-2.8 PostgreSQL
+    Public-Domain blessing HPND MPL-2.0 AFL-2.1 BSL-1.0 CC0-1.0 ICU TU-Berlin-1.0
+    BSD-Attribution-HPND-disclaimer
+    LGPL-2.0-or-later LGPL-2.1-only LGPL-2.1-or-later LGPL-3.0-only LGPL-3.0-or-later
+    GPL-2.0-only-WITH-linking-exception GPL-3.0-or-later-WITH-GCC-exception-3.1
+)
+
+# A glob in the table, as a regular expression over the path: `*` stays inside
+# one directory, so usr/qml/QtQuick/* does not reach into QtQuick/Timeline -- which
+# is a different module, under a different licence.
+glob_to_regex() {
+    local glob="$1"
+    glob="${glob//./\\.}"
+    glob="${glob//\*/[^/]*}"
+    printf '^%s$' "$glob"
+}
+
+check_bundled_libraries() {
+    local root="$1"
+    if [[ ! -e "$root/usr/lib/libQt6Core.so.6" ]]; then
+        note "no bundled libraries under $root/usr/lib, so there are none to ask about"
+        return
+    fi
+    if [[ ! -f "$LICENCE_TABLE" ]]; then
+        bad "no $LICENCE_TABLE, so what the bundled libraries are licensed under is unanswered"
+        return
+    fi
+
+    local -a globs=() licences=()
+    local glob licence rest
+    while read -r glob licence rest; do
+        [[ -z "$glob" || "$glob" == \#* ]] && continue
+        globs+=("$(glob_to_regex "$glob")")
+        licences+=("$licence")
+    done <"$LICENCE_TABLE"
+
+    local path relative i matched count=0 unknown=() refused=()
+    while IFS= read -r -d '' path; do
+        relative="${path#"$root"/}"
+        # Mole's own plugins and modules. By name rather than by directory: the
+        # directory they are installed to also holds ONNX Runtime, which is not
+        # Mole's and is asked about like anything else.
+        case "${relative##*/}" in
+            mole-*.so | libmole_*.so) continue ;;
+        esac
+        count=$((count + 1))
+        matched=""
+        for i in "${!globs[@]}"; do
+            if [[ "$relative" =~ ${globs[$i]} ]]; then
+                matched="${licences[$i]}"
+                break
+            fi
+        done
+        if [[ -z "$matched" ]]; then
+            unknown+=("$relative")
+            continue
+        fi
+        local absorbed=0
+        for licence in "${LICENCES_ABSORBED[@]}"; do
+            [[ "$matched" == "$licence" ]] && absorbed=1 && break
+        done
+        ((absorbed)) || refused+=("$relative ($matched)")
+    done < <(find "$root/usr" \( -name '*.so' -o -name '*.so.*' \) \( -type f -o -type l \) -print0 2>/dev/null \
+                 | sort -z)
+
+    if ((${#unknown[@]} == 0 && ${#refused[@]} == 0)); then
+        ok "all $count bundled libraries are in scripts/bundled-licences.txt, under licences Apache-2.0 can carry"
+        return
+    fi
+    local entry
+    for entry in "${unknown[@]}"; do
+        bad "bundled but not in scripts/bundled-licences.txt: $entry -- look up its licence and add it"
+    done
+    for entry in "${refused[@]}"; do
+        bad "bundled under a licence an Apache-2.0 artefact cannot carry: $entry"
+    done
+}
+
 check_artefact() {
     local bin="$1" root="${2:-}"
     [[ -n "$root" ]] || root=$(root_for "$bin")
@@ -257,6 +362,7 @@ check_artefact() {
     check_source_tree
     check_paperwork "$root"
     check_replaceable "$root" "$bin"
+    check_bundled_libraries "$root"
 }
 
 # --------------------------------------------------------------- every artefact

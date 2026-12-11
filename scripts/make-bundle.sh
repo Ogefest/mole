@@ -219,9 +219,31 @@ if [[ -d "$PLUGINDIR/multimedia" ]]; then
     fi
 fi
 
+# **Of the SQL drivers, the one Mole opens.** The index is SQLite and nothing in the
+# application asks Qt for another driver. The others came along with the group: on
+# the AppImage's base that was MySQL, PostgreSQL, ODBC and Firebird, and their client
+# libraries pulled in Kerberos, LDAP and SASL behind them -- forty libraries nobody
+# loads, each one more licence to answer for. See MOLE-322.
+if [[ -d "$PLUGINDIR/sqldrivers" ]]; then
+    find "$PLUGINDIR/sqldrivers" -name '*.so' ! -name 'libqsqlite.so' -delete
+fi
+
+# **The QML modules Mole imports, and what those import -- not every module this Qt
+# has.** scripts/qml-modules.sh says which, and why: copying the whole directory put
+# Qt Quick 3D and Qt Quick Timeline, which are GPL-3.0 or commercial, into the
+# AppImage. A module is its own directory's files: QtQuick is QtQuick/*, and
+# QtQuick/Controls is a module of its own that has to be needed by itself.
 echo "  collecting QML modules"
 if [[ -d "$QT_ROOT/qml" ]]; then
-    cp -a "$QT_ROOT/qml/." "$QMLDIR/"
+    modules=$("$(dirname "${BASH_SOURCE[0]}")/qml-modules.sh" "$QT_ROOT/qml")
+    for uri in $modules; do
+        src="$QT_ROOT/qml/${uri//.//}"
+        [[ -f "$src/qmldir" ]] || continue
+        dest="$QMLDIR/${uri//.//}"
+        mkdir -p "$dest"
+        find "$src" -maxdepth 1 \( -type f -o -type l \) -exec cp -a {} "$dest/" \;
+        echo "    $uri"
+    done
 fi
 
 echo "  resolving shared libraries"

@@ -252,4 +252,59 @@ else
     done < <(find dist/usr/bin -type f 2>/dev/null)
 fi
 
+begin "the bundle copies the QML modules Mole needs, not the whole of Qt's"
+# The whole qml directory used to be copied, so the AppImage -- built where every
+# module is installed -- carried Qt Quick 3D and Qt Quick Timeline, which Qt offers
+# under GPL-3.0 or a commercial licence and not the LGPL. See MOLE-322.
+grep -q 'cp -a "$QT_ROOT/qml/\."' "$BUNDLE" \
+    && fail "the bundler copies the whole of Qt's qml directory again"
+grep -q 'qml-modules.sh' "$BUNDLE" \
+    || fail "the bundler does not ask scripts/qml-modules.sh which modules to copy"
+
+begin "which QML modules are needed is followed through qmldir and the modules' own files"
+# A Qt qml directory and a source tree, both made up, holding each way a module
+# can be reached and each way one must not be.
+QML="$SHELLTEST_TMP/qt-qml"
+TREE="$SHELLTEST_TMP/qml-source"
+mkdir -p "$TREE/src" "$QML/QtQuick/Controls/Fusion" "$QML/QtQuick/Templates" \
+    "$QML/QtQuick/Timeline" "$QML/QtQuick3D" "$QML/QtQml/WorkerScript" "$QML/QtQml/Nothing"
+printf 'import QtQuick\nimport QtQuick.Controls\nimport Mole.Own\n' > "$TREE/src/Main.qml"
+# Reached through a qmldir import.
+printf 'module QtQuick\nimport QtQml auto\n' > "$QML/QtQuick/qmldir"
+# A module with no qmldir of its own stands for those beneath it -- QtQml on Qt
+# 6.4, without whose WorkerScript Main.qml does not load. A directory beneath it
+# with no qmldir is not a module.
+printf 'module QtQml.WorkerScript\n' > "$QML/QtQml/WorkerScript/qmldir"
+# `depends` is followed, `optional import` is not: those are the other styles.
+printf 'module QtQuick.Controls\ndepends QtQuick\noptional import QtQuick.Controls.Fusion auto\n' \
+    > "$QML/QtQuick/Controls/qmldir"
+printf 'module QtQuick.Controls.Fusion\n' > "$QML/QtQuick/Controls/Fusion/qmldir"
+# Reached through an import in one of the module's own .qml files.
+printf 'import QtQuick\nimport QtQuick.Templates as T\nT.Button {}\n' > "$QML/QtQuick/Controls/Button.qml"
+printf 'module QtQuick.Templates\n' > "$QML/QtQuick/Templates/qmldir"
+# Nobody asks for these, and they are the reason for the script.
+printf 'module QtQuick.Timeline\n' > "$QML/QtQuick/Timeline/qmldir"
+printf 'module QtQuick3D\n' > "$QML/QtQuick3D/qmldir"
+
+needed=$(bash scripts/qml-modules.sh "$QML" "$TREE" 2>&1) || fail "qml-modules.sh failed: $needed"
+expected=$(printf '%s\n' QtQml QtQml.WorkerScript QtQuick QtQuick.Controls QtQuick.Templates)
+[ "$needed" = "$expected" ] || {
+    fail "the modules needed came out wrong"
+    echo "    expected: $(tr '\n' ' ' <<<"$expected")"
+    echo "    got:      $(tr '\n' ' ' <<<"$needed")"
+}
+
+begin "a source tree with no QML imports is an error rather than an empty list"
+# An empty answer would be a bundle with no QML at all, which starts and shows
+# nothing.
+mkdir -p "$SHELLTEST_TMP/no-qml/src"
+bash scripts/qml-modules.sh "$QML" "$SHELLTEST_TMP/no-qml" >/dev/null 2>&1 \
+    && fail "qml-modules.sh answered for a tree with no imports"
+
+begin "the bundle carries the SQLite driver and no other"
+# Mole opens SQLite and nothing else. The other drivers' client libraries brought
+# Kerberos, LDAP and SASL with them.
+grep -q "! -name 'libqsqlite.so' -delete" "$BUNDLE" \
+    || fail "the bundler keeps every SQL driver Qt has"
+
 done_testing
