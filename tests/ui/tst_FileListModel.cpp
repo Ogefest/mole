@@ -318,9 +318,13 @@ void TestFileListModel::facetsNarrowByKindDateAndSizeAndCountEverything()
     // The criteria the search form used to ask before searching, asked of the
     // answer instead: at once, with no second search, and with counts that say
     // what each would leave. See MOLE-494.
+    //
+    // holiday.jpg is stamped with this moment and not a minute before it: "Today"
+    // counts from local midnight, and a minute before a run in the first minute
+    // of the day is yesterday. See MOLE-505.
     const QDateTime now = QDateTime::currentDateTime();
     FileListModel model;
-    model.setEntries({ makeEntry(QStringLiteral("holiday.jpg"), false, 3 * 1024 * 1024, now.addSecs(-60)),
+    model.setEntries({ makeEntry(QStringLiteral("holiday.jpg"), false, 3 * 1024 * 1024, now),
         makeEntry(QStringLiteral("old.jpg"), false, 200 * 1024 * 1024, now.addDays(-40)),
         makeEntry(QStringLiteral("notes.pdf"), false, 10, now.addDays(-3)),
         makeEntry(QStringLiteral("main.cpp"), false, 2000, now.addDays(-400)),
