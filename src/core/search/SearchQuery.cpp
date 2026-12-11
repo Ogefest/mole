@@ -401,14 +401,17 @@ SearchPredicate SearchPredicate::imageLike(const QString& description)
     return predicate;
 }
 
-SearchPredicate SearchPredicate::anything(const QString& text, bool caseSensitive)
+SearchPredicate SearchPredicate::anything(const QString& text, bool caseSensitive, bool alsoInside)
 {
     SearchPredicate predicate;
     predicate.field = Field::Anything;
     predicate.match = Match::Contains;
     predicate.text = text;
     predicate.caseSensitive = caseSensitive;
-    predicate.cost = PredicateCost::PushedDown;
+    predicate.flag = alsoInside;
+    // Reading a file is what it costs once it may: evaluated last, after
+    // everything cheaper has narrowed the candidates, and never pushed down.
+    predicate.cost = alsoInside ? PredicateCost::Content : PredicateCost::PushedDown;
     return predicate;
 }
 
@@ -546,7 +549,7 @@ SearchPredicate SearchPredicate::underPath(const QString& uri)
 
 bool SearchPredicate::needsFile() const
 {
-    return field == Field::TypeClass || field == Field::Content || field == Field::Metadata;
+    return field == Field::TypeClass || field == Field::Content || field == Field::Metadata || readsInside();
 }
 
 bool SearchPredicate::matches(const FileEntry& entry, const SearchIo& io, ContentMatch* whyOut) const
@@ -555,9 +558,19 @@ bool SearchPredicate::matches(const FileEntry& entry, const SearchIo& io, Conten
         switch (field) {
         case Field::Name:
             return text.isEmpty() || matchesPattern(entry.name, *this);
-        case Field::Anything:
-            // A walk has only the name to hand. See Field::Anything.
-            return text.isEmpty() || containsText(entry.name, text, caseSensitive, false);
+        case Field::Anything: {
+            // A walk has only the name to hand -- and the file, when the words
+            // may be inside it. The name first: a file it answers for is not
+            // opened. See Field::Anything.
+            if (text.isEmpty() || containsText(entry.name, text, caseSensitive, false))
+                return true;
+            if (!flag || !io)
+                return false;
+            const ContentMatch found = findInContents(entry, *this, io);
+            if (found.isValid() && whyOut)
+                *whyOut = found;
+            return found.isValid();
+        }
         case Field::Path:
             return containsText(entry.uri.toString(), text, caseSensitive, wholeWord);
         case Field::Extension:
@@ -970,6 +983,9 @@ std::optional<SearchPredicate> SearchPredicate::fromJson(const QJsonObject& json
     // its default either, because a content search that arrives claiming to be
     // pushed down is one a source will answer without ever opening a file.
     predicate.cost = costOf(predicate.field);
+    // Plain words that read the file cost what a read costs. See Field::Anything.
+    if (predicate.readsInside())
+        predicate.cost = PredicateCost::Content;
     return predicate;
 }
 

@@ -62,6 +62,7 @@ private slots:
     void theAnswerIsNarrowedByKindDateAndSize();
     void theHeaderIsOneRowUnderTheLine();
     void theFormsFieldsAreCompactAndSpacedApart();
+    void wordsHaveOneBoxAndASwitchToLookInsideFiles();
 
 private:
     LiveSearchController* openSearch();
@@ -334,7 +335,6 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
             everywhere ? QStringLiteral("searchVolume") : QStringLiteral("searchRootField") });
         pairs.append({ QStringLiteral("Words"), QStringLiteral("searchQueryField") });
         pairs.append({ QStringLiteral("Extension"), QStringLiteral("extensionField") });
-        pairs.append({ QStringLiteral("Text inside"), QStringLiteral("contentField") });
         pairs.append({ QStringLiteral("Path has"), QStringLiteral("pathField") });
         pairs.append({ QStringLiteral("Skip folders"), QStringLiteral("excludedField") });
         pairs.append({ QStringLiteral("Shape"), QStringLiteral("kindMode") });
@@ -809,6 +809,34 @@ void TestSearchForm::theFormsFieldsAreCompactAndSpacedApart()
     const qreal labelGap = words->mapToScene(QPointF(0, 0)).x()
         - wordsLabel.first()->mapToScene(QPointF(wordsLabel.first()->width(), 0)).x();
     QVERIFY2(labelGap >= 12, qPrintable(QStringLiteral("%1 px between a label and its field").arg(labelGap)));
+}
+
+void TestSearchForm::wordsHaveOneBoxAndASwitchToLookInsideFiles()
+{
+    // There were two boxes that took words, "Words" and "Text inside", and
+    // nothing on screen said which opened every file. One box and a switch now.
+    // See MOLE-497.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    m_harness->settle(4);
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("advancedToggle"))));
+    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("searchInsideToggle")) != nullptr; }));
+    QVERIFY2(
+        m_harness->items(QStringLiteral("contentField")).isEmpty(), "a second box for words is still there");
+
+    QQuickItem* inside = shown(QStringLiteral("searchInsideToggle"));
+    QVERIFY(inside->property("enabled").toBool());
+    QVERIFY(m_harness->clickOn(inside));
+    QTRY_VERIFY(search->searchInside());
+    search->setQueryText(QStringLiteral("invoice"));
+    m_harness->settle(2);
+    QVERIFY(shown(QStringLiteral("contentCost")));
+
+    // Read as a name, the words are about the name, and the switch is not offered.
+    search->setNamesOnly(true);
+    m_harness->settle(2);
+    QVERIFY(!inside->property("enabled").toBool());
+    QVERIFY(!shown(QStringLiteral("contentCost")));
 }
 
 int main(int argc, char** argv)

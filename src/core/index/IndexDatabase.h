@@ -106,6 +106,9 @@ enum MatchSource : int {
     MatchedImageText = 1 << 1,
     MatchedMetadata = 1 << 2,
     MatchedLooksLike = 1 << 3,
+    /// Inside the file, found by a walk that read it. Never from the index,
+    /// which holds no file's contents. See MOLE-497.
+    MatchedInside = 1 << 4,
 };
 
 struct IndexSearchHit

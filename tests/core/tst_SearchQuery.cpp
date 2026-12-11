@@ -36,6 +36,7 @@ private slots:
     // ---- the evaluator, which is a pure function -------------------------
     void aNameIsMatchedAsASubstring();
     void plainWordsAreAskedOfTheIndexAndAWalkReadsTheName();
+    void plainWordsCanAlsoBeLookedForInsideTheFiles();
     void aNameFoldsBeyondAscii();
     void anExtensionIsExactAndCaseless();
     void aSizeRangeIsInclusive();
@@ -1284,6 +1285,66 @@ void TestSearchQuery::plainWordsAreAskedOfTheIndexAndAWalkReadsTheName()
     const std::optional<SearchQuery> back = SearchQuery::fromJson(json);
     QVERIFY(back.has_value());
     QCOMPARE(back->predicates.first().field, SearchPredicate::Field::Anything);
+}
+
+void TestSearchQuery::plainWordsCanAlsoBeLookedForInsideTheFiles()
+{
+    // MOLE-497. One box for words and a switch, rather than a second box: with
+    // the switch on, the words match a name *or* what the file holds. A walk reads
+    // the file only for an entry whose name did not already answer, and the
+    // index cannot state it at all, so it is evaluated rather than pushed down.
+    const QByteArray letter = QByteArrayLiteral("Dear Mr Kowalski,\nthe invoice is attached.\n");
+    SearchIo io;
+    io.read = [&letter](const VfsUri&, qint64 offset, qint64 bytes) -> QByteArray {
+        return letter.mid(offset, bytes);
+    };
+    int reads = 0;
+    SearchIo counted = io;
+    counted.read = [&](const VfsUri& uri, qint64 offset, qint64 bytes) {
+        ++reads;
+        return io.read(uri, offset, bytes);
+    };
+
+    const FileEntry named = entryFor(QStringLiteral("mem:///docs/kowalski.txt"), letter.size());
+    const FileEntry holding = entryFor(QStringLiteral("mem:///docs/letter.txt"), letter.size());
+    const FileEntry neither = entryFor(QStringLiteral("mem:///docs/notes.txt"), letter.size());
+
+    SearchQuery inside;
+    inside.addIfSet(SearchPredicate::anything(QStringLiteral("kowalski"), false, true));
+    QCOMPARE(inside.predicates.size(), 1);
+    QVERIFY(planSearch(inside, SearchSource::Index).pushedDown().isEmpty());
+    const SearchPlan walk = planSearch(inside, SearchSource::Walk);
+    QVERIFY(walk.needsFile());
+    QVERIFY(walk.readsWholeFiles());
+
+    QVERIFY(walk.matches(named, counted));
+    QCOMPARE(reads, 0); // the name answered, so nothing was opened
+    ContentMatch why;
+    QVERIFY2(walk.matches(holding, counted, &why), "words inside the file were not found");
+    QVERIFY(why.isValid());
+    QCOMPARE(why.lineNumber, 1);
+
+    // The words are not inside the file the third time.
+    const QByteArray other = QByteArrayLiteral("nothing to see\n");
+    SearchIo otherIo;
+    otherIo.read = [&other](const VfsUri&, qint64 offset, qint64 bytes) -> QByteArray {
+        return other.mid(offset, bytes);
+    };
+    QVERIFY(!walk.matches(neither, otherIo));
+
+    // Off, the same file is found by nothing: a name is all plain words read on a
+    // walk, and no file is opened.
+    SearchQuery names;
+    names.addIfSet(SearchPredicate::anything(QStringLiteral("kowalski")));
+    const SearchPlan namesOnly = planSearch(names, SearchSource::Walk);
+    QVERIFY(!namesOnly.needsFile());
+    QVERIFY(!namesOnly.matches(holding, io));
+
+    // And it is written down and read back as what it is, cost included.
+    const std::optional<SearchQuery> back = SearchQuery::fromJson(inside.toJson());
+    QVERIFY(back.has_value());
+    QVERIFY(back->predicates.first().flag);
+    QVERIFY(planSearch(*back, SearchSource::Index).pushedDown().isEmpty());
 }
 
 MOLE_TEST_MAIN(TestSearchQuery)

@@ -19,8 +19,15 @@ like the words, after everything else. Each row that was not found by its name s
 it was found — *text in image*, *file details*, *looks like* — and chips above the
 results, each with a count, switch any of those groups off. You do not have to remember
 which key holds what. In a folder nobody indexed, plain words find names: nothing else can
-be answered without opening every file. `content:` — the words inside a file, read live —
-is the one thing you ask for by name, because it does open every file.
+be answered without opening every file.
+
+**To look inside the files as well**, tick *Also look inside the files* under the words in
+*More*, or add `inside:yes` to the line. The same words are then also looked for in what
+each file holds, and a row found that way says *inside the file* and shows the line. It is
+a switch rather than a second box because it is the same question asked in one more place.
+It is off by default because it opens every file the other criteria leave.
+`content:` on the line is different: it is a criterion every row must *also* meet, as in
+`invoice content:total` — named *invoice* and holding *total*.
 
 A search answers four questions, and the rest of this page is those four in order.
 **Where** to look. **What you know about the file.** **What is in it.** And **what about
@@ -76,7 +83,8 @@ is the control that matters, and why every index says its own age in the *Indexe
 - **Words**, looked for *anywhere* (the default, described above), *in names* only, or as a
   name that *matches* a shape like `report-*.pdf` or an *expression*. Chosen rather than
   guessed at, because a file really called `a.b` is not a pattern. *Whole words* stops
-  `report` matching `reporting`, and makes it a name search.
+  `report` matching `reporting`, and makes it a name search. *Also look inside the files*
+  adds the files' contents to where plain words are looked for; see below.
 - **Time, what it is, and size** are no longer asked here: once there is an answer, the
   chips above it ask them (see [Narrowing what came back](#narrowing-what-came-back)), which
   is quicker and shows what each would leave before you choose it. They are still words on
@@ -110,10 +118,10 @@ capability nobody discovers.
 
 ## What is in it
 
-**Text inside** searches the contents of the files themselves. Literal by default, an
-*expression* when asked, and text files only unless *binary too* — decided by what is in
-the file rather than by its suffix, so a program named `.txt` is skipped and a note named
-`.dat` is searched. Each hit shows the line it was found on, with its number.
+**Inside the files** — the switch under the words, or `content:` on the line — searches
+the contents of the files themselves. Text files only, decided by what is in the file
+rather than by its suffix, so a program named `.txt` is skipped and a note named `.dat` is
+searched. Each hit shows the line it was found on, with its number.
 
 This is the slow one, and it is slow for a reason worth knowing: **the contents are never
 indexed**, so it reads the files. That makes narrowing the other criteria first the
@@ -155,7 +163,8 @@ does because of size. A camera, a lens and a date taken are a few dozen bytes; t
 screenshot is a few hundred; a description is about one and a half kilobytes. The photograph
 is eight megabytes. Each of the first three is small beside the file it describes, so it is
 worth keeping beside your files. An index of what is *in* every file would be the disk
-again: a second copy, not a catalogue. So *Text inside* still reads files when you ask.
+again: a second copy, not a catalogue. So looking inside the files still reads them when
+you ask.
 
 The facts come from the same readers that fill a preview's *Details* panel, so the index
 and the panel can never tell you different things. The form offers fields for what has

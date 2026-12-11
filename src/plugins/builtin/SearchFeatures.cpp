@@ -233,6 +233,9 @@ void LiveSearchController::setQueryText(const QString& text)
     setTitle(text.isEmpty() ? QStringLiteral("Quick search") : QStringLiteral("\"%1\"").arg(text));
     rewriteQueryLine();
     emit queryTextChanged();
+    // Whether the search reads files follows the words when they are to be
+    // looked for inside them. See readsFileContents and MOLE-497.
+    emit criteriaChanged();
     emit stateChanged();
 }
 
@@ -614,6 +617,7 @@ MOLE_SEARCH_SETTER(setNameMode, m_nameMode, int)
 MOLE_SEARCH_SETTER(setWholeWord, m_wholeWord, bool)
 MOLE_SEARCH_SETTER(setExcludeName, m_excludeName, bool)
 MOLE_SEARCH_SETTER(setNamesOnly, m_namesOnly, bool)
+MOLE_SEARCH_SETTER(setSearchInside, m_searchInside, bool)
 MOLE_SEARCH_SETTER(setPathText, m_pathText, const QString&)
 MOLE_SEARCH_SETTER(setExcludePath, m_excludePath, bool)
 MOLE_SEARCH_SETTER(setTypeClasses, m_typeClasses, const QStringList&)
@@ -638,6 +642,22 @@ MOLE_SEARCH_SETTER(setScanDescribesImages, m_scanDescribesImages, bool)
 
 #undef MOLE_SEARCH_SETTER
 
+namespace {
+    /// The same query with plain words asked of what the index holds and no
+    /// more: the half of an inside search the index can answer, which it does
+    /// at once while a walk reads the files. See MOLE-497.
+    SearchQuery withoutReadingInside(SearchQuery query)
+    {
+        for (SearchPredicate& predicate : query.predicates) {
+            if (predicate.readsInside()) {
+                predicate.flag = false;
+                predicate.cost = SearchPredicate::costOf(predicate.field);
+            }
+        }
+        return query;
+    }
+} // namespace
+
 SearchQuery LiveSearchController::buildQuery() const
 {
     const QDateTime now = QDateTime::currentDateTime();
@@ -648,8 +668,13 @@ SearchQuery LiveSearchController::buildQuery() const
     // nobody remembers which key holds what. Read as a name when they were
     // asked as one: `name:`, a glob, an expression, whole words or `not`. See
     // MOLE-493 and ADR-0112.
+    //
+    // And inside each file too, when that was asked for and a walk can go there:
+    // the same words, one more place to find them. See MOLE-497 and ADR-0113.
     if (wordsAskEverything()) {
-        query.addIfSet(SearchPredicate::anything(m_queryText, m_caseSensitive));
+        SearchPredicate words = SearchPredicate::anything(m_queryText, m_caseSensitive, wordsReadInside());
+        words.includeBinary = m_searchBinary;
+        query.addIfSet(words);
     } else {
         SearchPredicate named = m_nameMode == 1 ? SearchPredicate::nameGlob(m_queryText, m_caseSensitive)
             : m_nameMode == 2                   ? SearchPredicate::nameRegex(m_queryText, m_caseSensitive)
@@ -786,6 +811,7 @@ namespace {
             // giving one word a second meaning would make it the one word
             // nobody can search for. See ADR-0067.
             { QStringLiteral("everywhere"), QStringLiteral("yes to search every indexed volume") },
+            { QStringLiteral("inside"), QStringLiteral("yes to look for the words inside the files too") },
         };
         return words;
     }
@@ -828,7 +854,8 @@ QStringList LiveSearchController::queryValuesFor(const QString& key) const
         return knownTypeClasses();
     if (key == QLatin1String("kind"))
         return { QStringLiteral("file"), QStringLiteral("folder") };
-    if (key == QLatin1String("hidden") || key == QLatin1String("everywhere"))
+    if (key == QLatin1String("hidden") || key == QLatin1String("everywhere")
+        || key == QLatin1String("inside"))
         return { QStringLiteral("yes"), QStringLiteral("no") };
     return {};
 }
@@ -874,6 +901,7 @@ void LiveSearchController::setQueryLine(const QString& text)
     m_excludeName = false;
     m_excludePath = false;
     m_namesOnly = false;
+    m_searchInside = false;
     // Absent means this folder, the way an absent ext: means no extension filter.
     // Anything else and the round trip would drift: the rewrite writes
     // everywhere:yes when the scope is set, so the line and the fields keep
@@ -998,6 +1026,8 @@ void LiveSearchController::setQueryLine(const QString& text)
             // Read the way hidden: is, so there is one rule for a yes/no value
             // rather than two.
             everywhere = !value.startsWith(QLatin1Char('n'), Qt::CaseInsensitive);
+        } else if (key == QLatin1String("inside")) {
+            m_searchInside = !value.startsWith(QLatin1Char('n'), Qt::CaseInsensitive);
         } else if (key == QLatin1String("skip")) {
             m_excluded = value;
         } else {
@@ -1083,6 +1113,8 @@ void LiveSearchController::rewriteQueryLine()
     add(QStringLiteral("skip"), m_excluded);
     if (m_everywhere)
         add(QStringLiteral("everywhere"), QStringLiteral("yes"));
+    if (m_searchInside)
+        add(QStringLiteral("inside"), QStringLiteral("yes"));
     for (auto it = m_factCriteria.cbegin(); it != m_factCriteria.cend(); ++it)
         add(it.key(), it.value().toString());
 
@@ -1594,13 +1626,20 @@ void LiveSearchController::start()
     // Words read from an image are only in the index, so the walk is never the
     // engine for them -- a walk would answer "nothing" for images nobody read.
     if (!m_imageText.trimmed().isEmpty() || !m_imageLike.trimmed().isEmpty()) {
-        startIndexOnlySearch(std::move(query));
+        startIndexOnlySearch(withoutReadingInside(std::move(query)));
         return;
     }
 
+    // Words looked for inside the files as well: no index holds what a file
+    // says, so a walk reads them however much of the folder is indexed -- and
+    // whatever is indexed answers first, the way a partly covered folder is
+    // answered below. See MOLE-497.
+    const bool readsInside = wordsReadInside();
+    const std::optional<IndexVolume> covering = m_useIndex ? coveringVolume() : std::nullopt;
+
     // Which engine answers, and saying so. ADR-0005: the index when it covers the
     // whole subtree and has not been turned off, a walk otherwise.
-    if (const std::optional<IndexVolume> volume = m_useIndex ? coveringVolume() : std::nullopt) {
+    if (const std::optional<IndexVolume> volume = readsInside ? std::nullopt : covering) {
         query.volumeId = volume->id;
         notePlan(query, SearchSource::Index);
         startIndexSearch(query, QStringLiteral("%1 from the index — ") + indexNote(), looksLikeFor({ *volume }));
@@ -1612,7 +1651,9 @@ void LiveSearchController::start()
     // marked as a memory -- and the walk goes over the lot and corrects it, so
     // the list converges on the truth while somebody is reading it. See
     // ADR-0038; ADR-0005 used to call this no coverage at all.
-    const QList<IndexVolume> partial = m_useIndex ? volumesInsideRoot() : QList<IndexVolume> {};
+    const QList<IndexVolume> partial = !m_useIndex ? QList<IndexVolume> {}
+        : covering && readsInside                  ? QList<IndexVolume> { *covering }
+                                                   : volumesInsideRoot();
     if (partial.isEmpty()) {
         notePlan(query, SearchSource::Walk);
         startWalk(std::move(fs), root, query, {});
@@ -1620,7 +1661,7 @@ void LiveSearchController::start()
     }
     notePlan(query, SearchSource::Index);
 
-    SearchQuery primingQuery = query;
+    SearchQuery primingQuery = withoutReadingInside(query);
     primingQuery.volumeId = -1; // any volume, narrowed to the folder by the path
 
     auto* indexTask = new IndexSearchTask(m_services.index, primingQuery);
@@ -1707,10 +1748,12 @@ void LiveSearchController::startWalk(FileSystemPtr fileSystem, const VfsUri& roo
         root.scheme() == QLatin1String("file") ? SearchIo::kLocalCeiling : SearchIo::kRemoteCeiling);
     m_task = task;
 
-    const bool wordsAsked = std::any_of(query.predicates.cbegin(), query.predicates.cend(),
+    const auto words = std::find_if(query.predicates.cbegin(), query.predicates.cend(),
         [](const SearchPredicate& p) { return p.field == SearchPredicate::Field::Anything; });
+    const bool wordsAsked = words != query.predicates.cend();
+    const SearchPredicate asked = wordsAsked ? *words : SearchPredicate {};
     connect(task, &LiveSearchTask::hitsFound, this,
-        [this, task, wordsAsked](const FileEntryList& batch, const QList<ContentMatch>& why) {
+        [this, task, wordsAsked, asked](const FileEntryList& batch, const QList<ContentMatch>& why) {
             if (m_task != task)
                 return;
             // Merged rather than appended: a row the index already put here is
@@ -1721,13 +1764,17 @@ void LiveSearchController::startWalk(FileSystemPtr fileSystem, const VfsUri& roo
                 if (why.at(i).isValid())
                     m_results->setContentMatch(batch.at(i).uri.toString(), why.at(i));
             }
-            // A walk answers plain words by the name, so that is how each of
-            // these matched -- and the chip for names counts them.
+            // A walk answers plain words by the name -- or, asked to look
+            // inside, by what the file holds when the name did not have them.
+            // Said per row, and the chips count them. See MOLE-497.
             if (wordsAsked) {
-                QHash<QString, int> byName;
-                for (const FileEntry& entry : batch)
-                    byName.insert(entry.uri.toString(), MatchedName);
-                m_results->addMatchSources(byName);
+                QHash<QString, int> how;
+                for (const FileEntry& entry : batch) {
+                    const bool byName
+                        = SearchPredicate::anything(asked.text, asked.caseSensitive).matches(entry);
+                    how.insert(entry.uri.toString(), byName || !asked.flag ? MatchedName : MatchedInside);
+                }
+                m_results->addMatchSources(how);
             }
         });
 
@@ -1831,6 +1878,7 @@ QVariantMap LiveSearchController::saveState() const
         { QStringLiteral("wholeWord"), m_wholeWord },
         { QStringLiteral("excludeName"), m_excludeName },
         { QStringLiteral("namesOnly"), m_namesOnly },
+        { QStringLiteral("searchInside"), m_searchInside },
         { QStringLiteral("pathText"), m_pathText },
         { QStringLiteral("excludePath"), m_excludePath },
         { QStringLiteral("typeClasses"), m_typeClasses },
@@ -1876,6 +1924,7 @@ void LiveSearchController::restoreState(const QVariantMap& state)
     setWholeWord(state.value(QStringLiteral("wholeWord"), false).toBool());
     setExcludeName(state.value(QStringLiteral("excludeName"), false).toBool());
     setNamesOnly(state.value(QStringLiteral("namesOnly"), false).toBool());
+    setSearchInside(state.value(QStringLiteral("searchInside"), false).toBool());
     setPathText(state.value(QStringLiteral("pathText")).toString());
     setExcludePath(state.value(QStringLiteral("excludePath"), false).toBool());
     setTypeClasses(state.value(QStringLiteral("typeClasses")).toStringList());

@@ -54,6 +54,7 @@ private slots:
     void plainWordsAskNamesAndTranscriptsAndSayWhere();
     void theNameKeyAsksTheNameAlone();
     void aWalkKeepsWhatTheIndexReadOffAnImage();
+    void theWordsCanAlsoBeLookedForInsideTheFiles();
     void plainWordsAddImagesThatLookLikeThemLast();
 
 private:
@@ -566,6 +567,63 @@ void TestTextSearch::aWalkKeepsWhatTheIndexReadOffAnImage()
         (QStringList { QStringLiteral("faktura-2026.png"), QStringLiteral("faktura-old.png"), QStringLiteral("scan.png") }));
     QCOMPARE(sourcesOf(search->results(), QStringLiteral("scan.png")), int(MatchedImageText));
     QCOMPARE(sourcesOf(search->results(), QStringLiteral("faktura-old.png")), int(MatchedName));
+}
+
+void TestTextSearch::theWordsCanAlsoBeLookedForInsideTheFiles()
+{
+    // One box for the words and a switch to look inside the files too, rather
+    // than a second box. Over a folder the index covers, the index still answers
+    // what it holds -- a name, the words on an image -- and a walk reads the
+    // files for the rest. See MOLE-497.
+    addVolume(QStringLiteral("mem:///shots"),
+        { { QStringLiteral("faktura-2026.png"), QString() },
+            { QStringLiteral("scan.png"), QStringLiteral("Faktura nr 7") } },
+        true);
+    m_mem->addFile(QStringLiteral("/shots/faktura-2026.png"), QByteArray("png"));
+    m_mem->addFile(QStringLiteral("/shots/scan.png"), QByteArray("png"));
+    m_mem->addFile(
+        QStringLiteral("/shots/letter.txt"), QByteArray("Dear Mr Kowalski,\nhere is the faktura for May.\n"));
+    LiveSearchController* search = searchOver(QStringLiteral("mem:///shots"));
+    QVERIFY(search);
+
+    // Off: what the index holds, and nothing is opened.
+    search->setQueryLine(QStringLiteral("faktura"));
+    QVERIFY(!search->readsFileContents());
+    QVERIFY(runToEnd(search));
+    QStringList names = namesInOrder(search->results());
+    names.sort();
+    QCOMPARE(names, (QStringList { QStringLiteral("faktura-2026.png"), QStringLiteral("scan.png") }));
+
+    // On: the letter as well, said to be found inside, with the line it is on.
+    search->setSearchInside(true);
+    QVERIFY(search->readsFileContents());
+    QVERIFY2(search->queryLine().contains(QStringLiteral("inside:yes")), qPrintable(search->queryLine()));
+    QVERIFY(runToEnd(search));
+    names = namesInOrder(search->results());
+    names.sort();
+    QCOMPARE(names,
+        (QStringList {
+            QStringLiteral("faktura-2026.png"), QStringLiteral("letter.txt"), QStringLiteral("scan.png") }));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("faktura-2026.png")), int(MatchedName));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("scan.png")), int(MatchedImageText));
+    QCOMPARE(sourcesOf(search->results(), QStringLiteral("letter.txt")), int(MatchedInside));
+    QVERIFY2(matchLineOf(search->results(), QStringLiteral("letter.txt")).contains(QStringLiteral("faktura")),
+        qPrintable(matchLineOf(search->results(), QStringLiteral("letter.txt"))));
+    QCOMPARE(search->results()->sourceCount(MatchedInside), 1);
+
+    // The line says it and reads it back.
+    search->setQueryLine(QStringLiteral("faktura"));
+    QVERIFY(!search->searchInside());
+    search->setQueryLine(QStringLiteral("faktura inside:yes"));
+    QVERIFY(search->searchInside());
+
+    // A name pattern is about the name, and everywhere indexed is never walked:
+    // neither reads a file, switch or not.
+    search->setNamesOnly(true);
+    QVERIFY(!search->readsFileContents());
+    search->setNamesOnly(false);
+    search->setEverywhere(true);
+    QVERIFY(!search->readsFileContents());
 }
 
 void TestTextSearch::plainWordsAddImagesThatLookLikeThemLast()

@@ -146,6 +146,11 @@ struct SearchPredicate
         /// apart by IndexSearchHit::sources. A walk can read none of the last two
         /// without opening every file, so there it is the name alone. See
         /// MOLE-493 and ADR-0112.
+        ///
+        /// With `flag` set the words are also looked for inside the file, the
+        /// way Content looks: a name that holds them answers without a read,
+        /// and any other file is opened. Nothing the index stores can say it, so
+        /// it is never pushed down. See MOLE-497 and ADR-0113.
         Anything,
     };
 
@@ -165,7 +170,7 @@ struct SearchPredicate
     QStringList list; ///< Extension, TypeClass
     qint64 number = 0; ///< Size, Modified, Created, Accessed
     double numberValue = 0; ///< Metadata, where the fact is a number
-    bool flag = false; ///< Kind: a directory. Hidden: hidden.
+    bool flag = false; ///< Kind: a directory. Hidden: hidden. Anything: inside the file too.
     bool caseSensitive = false; ///< Name, Path
     /// Whole words only, for a name or a path matched as a substring. "report"
     /// stops matching "reporting", which is what somebody looking for a
@@ -211,8 +216,11 @@ struct SearchPredicate
     /// What an image shows. Index only; a walk answers it with nothing.
     static SearchPredicate imageLike(const QString& description);
     /// What plain words mean: a name, a transcript or a fact on an index, a
-    /// name on a walk. See Field::Anything.
-    static SearchPredicate anything(const QString& text, bool caseSensitive = false);
+    /// name on a walk -- and, `alsoInside`, what the file holds. See
+    /// Field::Anything.
+    static SearchPredicate anything(const QString& text, bool caseSensitive = false, bool alsoInside = false);
+    /// Plain words that also read the file. See Field::Anything.
+    bool readsInside() const { return field == Field::Anything && flag; }
     /// Whether this criterion can be answered only from the index: a walk that
     /// meets it finds no file matching, rather than every file.
     bool isIndexOnly() const { return field == Field::ImageText || field == Field::ImageLike; }
@@ -253,7 +261,7 @@ struct SearchPredicate
     [[nodiscard]] bool needsFile() const;
     /// True when it needs the whole file rather than a page of it, which is
     /// what makes a search worth warning somebody about before it starts.
-    [[nodiscard]] bool readsWholeFile() const { return field == Field::Content; }
+    [[nodiscard]] bool readsWholeFile() const { return field == Field::Content || readsInside(); }
 
     // ---- written down ----------------------------------------------------
     //

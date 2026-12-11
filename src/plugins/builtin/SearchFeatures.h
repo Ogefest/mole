@@ -83,6 +83,13 @@ class LiveSearchController final : public FeatureController
     /// everything the index answers quickly; `name:` on the line turns it on.
     /// See MOLE-493.
     Q_PROPERTY(bool namesOnly READ namesOnly WRITE setNamesOnly NOTIFY criteriaChanged)
+    /// Whether plain words are also looked for inside each file, which a walk
+    /// does by opening it. One box and a switch rather than a second box for
+    /// words: see MOLE-497 and ADR-0113. `inside:yes` on the line.
+    Q_PROPERTY(bool searchInside READ searchInside WRITE setSearchInside NOTIFY criteriaChanged)
+    /// Whether the words are plain words -- asked of everything -- rather than a
+    /// name pattern. What decides whether looking inside files is on offer.
+    Q_PROPERTY(bool wordsAskEverything READ wordsAskEverything NOTIFY criteriaChanged)
     /// Anywhere in the uri. Different from the name, and what does the work
     /// when somebody remembers the folder and not the file.
     Q_PROPERTY(QString pathText READ pathText WRITE setPathText NOTIFY criteriaChanged)
@@ -182,6 +189,14 @@ public:
     void setExcludeName(bool exclude);
     bool namesOnly() const { return m_namesOnly; }
     void setNamesOnly(bool only);
+    bool searchInside() const { return m_searchInside; }
+    void setSearchInside(bool inside);
+    /// The words are looked for inside the files on this search: switched on,
+    /// asked as plain words, and somewhere a walk can go.
+    bool wordsReadInside() const
+    {
+        return m_searchInside && wordsAskEverything() && !m_everywhere && !m_queryText.trimmed().isEmpty();
+    }
     /// Whether the words are asked as Field::Anything: plain words, read plainly.
     /// A name mode, a word boundary or a negation is the name's alone.
     bool wordsAskEverything() const
@@ -228,7 +243,7 @@ public:
     void setContentRegex(bool asRegex);
     bool searchBinary() const { return m_searchBinary; }
     void setSearchBinary(bool include);
-    bool readsFileContents() const { return !m_contentText.isEmpty(); }
+    bool readsFileContents() const { return !m_contentText.isEmpty() || wordsReadInside(); }
     bool scanReadsMetadata() const { return m_scanReadsMetadata; }
     void setScanReadsMetadata(bool read);
     bool scanOpensArchives() const { return m_scanOpensArchives; }
@@ -459,6 +474,7 @@ private:
     bool m_wholeWord = false;
     bool m_excludeName = false;
     bool m_namesOnly = false;
+    bool m_searchInside = false;
     QString m_pathText;
     bool m_excludePath = false;
     QStringList m_typeClasses;

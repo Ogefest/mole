@@ -426,7 +426,8 @@ Rectangle {
                 }
 
                 // How plain words found this row, when it was not by its name:
-                // the words on it, what it says about itself, or how it looks.
+                // the words on it, what it says about itself, what it holds
+                // (MOLE-497), or how it looks.
                 // A row found by its name needs no explaining.
                 Label {
                     objectName: "matchSourceTag"
@@ -434,6 +435,7 @@ Rectangle {
                     text: (matchSources & 1) ? ""
                         : (matchSources & 2) ? "text in image"
                         : (matchSources & 4) ? "file details"
+                        : (matchSources & 16) ? "inside the file"
                         : (matchSources & 8) ? "looks like"
                         : ""
                     color: App.colour.textMuted

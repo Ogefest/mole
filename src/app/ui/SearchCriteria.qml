@@ -136,45 +136,23 @@ GridLayout {
         }
     }
 
-    Label { text: "Extension"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    FormField {
-        objectName: "extensionField"
+    // Inside the files, as one more place for the same words to be -- a switch
+    // and not a second box. There was a "Text inside" box here, and two boxes
+    // that both take words are two boxes nobody can tell apart without knowing
+    // which one opens every file. `content:` on the line is still the criterion
+    // every row must also meet. See MOLE-497 and ADR-0113.
+    Item { Layout.preferredWidth: 1; Layout.preferredHeight: 1 }
+    CheckBox {
+        objectName: "searchInsideToggle"
+        verticalPadding: 4
         Layout.columnSpan: 5
-        Layout.preferredWidth: 160
-        placeholderText: "jpg, jpeg, heic"
-        text: controller ? controller.extension : ""
+        text: "Also look inside the files"
         font.pixelSize: App.secondaryTextSize
-        onTextChanged: if (controller) controller.extension = text
-    }
-
-    // The other half of a search tool: the name is what you have
-    // forgotten and the contents are what you remember. Last in the
-    // form because it is last to be paid for.
-    Label { text: "Text inside"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
-    FormField {
-        objectName: "contentField"
-        Layout.columnSpan: 3
-        Layout.fillWidth: true
-        placeholderText: "words in the file itself"
-        text: controller ? controller.contentText : ""
-        font.pixelSize: App.secondaryTextSize
-        onTextEdited: if (controller) controller.contentText = text
-    }
-    CheckBox {
-        verticalPadding: 4
-        objectName: "contentRegexToggle"
-        text: "expression"
-        font.pixelSize: App.secondaryTextSize
-        checked: controller ? controller.contentRegex : false
-        onToggled: if (controller) controller.contentRegex = checked
-    }
-    CheckBox {
-        verticalPadding: 4
-        objectName: "searchBinaryToggle"
-        text: "binary too"
-        font.pixelSize: App.secondaryTextSize
-        checked: controller ? controller.searchBinary : false
-        onToggled: if (controller) controller.searchBinary = checked
+        // Plain words only: a name pattern is about the name. And not everywhere
+        // indexed, which is answered from the index and never walked.
+        enabled: controller ? controller.wordsAskEverything && !controller.everywhere : false
+        checked: controller ? controller.searchInside : false
+        onToggled: if (controller) controller.searchInside = checked
     }
 
     Label {
@@ -187,6 +165,18 @@ GridLayout {
         font.pixelSize: App.smallTextSize
         wrapMode: Text.Wrap
     }
+
+    Label { text: "Extension"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    FormField {
+        objectName: "extensionField"
+        Layout.columnSpan: 5
+        Layout.preferredWidth: 160
+        placeholderText: "jpg, jpeg, heic"
+        text: controller ? controller.extension : ""
+        font.pixelSize: App.secondaryTextSize
+        onTextChanged: if (controller) controller.extension = text
+    }
+
 
     // Always visible, greyed when the scope has nothing recorded. A
     // missing field is a capability nobody ever discovers.

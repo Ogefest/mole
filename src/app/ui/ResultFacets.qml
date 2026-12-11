@@ -19,6 +19,7 @@ Item {
         { bit: 1, label: "Name" },
         { bit: 2, label: "Text in images" },
         { bit: 4, label: "File details" },
+        { bit: 16, label: "Inside files" },
         { bit: 8, label: "Looks like" }
     ]
     readonly property var kindLabels: ({
