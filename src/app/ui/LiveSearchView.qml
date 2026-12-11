@@ -174,15 +174,29 @@ Item {
                 onClicked: advancedArea.visible = !advancedArea.visible
             }
 
-            // Indexing a folder is what makes "everywhere indexed" mean
-            // anything, so the way to do it belongs beside the search rather
-            // than in a tab somebody has to know about.
+            // Whether the index answers for this search, and the way to the
+            // indexes to refresh them. There was a "Scan a folder…" button here,
+            // but indexing is a job of its own rather than part of a search: it
+            // is Operations ▸ Index this folder, and the Indexes tab keeps them
+            // fresh. See MOLE-501.
+            Label {
+                objectName: "indexesInUse"
+                visible: indexesLink.visible
+                text: "uses the index"
+                color: App.colour.textMuted
+                font.pixelSize: App.secondaryTextSize
+            }
             Button {
-                objectName: "scanFolderButton"
-                text: "Scan a folder…"
+                id: indexesLink
+                objectName: "indexesLink"
+                visible: controller ? (controller.everywhere
+                                       || (controller.indexTakesPart && controller.useIndex))
+                                    : false
+                text: "Indexes…"
                 flat: true
                 font.pixelSize: App.secondaryTextSize
-                onClicked: scanDialog.open()
+                focusPolicy: Qt.NoFocus
+                onClicked: App.openFeatureTab("core.indexes")
             }
 
             BusyIndicator {

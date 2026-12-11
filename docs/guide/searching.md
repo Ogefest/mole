@@ -104,7 +104,9 @@ is the control that matters, and why every index says its own age in the *Indexe
   inside it.
 - **File details**, for what the files state about themselves — a camera, an author, a
   duration. The chip over the results with the same name counts the rows found that way.
-  See *Metadata* below.
+  The row appears only where something in the folder was indexed with file details, since
+  there is nothing to fill in otherwise. Plain words already look through every detail
+  there is. See *Metadata* below.
 
 Everything is *and*. A criterion the index cannot answer is checked afterwards rather than
 dropped, and the form says which one made that happen.
@@ -116,8 +118,10 @@ question does not mean *everything*; it means it could not be put, and quietly w
 is how somebody comes to distrust the whole thing. Two ways out, both one click: *index
 this folder*, or *search only the indexed part* — and narrowing says what it has left out.
 
-The section is never hidden, only greyed with a reason, because a field nobody can see is a
-capability nobody discovers.
+When the index answers for any of the search, the row under the line says *uses the
+index*, with *Indexes…* beside it to open the Indexes tab and refresh them. Which index
+and how old it is are said there, per index, rather than in one line about a search that
+may span several.
 
 ## What is in it
 
@@ -180,11 +184,11 @@ offered.
 An index is what makes everything above mean anything: it walks a tree once in the
 background and records it, and searching that folder afterwards never touches the disk.
 
-**There are two ways to the same dialog**, and they are the same operation. In a search tab,
-*Scan a folder…* opens it empty. From a listing, Operations ▸ *Index this folder* (or the command
-palette) opens it on the folder you are looking at, already filled in — it does not start a
-scan behind your back, because what a scan is asked for is worth a decision rather than a
-default nobody sees.
+**Indexing is a job of its own, not part of a search.** From a listing, Operations ▸ *Index
+this folder* (or the command palette) opens the dialog on the folder you are looking at,
+already filled in. It does not start a scan behind your back, because what a scan is asked
+for is worth a decision rather than a default nobody sees. The *Indexes* tab rescans the
+ones you have.
 
 ### What a scan is asked for
 

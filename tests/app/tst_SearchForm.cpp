@@ -64,6 +64,7 @@ private slots:
     void theFormsFieldsAreCompactAndSpacedApart();
     void wordsHaveOneBoxAndASwitchToLookInsideFiles();
     void aNewAnswerStartsAtItsTop();
+    void theFormDoesNotTalkAboutIndexesItCannotDescribe();
 
 private:
     LiveSearchController* openSearch();
@@ -341,7 +342,9 @@ void TestSearchForm::everyLabelIsOnTheSameRowAsItsField()
         // "Show" and "File details" since MOLE-498: the row called Shape held five
         // unrelated switches, and It says was File details everywhere else.
         pairs.append({ QStringLiteral("Show"), QStringLiteral("kindMode") });
-        pairs.append({ QStringLiteral("File details"), QStringLiteral("factCriteria") });
+        // Only where something was recorded with details to search by. See MOLE-501.
+        if (search->metadataAvailable())
+            pairs.append({ QStringLiteral("File details"), QStringLiteral("factCriteria") });
     }
 
     QStringList apart;
@@ -992,6 +995,43 @@ void TestSearchForm::aNewAnswerStartsAtItsTop()
     QVERIFY2(qAbs(list->property("contentY").toReal() - top()) < 1,
         qPrintable(QStringLiteral("the next search is shown %1 px down")
                 .arg(list->property("contentY").toReal() - top())));
+}
+
+void TestSearchForm::theFormDoesNotTalkAboutIndexesItCannotDescribe()
+{
+    // Three things the author found in the way (MOLE-501): a note under the form
+    // naming one index and its age, which over a folder holding several cannot be
+    // said precisely; a "File details" row that, with nothing recorded, held only
+    // a sentence about scans nobody asked about; and "Scan a folder…" beside the
+    // search, where indexing is a separate job. What stays is a word that the
+    // index takes part, and a way to the indexes to refresh them.
+    LiveSearchController* search = openSearch();
+    QVERIFY(search);
+    m_harness->settle(4);
+    QVERIFY(m_harness->clickOn(shown(QStringLiteral("advancedToggle"))));
+    QVERIFY(m_harness->until([this] { return shown(QStringLiteral("searchQueryField")) != nullptr; }));
+    m_harness->settle(2);
+
+    for (const char* gone : { "indexNote", "noMetadataHere", "scanFolderButton", "factCriteria" }) {
+        QVERIFY2(!shown(QString::fromLatin1(gone)),
+            qPrintable(QStringLiteral("%1 is still shown").arg(QString::fromLatin1(gone))));
+    }
+    QVERIFY2(labelsSaying(QStringLiteral("File details")).isEmpty(), "a File details row with nothing in it");
+
+    // Nothing is indexed here, so nothing says it is.
+    QVERIFY(!shown(QStringLiteral("indexesLink")));
+
+    // Everywhere indexed is the index by definition: said, with the way to them.
+    search->setEverywhere(true);
+    m_harness->settle(2);
+    QQuickItem* link = shown(QStringLiteral("indexesLink"));
+    QVERIFY(link);
+    const int before = m_harness->app()->tabs()->rowCount();
+    QVERIFY(m_harness->clickOn(link));
+    QVERIFY(m_harness->until([this, before] { return m_harness->app()->tabs()->rowCount() > before; }));
+    const int opened = m_harness->app()->tabs()->currentIndex();
+    QCOMPARE(m_harness->app()->tabs()->index(opened, 0).data(TabsModel::FeatureIdRole).toString(),
+        QStringLiteral("core.indexes"));
 }
 
 int main(int argc, char** argv)

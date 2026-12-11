@@ -205,13 +205,23 @@ GridLayout {
     }
 
 
-    // Always visible, greyed when the scope has nothing recorded. A
-    // missing field is a capability nobody ever discovers.
     // "File details" since MOLE-498, the name the chips over the results give the
     // same thing. It was "It says", which nobody could guess.
-    Label { text: "File details"; color: App.colour.textMuted; font.pixelSize: App.secondaryTextSize }
+    //
+    // Only when something in scope was recorded with details to search by. It
+    // used to stand there regardless, holding a sentence about scans when there
+    // was nothing -- which told somebody searching about a setting they had not
+    // asked about. Plain words already search every detail there is. See
+    // MOLE-501.
+    Label {
+        visible: controller ? controller.metadataAvailable : false
+        text: "File details"
+        color: App.colour.textMuted
+        font.pixelSize: App.secondaryTextSize
+    }
     ColumnLayout {
         objectName: "factCriteria"
+        visible: controller ? controller.metadataAvailable : false
         Layout.columnSpan: 5
         Layout.fillWidth: true
         spacing: 8
@@ -243,16 +253,6 @@ GridLayout {
                     }
                 }
             }
-        }
-
-        Label {
-            objectName: "noMetadataHere"
-            Layout.fillWidth: true
-            visible: controller ? !controller.metadataAvailable : true
-            text: "Nothing here was indexed with file details — a scan with them on adds fields here."
-            color: App.colour.textFaint
-            font.pixelSize: App.smallTextSize
-            wrapMode: Text.Wrap
         }
     }
 
@@ -400,8 +400,12 @@ GridLayout {
     Item { visible: !criteria.answerHasFacets; Layout.fillWidth: true; Layout.columnSpan: 2 }
 
     // The index answers instantly and might be out of date, so the toggle
-    // sits with the criteria and says how old it is. See ADR-0005. It is
-    // about a folder: searching everywhere indexed is the index by
+    // sits with the criteria. See ADR-0005. It no longer says how old the
+    // index is: over a folder holding several that cannot be said in a line,
+    // and the line read as a statement about the whole search. The status
+    // line says where an answer came from. See MOLE-501.
+    //
+    // It is about a folder: searching everywhere indexed is the index by
     // definition, so there is nothing there to turn off.
     CheckBox {
         verticalPadding: 4
@@ -426,19 +430,5 @@ GridLayout {
         color: App.colour.textFaint
         font.pixelSize: App.smallTextSize
         wrapMode: Text.Wrap
-    }
-
-    Label {
-        objectName: "indexNote"
-        Layout.columnSpan: controller && controller.everywhere ? 5 : 3
-        Layout.fillWidth: true
-        text: controller && controller.everywhere
-              ? "Answered from what the last scan of each volume recorded."
-              : (controller && controller.indexNote.length > 0
-                    ? controller.indexNote
-                    : "This folder is not indexed, so searching walks it.")
-        color: App.colour.textFaint
-        font.pixelSize: App.smallTextSize
-        elide: Text.ElideRight
     }
 }

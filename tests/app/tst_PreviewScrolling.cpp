@@ -438,7 +438,8 @@ void TestPreviewScrolling::aNotchMovesTheGalleryByOneRowOfTiles()
 void TestPreviewScrolling::aNotchMovesTheSearchCriteriaByThreeLinesOfText()
 {
     // A short window, so the criteria behind More are taller than their panel.
-    start(560);
+    // Shorter since MOLE-501 took the index note and an empty details row out.
+    start(460);
     m_harness->app()->openFeatureTab(QStringLiteral("mole.livesearch"));
     m_harness->settle(4);
     QQuickItem* toggle = shown(QStringLiteral("advancedToggle"));

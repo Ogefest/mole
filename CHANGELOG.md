@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-11 #MOLE-501 The search tab drops the index note, the empty File details row and Scan a folder…, and says when it uses the index with a way to the Indexes tab
 2026-12-11 #MOLE-500 "Use the index" can be switched off for a folder the index covers only in part
 2026-12-11 #MOLE-499 A new search answer starts at its top, and rows a walk adds under a switched-off chip no longer throw the view back to it
 2026-12-11 #MOLE-498 The search form's "It says" row is "File details", and "Shape" is split up where each switch belongs
