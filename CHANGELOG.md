@@ -65,6 +65,8 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+## 0.1.6 — released 2026-12-11
+
 2026-12-11 #MOLE-502 The tarball and the AppImage carry Qt's TLS backend, so their update check and model downloads work
 2026-12-11 #MOLE-322 The AppImage no longer carries Qt Quick 3D, Qt Quick Timeline or SQL drivers Mole does not use, and the licence check refuses any bundled library whose licence is not on record
 2026-12-11 #MOLE-501 The search tab drops the index note, the empty File details row and Scan a folder…, and says when it uses the index with a way to the Indexes tab
