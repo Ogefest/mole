@@ -99,6 +99,9 @@ private:
     QQuickItem* shown(const QString& objectName) const;
 
     std::unique_ptr<QmlAppHarness> m_harness;
+    /// When the last wheel event was sent, in the milliseconds an event carries.
+    /// See turn().
+    ulong m_wheelTime = 0;
 };
 
 void TestPreviewScrolling::cleanup()
@@ -152,6 +155,16 @@ TestPreviewScrolling::Moved TestPreviewScrolling::turn(
     for (int piece = 0; piece < pieces; ++piece) {
         QWheelEvent event(at, window->mapToGlobal(at), pixelDelta, angleDelta / pieces, Qt::NoButton, modifiers,
             pixelDelta.isNull() ? Qt::NoScrollPhase : Qt::ScrollUpdate, false);
+        // Each piece a little after the last, the way a real wheel's events come.
+        // Qt Quick's own wheel handling makes a speed out of the time between two
+        // events, and an event built here says it happened at 0 unless told
+        // otherwise. So every event after the first arrived no time after the one
+        // before, and Qt moved the view nothing for it. MOLE-483 measured a whole
+        // notch over the listing at 0 px that way, which was the measurement and not
+        // the listing: stamped, the same listing with no handler moves 72 px a notch
+        // and 9 px for the notch in pieces, which is the fault MOLE-491 fixed.
+        m_wheelTime += 16;
+        event.setTimestamp(m_wheelTime);
         QGuiApplication::sendEvent(window, &event);
     }
 
