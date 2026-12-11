@@ -409,7 +409,10 @@ GridLayout {
         Layout.columnSpan: 2
         visible: !(controller && controller.everywhere)
         text: "Use the index"
-        enabled: controller ? controller.indexCoversRoot : false
+        // Offered whenever the index answers for any of the folder, not only
+        // all of it: a folder holding an indexed one is answered partly from
+        // the index too. See MOLE-500.
+        enabled: controller ? controller.indexTakesPart : false
         checked: controller ? controller.useIndex : true
         font.pixelSize: App.secondaryTextSize
         onToggled: if (controller) controller.useIndex = checked

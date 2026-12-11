@@ -41,6 +41,7 @@ private slots:
     void cleanup();
 
     void theIndexedPartArrivesFirstAndIsMarkedAsRemembered();
+    void theIndexCanBeSwitchedOffForAFolderItCoversInPart();
     void aFileDeletedSinceTheScanIsTakenBackWhenTheWalkPassesIt();
     void aFileChangedSinceTheScanEndsUpShowingWhatIsOnDisk();
     void nothingIsListedTwiceWhenAPathIsInBothHalves();
@@ -252,6 +253,35 @@ void TestMixedSearch::theIndexedPartArrivesFirstAndIsMarkedAsRemembered()
     QCOMPARE(search->results()->fromIndexCount(), 0);
     QVERIFY2(search->statusText().contains(QStringLiteral("every row current")),
         "a finished walk means every row is what is on disk, and may say so");
+}
+
+/// "Use the index" was offered only when an index covered the whole folder, but
+/// a folder holding an indexed one is answered partly from it -- so the index was
+/// in use and the switch to stop it could not be clicked. See MOLE-500.
+void TestMixedSearch::theIndexCanBeSwitchedOffForAFolderItCoversInPart()
+{
+    QVERIFY(index(memUri(QStringLiteral("/tree/archive")), QStringLiteral("archive")));
+    LiveSearchController* search = searchOver(memUri(QStringLiteral("/tree")));
+    QVERIFY(search);
+    QVERIFY(!search->indexCoversRoot());
+    QVERIFY2(
+        search->indexTakesPart(), "the index answers for part of this folder, so it can be switched off");
+
+    // Off: walked, and nothing on the list is a memory.
+    search->setUseIndex(false);
+    m_mem->setListDelayMs(20);
+    search->start();
+    QVERIFY(waitFor([search] { return search->results()->rowCount() > 0 || !search->isRunning(); }, 10000));
+    QCOMPARE(search->results()->fromIndexCount(), 0);
+    m_mem->setListDelayMs(0);
+    QVERIFY(waitFor([search] { return !search->isRunning(); }, 20000));
+    QVERIFY2(
+        !search->statusText().contains(QStringLiteral("from the index")), qPrintable(search->statusText()));
+
+    // A folder with no index anywhere in it has nothing to switch off.
+    LiveSearchController* elsewhere = searchOver(memUri(QStringLiteral("/tree/plain")));
+    QVERIFY(elsewhere);
+    QVERIFY(!elsewhere->indexTakesPart());
 }
 
 void TestMixedSearch::aFileDeletedSinceTheScanIsTakenBackWhenTheWalkPassesIt()

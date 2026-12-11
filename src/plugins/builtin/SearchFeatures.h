@@ -157,6 +157,11 @@ class LiveSearchController final : public FeatureController
     /// True when an indexed volume's root is a prefix of this folder, so the index
     /// covers the whole subtree. Partial coverage counts as none.
     Q_PROPERTY(bool indexCoversRoot READ indexCoversRoot NOTIFY rootUriChanged)
+    /// Whether the index answers for any of this folder: all of it, or folders
+    /// inside it (ADR-0038). What decides whether "Use the index" is offered --
+    /// it used to be indexCoversRoot, and a partly indexed folder used the index
+    /// with no way to say not to. See MOLE-500.
+    Q_PROPERTY(bool indexTakesPart READ indexTakesPart NOTIFY rootUriChanged)
     /// "last scanned 2 hours ago", for the form to show beside the toggle. Empty
     /// when nothing covers this folder.
     Q_PROPERTY(QString indexNote READ indexNote NOTIFY rootUriChanged)
@@ -298,6 +303,7 @@ public:
     QString blockedReason() const { return m_blockedReason; }
     bool blocked() const { return !m_blockedReason.isEmpty(); }
     bool hasIndexedPart() const { return coveringVolume().has_value() || !volumesInsideRoot().isEmpty(); }
+    bool indexTakesPart() const { return hasIndexedPart(); }
 
     /// The two ways out of a blocked search, both one click.
     ///
