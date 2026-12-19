@@ -157,6 +157,7 @@ private slots:
     void anErrorPageIsNotPartOfTheFile();
     void aWholeFileAnsweringARangeIsNotAppended();
     void aStreamedPutRefusedPartWayIsNotSentAgainFromTheMiddle();
+    void aCancelledStagedPutTidiesUpItsWorkingFile();
     void aWeakEtagIsNotSentAsAPrecondition();
     void aSpanRefusedBecauseTheFileChangedIsAskedOnce();
     void aStagedWriteTooBigToBufferAlsoArrives();
@@ -1050,6 +1051,69 @@ void TestWebdavFileSystem::aStreamedPutRefusedPartWayIsNotSentAgainFromTheMiddle
     }
     for (const ScriptedHttpServer::Request& request : server.received())
         QVERIFY2(request.method != "MOVE", "a file with its beginning missing was put in place");
+}
+
+/// A staged PUT cancelled part way removes its working file.
+///
+/// The cleanup was handed the token that had just been cancelled, and remove()
+/// answers a cancelled token at its first line -- so it sent nothing, and a
+/// server that keeps the body of an aborted PUT kept the .mole-partial file in
+/// the folder. See MOLE-528.
+void TestWebdavFileSystem::aCancelledStagedPutTidiesUpItsWorkingFile()
+{
+    CancelToken cancel;
+    ScriptedHttpServer server([&cancel](const ScriptedHttpServer::Request& request) {
+        ScriptedHttpServer::Reply reply;
+        if (request.method == "PUT") {
+            // The body has arrived, and then the person pressed Cancel.
+            cancel.cancel();
+            reply.status = 500;
+            reply.reason = "Internal Server Error";
+            return reply;
+        }
+        if (request.method == "DELETE") {
+            reply.status = 204;
+            reply.reason = "No Content";
+            return reply;
+        }
+        // The server kept the body of the aborted PUT, so the working file is
+        // there when the cleanup asks about it.
+        if (request.method == "PROPFIND" && request.path.contains("mole-partial")) {
+            reply.status = 207;
+            reply.reason = "Multi-Status";
+            reply.headers.append("Content-Type: application/xml");
+            reply.body = "<?xml version=\"1.0\"?>\n<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>"
+                + request.path
+                + "</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1024</"
+                  "d:getcontentlength>"
+                  "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
+            return reply;
+        }
+        reply.status = 404;
+        reply.reason = "Not Found";
+        return reply;
+    });
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<WebdavFileSystem>(QStringLiteral("webdav"), against(server));
+    Result<std::unique_ptr<QIODevice>> opened = fileSystem->openWrite(
+        VfsUri(QStringLiteral("webdav"), QString(), QStringLiteral("/notes.txt")), 1024, cancel);
+    QVERIFY2(opened.ok(), qPrintable(opened.error().message));
+    QCOMPARE(opened.value()->write(QByteArray(1024, 'n')), qint64(1024));
+    const Result<void> written = closeAndReport(*opened.value());
+    opened.value().reset();
+    QVERIFY(!written.ok());
+
+    QByteArray stagedAt;
+    QByteArray deleted;
+    for (const ScriptedHttpServer::Request& request : server.received()) {
+        if (request.method == "PUT")
+            stagedAt = request.path;
+        if (request.method == "DELETE")
+            deleted = request.path;
+    }
+    QVERIFY2(stagedAt.contains("mole-partial"), stagedAt.constData());
+    QCOMPARE(deleted, stagedAt);
 }
 
 MOLE_TEST_MAIN(TestWebdavFileSystem)

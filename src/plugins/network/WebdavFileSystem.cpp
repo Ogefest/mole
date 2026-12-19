@@ -652,8 +652,13 @@ Result<std::unique_ptr<QIODevice>> WebdavFileSystem::openWrite(
     auto stream = std::make_unique<net::BufferedUpload>(
         [this, staging, cancel](QIODevice& payload, qint64 size) {
             const Result<void> sent = uploadFrom(staging, payload, size, cancel);
+            // With no token, as the streamed sink does: the one in hand is the
+            // one that has just been cancelled, and remove() answers a
+            // cancelled token at its first line and sends nothing -- so a
+            // server that keeps the body of an aborted PUT kept the working
+            // file too. See MOLE-528.
             if (!sent.ok())
-                remove(staging, false, cancel);
+                remove(staging, false);
             return sent;
         },
         std::move(commit));
