@@ -760,6 +760,12 @@ mole_add_test(tst_RepositoryBand    SOURCES app/tst_RepositoryBand.cpp  LIBS mol
 # waitpid() and a raised signal have no Windows equivalent worth writing, and a
 # suite that cannot be built is what stops a whole tier rather than one case. See
 # MOLE-124.
+# One Mole per user session. Compiled from the executable's own source, as the
+# session log is, because the class lives beside main() that uses it. See MOLE-508.
+mole_add_test(tst_SingleInstance    SOURCES app/tst_SingleInstance.cpp ../src/app/SingleInstance.cpp)
+target_include_directories(tst_SingleInstance PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
+target_link_libraries(tst_SingleInstance PRIVATE Qt6::Network)
+
 if(UNIX)
     mole_add_test(tst_SessionLog        SOURCES app/tst_SessionLog.cpp ../src/app/SessionLog.cpp)
     set_target_properties(tst_SessionLog PROPERTIES ENABLE_EXPORTS ON)

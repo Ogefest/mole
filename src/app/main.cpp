@@ -1,3 +1,4 @@
+#include "SingleInstance.h"
 #include "ThumbnailImageProvider.h"
 #include "app/SessionLog.h"
 #include "host/PluginManager.h"
@@ -149,6 +150,30 @@ void installDragHook(mole::AppController& controller, QQuickWindow* window)
     });
 }
 
+/// Brings the window forward for a second launch that handed over.
+///
+/// Un-minimised without losing a maximised state, then raised and activated.
+/// On Wayland a client cannot give itself focus: the compositor wants the
+/// activation token the launcher handed to the *new* process, so it is put back
+/// into this one's environment just before requestActivate(), which is where
+/// Qt's Wayland plugin looks for it. Without it GNOME and KDE show "Mole is
+/// ready" instead of the window. See ADR-0117.
+void bringForward(QQuickWindow* window, const mole::SingleInstance::Message& message)
+{
+    if (!window)
+        return;
+    if (!message.activationToken.isEmpty())
+        qputenv("XDG_ACTIVATION_TOKEN", message.activationToken);
+    if (!message.startupId.isEmpty())
+        qputenv("DESKTOP_STARTUP_ID", message.startupId);
+    const Qt::WindowStates states = window->windowStates();
+    if (states.testFlag(Qt::WindowMinimized))
+        window->setWindowStates(states & ~Qt::WindowMinimized);
+    window->show();
+    window->raise();
+    window->requestActivate();
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -207,12 +232,6 @@ int main(int argc, char* argv[])
     builtIns.push_back(
         std::make_unique<mole::BuiltinPlugin>(mole::VfsUri::fromLocalPath(QDir::homePath()).toString()));
 
-    QString error;
-    if (!controller.initialise(std::move(builtIns), &error)) {
-        qCritical("Mole could not start: %s", qPrintable(error));
-        return 1;
-    }
-
     const QStringList arguments = app.arguments();
     // --diagnostics is a second spelling of --plugins, and it is the one this is
     // called by everywhere except on the command line: the function is
@@ -221,6 +240,39 @@ int main(int argc, char* argv[])
     // a hang.
     const bool listPlugins = arguments.contains(QStringLiteral("--plugins"))
         || arguments.contains(QStringLiteral("--diagnostics"));
+
+    // One Mole per user session. After the argument checks, because --plugins is
+    // how somebody inspects a running install and must answer the same whether a
+    // Mole is open or not; before initialise(), so a launch that hands over never
+    // opens a database. MOLE_ALLOW_SECOND_INSTANCE=1 is the escape hatch for
+    // development. See ADR-0117.
+    mole::SingleInstance single(mole::SingleInstance::defaultServerName());
+    const bool checkForAnother
+        = !listPlugins && qEnvironmentVariable("MOLE_ALLOW_SECOND_INSTANCE") != QLatin1String("1");
+    if (checkForAnother) {
+        mole::SingleInstance::Message hello;
+        hello.arguments = arguments.mid(1);
+        hello.activationToken = qgetenv("XDG_ACTIVATION_TOKEN");
+        hello.startupId = qgetenv("DESKTOP_STARTUP_ID");
+        switch (single.claim(hello)) {
+        case mole::SingleInstance::Outcome::Primary:
+            break;
+        case mole::SingleInstance::Outcome::HandedOver:
+            qInfo("Mole is already running; brought it to the front");
+            mole::sessionLog::shutdown();
+            return 0;
+        case mole::SingleInstance::Outcome::NoAnswer:
+            qCritical("Mole could not start: %s", qPrintable(single.lastError()));
+            mole::sessionLog::shutdown();
+            return 1;
+        }
+    }
+
+    QString error;
+    if (!controller.initialise(std::move(builtIns), &error)) {
+        qCritical("Mole could not start: %s", qPrintable(error));
+        return 1;
+    }
     // --version was answered before any of this was built, above.
     if (listPlugins)
         return runDiagnostics(controller, listPlugins);
@@ -246,7 +298,17 @@ int main(int argc, char* argv[])
     }
 
     // Once there is a window: a QDrag needs a real one as its source.
-    installDragHook(controller, qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst()));
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    installDragHook(controller, window);
+
+    // And only now answering a second launch, so there is a window to bring
+    // forward. A launch that arrived since claim() has been waiting on the lock.
+    if (checkForAnother) {
+        QObject::connect(&single, &mole::SingleInstance::messageReceived, window,
+            [window](const mole::SingleInstance::Message& message) { bringForward(window, message); });
+        if (!single.listen())
+            qWarning("A second launch will start a second Mole: %s", qPrintable(single.lastError()));
+    }
 
     // And once there is a window, whether a newer Mole exists. Here rather than in
     // initialise() because the answer arrives whenever it arrives, and a notice

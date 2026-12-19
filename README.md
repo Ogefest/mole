@@ -573,6 +573,7 @@ that third-party code uses, so the API cannot quietly rot.
 | `MOLE_UPDATE_MANIFEST` | where to ask what the newest release is, instead of the published manifest |
 | `MOLE_LOG` | what to record in detail: `task`, `drive`, `net`, `curl`, `update`, `store`, `model`, or `all` |
 | `MOLE_PASSPHRASE` | unlocks the credential store for `mole-tasks`, which has nobody to ask |
+| `MOLE_ALLOW_SECOND_INSTANCE` | `1` starts another Mole even when one is running, instead of bringing that one to the front — for development, with the `*_PATH` variables above pointing it at a profile of its own |
 | `MOLE_SCREENSHOT_DIR` | where `tst_Walkthrough` writes its pictures |
 
 ### When something goes wrong

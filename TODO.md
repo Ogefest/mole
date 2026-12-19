@@ -29,6 +29,16 @@ project, and a contributor should never hit a wall of text they cannot read.
 
 ## Notes
 
+- **Bringing the open window forward on Wayland is written and not yet watched.**
+  A second launch hands the running Mole its `XDG_ACTIVATION_TOKEN`, which is put
+  back into the environment just before `requestActivate()`; Qt 6.8's QtGui reads
+  that variable, but whether it is read at that moment rather than only at start-up,
+  and whether the baseline Qt 6.4 reads it at all, has not been seen on a GNOME or
+  KDE Wayland session. If it is not, the window still comes up un-minimised and the
+  compositor shows "Mole is ready" instead of focusing it. The hand-over itself --
+  one Mole, a second launch exiting 0 -- is tested and does not depend on this.
+  See MOLE-508 and ADR-0117.
+
 - **An encrypted 7z or RAR cannot be read, with or without its password.**
   libarchive decrypts zip -- ZipCrypto and WinZip AES -- and nothing else: a 7z
   answers "the file content is encrypted, but currently not supported" whatever

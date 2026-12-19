@@ -13,6 +13,7 @@ target_link_libraries(mole_shell
 qt_add_executable(mole
     main.cpp
     SessionLog.cpp
+    SingleInstance.cpp
     SessionLog.h
 )
 target_link_libraries(mole PRIVATE mole_shell)
@@ -210,6 +211,7 @@ target_link_libraries(mole
     PRIVATE
         mole_builtin
         Qt6::Quick
+        Qt6::Network
         Qt6::QuickControls2
         mole_flags)
 

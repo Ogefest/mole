@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-508 Starting Mole while it is already open brings the open window to the front instead of starting a second copy
 2026-12-19 #MOLE-507 Operations → Extract… unpacks an archive into a folder beside it, or into the folder open in the other pane
 2026-12-19 #MOLE-506 A password-protected zip can be opened: Mole asks for the password once and remembers it until the archive is closed
 
