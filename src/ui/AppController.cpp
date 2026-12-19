@@ -3303,14 +3303,18 @@ void AppController::extractArchives(const QStringList& archiveUris, const VfsUri
                 TransferTask* task = extraction::makeTask({ items, target, into, conflict });
                 if (!task)
                     return;
-                connect(task, &Task::finished, this, [this, task, into, made]() mutable {
+                // Its own copy, through an init-capture: copying `made` from the
+                // enclosing lambda's members keeps their const on GCC 11, where
+                // the AppImage is built, and reset() then does not compile. See
+                // MOLE-549.
+                connect(task, &Task::finished, this, [this, task, into, kept = made]() mutable {
                     if (!task->failures().isEmpty()) {
                         emit notification(static_cast<int>(EventBus::Severity::Warning),
                             QStringLiteral("Some files were not extracted"),
                             task->failures().mid(0, 5).join(QLatin1String("; ")));
                     }
                     m_events->postDirectoryChanged(into);
-                    made.reset();
+                    kept.reset();
                 });
                 if (submitted)
                     submitted(task);
