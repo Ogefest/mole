@@ -20,7 +20,8 @@
 | `F2` `F5` `F6` `F7` `F8` | rename, copy, move, new folder, delete |
 
 Every one of those operations, and select all and invert, is also in the **Operations**
-section of the `F4` menu and in the palette (`Ctrl+R`), greyed out where it cannot run —
+section of the `F4` menu, in the palette (`Ctrl+R`) and on the [ribbon](guide/ribbon.md),
+greyed out where it cannot run —
 so a pointer reaches them as well as the keys, and the key printed beside each entry is
 the key that runs it. Search everywhere indexed is in **File**, beside the search tab.
 

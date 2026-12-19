@@ -27,7 +27,9 @@ The full list, feature by feature. The [user guide](guide/README.md) shows each 
   file of any size opens at once — only the part being shown is ever read. Left
   and right step through the folder.
 - **Commander-style file operations.** Copy and move between panes with F5/F6,
-  across *any* two drives; rename, create and delete with F2/F7/F8.
+  across *any* two drives; rename, create and delete with F2/F7/F8. Every one of
+  them is also in the Operations menu, the palette and the ribbon, so a pointer
+  reaches them as well as the keys.
 - **Dragging in and out.** Files leave a listing by pointer into anything that
   takes files, and arrive the same way into the folder a pane is showing —
   always as a copy, asking before it overwrites a name. A row that is not on
@@ -39,6 +41,10 @@ The full list, feature by feature. The [user guide](guide/README.md) shows each 
   inside it has changed. Refreshed when an operation writes or when you commit from
   the terminal panel. Local drives, and it needs libgit2 — without it Mole behaves
   exactly as it did before. Mole shows git state and does not change it.
+- **A ribbon, if you want one.** View → Ribbon lays every command out as a row of
+  labelled buttons, a tab per menu heading — the same commands as the menu, drawn
+  from the same place, with icons that follow the theme. Off by default, and it
+  folds to its tab row.
 - **Full keyboard control.** Arrows, Enter, Insert to select, function keys for
   operations. Enter hands a file to the desktop's default application.
 - **Background everything.** Listing, scanning and searching run on a thread

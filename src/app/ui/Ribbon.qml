@@ -36,7 +36,7 @@ Rectangle {
                                    ? sections[Math.min(currentSection, sections.length - 1)] : null
     readonly property bool collapsed: App.ribbonCollapsed
 
-    readonly property int buttonWidth: 76
+    readonly property int buttonWidth: 78
     readonly property int buttonHeight: 62
     readonly property int groupPadding: 12
 

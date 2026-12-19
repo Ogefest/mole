@@ -25,6 +25,9 @@ entry that cannot run there — nothing ticked, a read-only archive — is greye
 than failing after you have answered a question. They used to be keys and nothing else,
 which meant somebody using a pointer could not rename or delete a file at all.
 
+With [the ribbon](ribbon.md) switched on, the same entries are buttons on its
+Operations tab, in the *Organise* group.
+
 ## Compressing
 
 ![The compress dialog](images/13-compress.png)

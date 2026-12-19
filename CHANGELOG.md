@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-548 The guide has a chapter on the ribbon, and no page says an operation can only be reached by a key
 2026-12-19 #MOLE-547 A key in any view that runs no registered action, an entry with no icon, or an action missing from the ribbon now fails the suite
 2026-12-19 #MOLE-546 View → Ribbon shows every action as a row of buttons, for anybody who would rather see them than open a menu
 2026-12-19 #MOLE-545 Menu and palette entries have icons

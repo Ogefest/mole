@@ -63,6 +63,8 @@ on its own, and [says exactly what they are](docs/network.md).
 - **Git state** for folders inside a repository, read-only.
 - **A terminal** for the folder you are in, along the bottom of the window.
 - **A command palette** (`Ctrl+R`) that finds any command, drive or bookmark by name.
+- **A ribbon**, for anyone who would rather see every command than open a menu:
+  View → Ribbon lays them out as buttons, and it is the menu's own list.
 - **Plugins** for new kinds of drives, tabs, viewers and metadata.
 
 The [full list of features](docs/features.md) has the details, and the

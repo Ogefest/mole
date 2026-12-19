@@ -17,6 +17,7 @@ picture is here, something checks it.
 | [Operations](operations.md) | compressing, dragging files in and out, renaming in bulk, the terminal, analysis, duplicates, sync, alerts |
 | [Network drives](drives.md) | SFTP, FTP, S3, WebDAV, the passphrase that opens them, and what one drive can do that another cannot |
 | [One key for everything](palette.md) | the command palette |
+| [The ribbon](ribbon.md) | every command as a row of buttons, switched on from View |
 
 ## Getting it running
 

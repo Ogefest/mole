@@ -143,6 +143,7 @@ private slots:
     void aVideoCanBeSilencedFromTheControls();
     void theHeaderAdvertisesTheCommandPalette();
     void theViewMenuChoosesHowMoleLooks();
+    void theRibbonLaysTheMenuOut();
     void ctrlFIsASearchBoxYouCanTypeInto();
     void aPartlyIndexedFolderShowsWhereEachRowCameFrom();
     void aContentSearchSaysHowMuchItHasOpened();
@@ -5133,6 +5134,46 @@ void TestWalkthrough::theViewMenuChoosesHowMoleLooks()
     // Put back, so nothing after this is photographed in anything else.
     QVERIFY(m_harness->app()->triggerAction(QStringLiteral("mole.view.theme.midnight")));
     QCOMPARE(m_harness->app()->colour()->theme(), QStringLiteral("Midnight"));
+}
+
+/// View → Ribbon, open on Operations and then folded to its tab row. Switched
+/// off again at the end, so nothing after this is photographed with it. See
+/// MOLE-546 and docs/guide/ribbon.md.
+void TestWalkthrough::theRibbonLaysTheMenuOut()
+{
+    QVERIFY(!m_harness->app()->ribbonShown());
+    QVERIFY(m_harness->app()->triggerAction(QStringLiteral("mole.view.ribbon")));
+    QVERIFY(m_harness->until([this] { return m_harness->item(QStringLiteral("ribbon")) != nullptr; }));
+    QQuickItem* ribbon = m_harness->item(QStringLiteral("ribbon"));
+
+    int operations = -1;
+    const QVariantList sections = m_harness->app()->buildMenu();
+    for (int i = 0; i < sections.size(); ++i) {
+        if (sections.at(i).toMap().value(QStringLiteral("title")).toString() == QLatin1String("Operations"))
+            operations = i;
+    }
+    QVERIFY(operations >= 0);
+    ribbon->setProperty("currentSection", operations);
+    m_harness->settle();
+
+    // Before the picture, what it shows: the file operations are buttons.
+    bool renameShown = false;
+    for (QQuickItem* button : m_harness->items(QStringLiteral("ribbonButton"))) {
+        if (button->isVisible()
+            && button->property("actionId").toString() == QLatin1String("mole.ops.rename"))
+            renameShown = true;
+    }
+    QVERIFY2(renameShown, "Rename… is not a button on the Operations tab");
+    m_harness->screenshot(QStringLiteral("29-ribbon"));
+
+    m_harness->app()->setRibbonCollapsed(true);
+    QVERIFY(m_harness->until([ribbon] { return ribbon->property("collapsed").toBool(); }));
+    m_harness->settle();
+    m_harness->screenshot(QStringLiteral("29b-ribbon-folded"));
+
+    m_harness->app()->setRibbonCollapsed(false);
+    QVERIFY(m_harness->app()->triggerAction(QStringLiteral("mole.view.ribbon")));
+    QVERIFY(m_harness->until([this] { return m_harness->item(QStringLiteral("ribbon")) == nullptr; }));
 }
 
 void TestWalkthrough::emptyWindowExplainsItself()
