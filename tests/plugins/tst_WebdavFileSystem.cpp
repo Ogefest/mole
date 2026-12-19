@@ -156,6 +156,7 @@ private slots:
     void aLargeFileIsStreamedInRangesRatherThanDownloadedWhole();
     void anErrorPageIsNotPartOfTheFile();
     void aWholeFileAnsweringARangeIsNotAppended();
+    void aStreamedPutRefusedPartWayIsNotSentAgainFromTheMiddle();
     void aWeakEtagIsNotSentAsAPrecondition();
     void aSpanRefusedBecauseTheFileChangedIsAskedOnce();
     void aStagedWriteTooBigToBufferAlsoArrives();
@@ -990,6 +991,65 @@ void TestWebdavFileSystem::aWholeFileAnsweringARangeIsNotAppended()
     QVERIFY2(!got.contains('y'), "the start of the file was appended where its middle belongs");
     QCOMPARE(last, qint64(-1));
     QVERIFY(gets.load() >= 2);
+}
+
+/// A streamed PUT that the server answered 401 after taking some of the body.
+///
+/// With CURLAUTH_ANY the first PUT goes unauthenticated, and the retry has to
+/// send the body again from its first byte. A stream cannot do that, and it
+/// said it could: curl re-sent from wherever the stream had got to, the server
+/// answered 201, and the commit moved a file with its beginning missing over
+/// the destination. See MOLE-520.
+void TestWebdavFileSystem::aStreamedPutRefusedPartWayIsNotSentAgainFromTheMiddle()
+{
+    std::atomic<int> puts { 0 };
+    ScriptedHttpServer server([&puts](const ScriptedHttpServer::Request& request) {
+        ScriptedHttpServer::Reply reply;
+        if (request.method == "PUT") {
+            if (puts.fetch_add(1) == 0) {
+                reply.status = 401;
+                reply.reason = "Unauthorized";
+                reply.headers.append("WWW-Authenticate: Basic realm=\"dav\"");
+                return reply;
+            }
+            reply.status = 201;
+            reply.reason = "Created";
+            return reply;
+        }
+        if (request.method == "MOVE" || request.method == "DELETE") {
+            reply.status = 204;
+            reply.reason = "No Content";
+            return reply;
+        }
+        reply.status = 404;
+        reply.reason = "Not Found";
+        return reply;
+    });
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<WebdavFileSystem>(QStringLiteral("webdav"), against(server));
+    // Declared large, so the write streams; what is written is not.
+    Result<std::unique_ptr<QIODevice>> opened = fileSystem->openWrite(
+        VfsUri(QStringLiteral("webdav"), QString(), QStringLiteral("/large.bin")), 128LL * 1024 * 1024);
+    QVERIFY2(opened.ok(), qPrintable(opened.error().message));
+    QVERIFY(dynamic_cast<net::StreamingUpload*>(opened.value().get()) != nullptr);
+    for (int i = 0; i < 16; ++i)
+        QCOMPARE(opened.value()->write(QByteArray(64 * 1024, char('a' + i))), qint64(64 * 1024));
+    const Result<void> written = closeAndReport(*opened.value());
+    opened.value().reset();
+
+    QVERIFY2(!written.ok(), "a body that could not be sent again was reported as written");
+    // The refusal is what stops it: a PUT sent again after the 401 would carry
+    // only what the stream had not yet handed over -- here, nothing at all.
+    int put = 0;
+    for (const ScriptedHttpServer::Request& request : server.received()) {
+        if (request.method != "PUT" || put++ == 0)
+            continue;
+        QVERIFY2(request.body.size() == 16 * 64 * 1024,
+            qPrintable(QStringLiteral("a PUT was sent again carrying %1 bytes").arg(request.body.size())));
+    }
+    for (const ScriptedHttpServer::Request& request : server.received())
+        QVERIFY2(request.method != "MOVE", "a file with its beginning missing was put in place");
 }
 
 MOLE_TEST_MAIN(TestWebdavFileSystem)

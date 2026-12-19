@@ -118,6 +118,7 @@ private slots:
     void streamingDoesNotCommitAFailedSend();
     void streamingDoesNotCommitAnAbandonedStream();
     void streamingReportsACommitThatFailed();
+    void whatAStreamHandsToTheSenderCannotBeRewound();
 
     void bufferedCommitsOnceThePayloadIsSent();
     void bufferedDoesNotCommitAFailedSend();
@@ -584,6 +585,29 @@ void TestStreamingUpload::commitLeavesNothingBehindWhenTheRenameFails()
     fs->clearFaults();
     QVERIFY(!fs->stat(staging).ok());
     QVERIFY(!fs->stat(target).ok());
+}
+
+/// The device the sender reads from is produced as it is sent, so it cannot be
+/// rewound. It inherited QIODevice's answer, not sequential, so curl's seek
+/// callback said yes to a rewind -- after a 401, or on a reused connection that
+/// turned out to be dead -- and the retry sent from wherever the stream had got
+/// to. A file with its beginning missing was then committed. Refusing is what
+/// turns that into CURLE_SEND_FAIL_REWIND. See MOLE-520.
+void TestStreamingUpload::whatAStreamHandsToTheSenderCannotBeRewound()
+{
+    std::atomic<bool> sequential { false };
+    net::StreamingUpload stream(
+        [&sequential](QIODevice& source, qint64, bool, const CancelToken&) {
+            sequential = source.isSequential();
+            source.readAll();
+            return VfsError::ok();
+        },
+        128 * 1024, [] { return VfsError::ok(); });
+    QVERIFY(stream.open(QIODevice::WriteOnly));
+    QCOMPARE(stream.write(QByteArray(1024, 'x')), qint64(1024));
+    stream.close();
+
+    QVERIFY2(sequential.load(), "curl would be told the body of a streamed upload can be rewound");
 }
 
 MOLE_TEST_MAIN(TestStreamingUpload)

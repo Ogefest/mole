@@ -401,6 +401,7 @@ private slots:
     void aFileRewrittenBetweenTwoSpansFailsRatherThanStitchingThem();
     void aFileThatIsStillItselfIsCheckedAndNotDisturbed();
     void aStreamWithNoCheckReadsExactlyAsItDidBefore();
+    void whatAStreamHandsToTheFetchIsNotSeekable();
     void readingAgainAfterAnErrorSaysTheSameThing();
     void closingDuringABlockedReadDoesNotHang();
     void aStreamKeepsAliveTheDriveItWasOpenedOn();
@@ -1257,6 +1258,25 @@ void TestStreamingDownload::everyDeviceABackendHandsOutHoldsItsDrive()
         qPrintable(
             QStringLiteral("only %1 device sites were found -- has the shape changed?").arg(handedOut)));
     QVERIFY2(offenders.isEmpty(), qPrintable(offenders.join(QStringLiteral("; "))));
+}
+
+/// The sink a span is fetched into takes the bytes as they come and cannot be
+/// moved about in, which is what sequential says to whoever is handed it. See
+/// MOLE-520.
+void TestStreamingDownload::whatAStreamHandsToTheFetchIsNotSeekable()
+{
+    std::atomic<bool> sequential { false };
+    net::StreamingDownload stream(
+        [&sequential](QIODevice& sink, qint64, qint64, const CancelToken&) {
+            sequential = sink.isSequential();
+            sink.write("abcd", 4);
+            return VfsError::ok();
+        },
+        4, 128 * 1024);
+    QVERIFY(stream.open(QIODevice::ReadOnly));
+    QByteArray got(4, Qt::Uninitialized);
+    QCOMPARE(stream.read(got.data(), got.size()), qint64(4));
+    QVERIFY(sequential.load());
 }
 
 MOLE_TEST_MAIN(TestStreamingDownload)

@@ -119,6 +119,14 @@ public:
 
     qint64 served() const { return m_served; }
 
+    /// Produced as it is sent, so it cannot be rewound. Inherited, the answer
+    /// was "not sequential", and curl's seek callback then said yes to a rewind
+    /// -- after a 401, or on a reused connection that turned out dead -- and the
+    /// retry went out from wherever the stream had got to. A file with its
+    /// beginning missing was answered 201 and committed. Refusing turns it into
+    /// CURLE_SEND_FAIL_REWIND, which errorFor() already says. See MOLE-520.
+    bool isSequential() const override { return true; }
+
 protected:
     qint64 writeData(const char*, qint64) override { return -1; }
     qint64 readData(char* data, qint64 maxSize) override
@@ -296,6 +304,10 @@ public:
     }
 
     qint64 written() const { return m_written; }
+
+    /// Takes the bytes as they come, for the same reason as the upload's
+    /// Source. See MOLE-520.
+    bool isSequential() const override { return true; }
 
 protected:
     qint64 readData(char*, qint64) override { return -1; }
