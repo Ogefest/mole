@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-512 Moving or copying something into the folder it is already in leaves it alone instead of deleting it
 2026-12-19 #MOLE-511 The PDF in the README and the guide is a report with a chart rather than a title and one sentence
 2026-12-19 #MOLE-510 The README says what Mole is for, with pictures; installing, building and the rest moved to docs/
 2026-12-19 #MOLE-509 Making a new folder is now in the Operations menu and the command palette, not only on F7

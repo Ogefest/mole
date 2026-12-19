@@ -151,6 +151,9 @@ private:
     /// no failures, and the tree relabelled underneath itself. See ADR-0029 and
     /// MOLE-275.
     std::optional<VfsError> refusalFor(const VfsUri& source, bool sourceIsDirectory) const;
+    /// A source whose arrival is the source itself: moved or copied into the
+    /// folder it is already in, under its own name. See MOLE-512.
+    std::optional<VfsError> alreadyThere(const VfsUri& source) const;
     /// Puts the link `job` describes at the far end: reads what the source one
     /// points at and makes one there pointing at the same text. `replacing` is
     /// what resolveConflict() decided about the name being occupied.

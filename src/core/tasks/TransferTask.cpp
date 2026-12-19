@@ -113,6 +113,31 @@ std::optional<VfsError> TransferTask::refusalFor(const VfsUri& source, bool sour
     return std::nullopt;
 }
 
+std::optional<VfsError> TransferTask::alreadyThere(const VfsUri& source) const
+{
+    // The destination name is the source, so whatever is "in the way" is the
+    // thing being sent. Overwrite then removed it -- the default replace() is a
+    // remove and a rename -- and the copy path wrote it over itself and deleted
+    // the source of the move, which was the same file. There is nothing to do,
+    // so nothing is done, and it is said by name. See MOLE-512.
+    //
+    // Compared as the guard above compares, in the destination's sensitivity,
+    // because two spellings of one folder on a volume that ignores case are one
+    // folder. The *name* is held to its exact spelling, though: changing only
+    // the case of a name is a rename somebody asked for, of the same node under
+    // a new name, and that must still go through.
+    const QString arrival = arrivalNameFor(source);
+    const VfsUri target = m_request.targetDirectory.child(arrival);
+    const Qt::CaseSensitivity sensitivity = m_request.targetFileSystem->pathCaseSensitivity();
+    if (arrival == source.fileName() && isInsideOrEqual(target, source, sensitivity)
+        && isInsideOrEqual(source, target, sensitivity)) {
+        return VfsError::make(VfsError::AlreadyExists,
+            QStringLiteral("%1 is already in %2, so there is nothing to do")
+                .arg(source.fileName(), m_request.targetDirectory.path()));
+    }
+    return std::nullopt;
+}
+
 QString TransferTask::arrivalNameFor(const VfsUri& source) const
 {
     if (const auto named = m_request.arrivalNames.constFind(source.toString());
@@ -159,6 +184,9 @@ bool TransferTask::nothingToRefuse() const
             if (!stat.ok() || refusalFor(source, stat.value().isDir).has_value())
                 return false;
         }
+        // Free too, and the plan is where it is refused by name.
+        if (alreadyThere(source).has_value())
+            return false;
 
         // And the name the destination would have to accept, which the shortcut
         // never asked about either. See MOLE-243.
@@ -192,6 +220,15 @@ bool TransferTask::planJobs(QList<Job>& jobsOut, int fromSource)
         // or not that is there -- see ADR-0092. Asked before the question below,
         // because a link to nothing is *both* a link and a special, and it is
         // the link that decides what to do with it.
+        // Before anything is asked about what it is, except that a folder put
+        // inside itself keeps its own refusal and its own words.
+        if (!(stat.value().isDir && refusalFor(source, true).has_value())) {
+            if (const std::optional<VfsError> same = alreadyThere(source)) {
+                recordFailure(source, *same);
+                continue;
+            }
+        }
+
         if (stat.value().isSymlink) {
             const QString arrival = arrivalNameFor(source);
             if (const NameVerdict verdict = checkName(arrival, m_request.targetFileSystem->nameRules());

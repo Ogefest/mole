@@ -154,6 +154,8 @@ private slots:
     void aRenameWithinOneBackendStillAsksWhetherTheNameWillBeAccepted();
     void aDestinationThatDiffersOnlyInCaseIsStillInsideTheSource();
     void onACaseSensitiveVolumeTheSamePairIsTwoPlaces();
+    void somethingSentToWhereItAlreadyIsIsLeftAlone_data();
+    void somethingSentToWhereItAlreadyIsIsLeftAlone();
 
     void aFolderMovedOntoAFolderOfTheSameNameMergesAndFinishes();
     void aMergeThatSkippedAChildLeavesThatChildAndTakesTheRest();
@@ -588,6 +590,56 @@ void TestMoveIsPermanent::onACaseSensitiveVolumeTheSamePairIsTwoPlaces()
     QVERIFY(task != nullptr);
     QVERIFY2(task->failures().isEmpty(), qPrintable(task->failures().join(QStringLiteral("; "))));
     QVERIFY(m_memory->stat(VfsUri::fromString(QStringLiteral("mem:///WORK/inner/work/notes.txt"))).ok());
+}
+
+void TestMoveIsPermanent::somethingSentToWhereItAlreadyIsIsLeftAlone_data()
+{
+    QTest::addColumn<bool>("move");
+    QTest::addColumn<bool>("oneObject");
+    QTest::addColumn<bool>("folder");
+
+    QTest::newRow("a file moved, one drive object") << true << true << false;
+    QTest::newRow("a file moved, two objects over one drive") << true << false << false;
+    QTest::newRow("a file copied, one drive object") << false << true << false;
+    QTest::newRow("a file copied, two objects over one drive") << false << false << false;
+    QTest::newRow("a folder moved, one drive object") << true << true << true;
+    QTest::newRow("a folder moved, two objects over one drive") << true << false << true;
+}
+
+/// A file moved into the folder it is already in, overwriting.
+///
+/// The destination name is the source itself, so "what is in the way" is the
+/// file being moved. The default replace() removed it and then had nothing left
+/// to rename; the copy path wrote it over itself and then deleted the source,
+/// which was the same file. Nothing has to happen here, so nothing does, and the
+/// task says why. See MOLE-512.
+void TestMoveIsPermanent::somethingSentToWhereItAlreadyIsIsLeftAlone()
+{
+    QFETCH(bool, move);
+    QFETCH(bool, oneObject);
+    QFETCH(bool, folder);
+
+    const QString file = folder ? QStringLiteral("/a/x/inside.txt") : QStringLiteral("/a/x");
+    m_memory->addFile(file, QByteArray("keep me"));
+
+    const FileSystemPtr target
+        = oneObject ? FileSystemPtr(m_memory) : FileSystemPtr(std::make_shared<FaultyFileSystem>(m_memory));
+    TransferTask::Request request = moveOf(m_memory, VfsUri::fromString(QStringLiteral("mem:///a/x")), target,
+        VfsUri::fromString(QStringLiteral("mem:///a")));
+    request.mode = move ? TransferTask::Mode::Move : TransferTask::Mode::Copy;
+    request.onConflict = TransferTask::Conflict::Overwrite;
+
+    TransferTask* task = run(request);
+    QVERIFY(task != nullptr);
+
+    Result<std::unique_ptr<QIODevice>> open
+        = m_memory->openRead(VfsUri::fromString(QStringLiteral("mem://") + file));
+    QVERIFY2(open.ok(), "the thing sent to where it already was is gone");
+    QCOMPARE(open.value()->readAll(), QByteArray("keep me"));
+
+    QCOMPARE(task->failedCount(), 1);
+    QVERIFY2(
+        task->failures().first().contains(QStringLiteral("already")), qPrintable(task->failures().first()));
 }
 
 void TestMoveIsPermanent::aDirectoryCopiedIntoItselfIsRefused()
