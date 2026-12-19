@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-519 Comparing by contents no longer calls two files identical when reading both of them failed at the same point
 2026-12-19 #MOLE-522 S3 reads an object whose size the store did not give instead of reading it as empty
 2026-12-19 #MOLE-518 Compress no longer treats an archive name it could not check as free, so an existing archive is not lost
 2026-12-19 #MOLE-517 A rename on S3, FTP or SFTP whose destination could not be checked is refused instead of going ahead

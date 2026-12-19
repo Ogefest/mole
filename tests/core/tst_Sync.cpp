@@ -61,6 +61,7 @@ private slots:
     void aLinkIsPlannedAsALinkAndNotWalkedIntoAtAll();
     void aLinkAtTheDestinationIsNotWalkedThrough();
     void aLinkAtTheDestinationIsNotWrittenThrough();
+    void filesWhoseReadsBothDiedAreNotInStep();
     void aDestinationFolderThatCouldNotBeListedIsNotEmpty_data();
     void aDestinationFolderThatCouldNotBeListedIsNotEmpty();
 
@@ -990,6 +991,34 @@ void TestSync::aDestinationFolderThatCouldNotBeListedIsNotEmpty()
     QCOMPARE(contentsOf(QStringLiteral("dest/work/report.txt")), QByteArray("newer work"));
     QVERIFY2(task->plan().unreadable().join(QLatin1Char(' ')).contains(QStringLiteral("dest/work")),
         qPrintable(task->plan().unreadable().join(QStringLiteral(", "))));
+}
+
+/// The same pair as tst_Duplicates holds, compared by a sync: both reads die in
+/// one round, and the two were taken to agree and planned as in step. See
+/// MOLE-519.
+void TestSync::filesWhoseReadsBothDiedAreNotInStep()
+{
+    QByteArray a(600 * 1024, 'p');
+    QByteArray b = a;
+    for (qsizetype i = 256 * 1024; i < b.size(); ++i)
+        b[i] = 'q';
+    QVERIFY(m_tree->writeFile(QStringLiteral("src/page.bin"), a));
+    QVERIFY(m_tree->writeFile(QStringLiteral("dest/page.bin"), b));
+
+    auto drive = std::make_shared<FaultyFileSystem>(m_fs);
+    drive->readFailsAt(256 * 1024);
+
+    SyncOptions options;
+    options.compare = SyncOptions::Compare::Contents;
+    options.skipNewer = false;
+    options.dryRun = true;
+    auto* task = new SyncTask(drive, m_tree->rootUri().child(QStringLiteral("src")), drive,
+        m_tree->rootUri().child(QStringLiteral("dest")), std::move(options));
+    m_tasks->submit(task);
+    QVERIFY(waitFor([task] { return task->isFinished(); }, 30000));
+
+    QVERIFY2(!reasonFor(task->plan(), QStringLiteral("page.bin")).isEmpty(),
+        "two files whose reads both died were planned as in step");
 }
 
 MOLE_TEST_MAIN(TestSync)

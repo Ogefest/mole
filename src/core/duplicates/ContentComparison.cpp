@@ -14,6 +14,11 @@ namespace {
         FileEntry entry;
         std::unique_ptr<QIODevice> device;
         QByteArray chunk;
+        /// Everything this file has handed over, held against the size it was
+        /// listed at when the comparison ends. See MOLE-519.
+        qint64 delivered = 0;
+        /// A read that failed, rather than one that reached the end.
+        bool failed = false;
 
         /// Stops reading this one and gives back its chunk and its descriptor.
         /// Called the moment a file is alone in its class: nothing else is going
@@ -38,14 +43,24 @@ namespace {
     /// A stream that stops answering ends the read short, which separates that
     /// file from the others and drops it. That is the safe direction: a duplicate
     /// missed, rather than a file wrongly declared a copy of something else.
-    QByteArray readChunk(QIODevice& device, qint64 want)
+    ///
+    /// And a read that *fails* is told apart from the end. The QByteArray
+    /// overload of read() answers both with the same empty array, so files whose
+    /// streams all stopped in the same round -- a dropped connection to the
+    /// drive they are on -- were taken to be at their ends, and to have agreed
+    /// the whole way. See MOLE-519.
+    QByteArray readChunk(QIODevice& device, qint64 want, bool* failed)
     {
-        QByteArray out;
-        out.reserve(want);
-        while (out.size() < want) {
-            const QByteArray part = device.read(want - out.size());
-            if (!part.isEmpty()) {
-                out += part;
+        QByteArray out(want, Qt::Uninitialized);
+        qint64 have = 0;
+        while (have < want) {
+            const qint64 got = device.read(out.data() + have, want - have);
+            if (got < 0) {
+                *failed = true;
+                break;
+            }
+            if (got > 0) {
+                have += got;
                 continue;
             }
             if (device.atEnd() || !device.isSequential())
@@ -53,6 +68,7 @@ namespace {
             if (!device.waitForReadyRead(30000))
                 break;
         }
+        out.truncate(have);
         return out;
     }
 
@@ -126,16 +142,41 @@ namespace {
                 return {};
 
             bool anythingRead = false;
-            for (const QList<int>& members : live) {
+            for (QList<int>& members : live) {
                 for (int index : members) {
-                    readers[index].chunk = readChunk(*readers[index].device, kComparisonChunkBytes);
-                    anythingRead = anythingRead || !readers[index].chunk.isEmpty();
+                    Reader& reader = readers[index];
+                    reader.chunk = readChunk(*reader.device, kComparisonChunkBytes, &reader.failed);
+                    reader.delivered += reader.chunk.size();
+                    anythingRead = anythingRead || !reader.chunk.isEmpty();
                 }
+                // A file whose read failed is left out altogether, as one that
+                // could not be opened is: it is not a match for anything.
+                members.removeIf([&readers](int index) {
+                    if (!readers[index].failed)
+                        return false;
+                    readers[index].release();
+                    return true;
+                });
             }
-            // Every file still in play is at its end, and they have agreed the
-            // whole way: the classes that are left are the answer.
-            if (!anythingRead)
+            // Every file still in play has stopped delivering. That is the end
+            // of each only if each delivered what it was listed at; one that
+            // stopped short stopped for another reason, and agreeing so far is
+            // not agreeing. Left out the same way. A size nobody knew (-1) is
+            // taken as it comes.
+            if (!anythingRead) {
+                for (QList<int>& members : live) {
+                    members.removeIf([&readers](int index) {
+                        const Reader& reader = readers[index];
+                        return reader.entry.size >= 0 && reader.delivered != reader.entry.size;
+                    });
+                }
+                live.removeIf([&alone](const QList<int>& members) {
+                    if (members.size() == 1)
+                        alone.append(members);
+                    return members.size() < 2;
+                });
                 break;
+            }
 
             QList<QList<int>> next;
             for (const QList<int>& members : live) {

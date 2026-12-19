@@ -1,3 +1,4 @@
+#include "support/FaultyFileSystem.h"
 #include "support/MoleTestMain.h"
 #include "support/TestSupport.h"
 
@@ -50,6 +51,7 @@ private slots:
     void contentsAreProvedByComparisonRatherThanByADigest();
     void aBucketLargerThanTheOpenLimitIsStillOneGroup();
     void aFileAloneInItsSliceIsNotLost();
+    void filesWhoseReadsAllDiedTogetherAreNotTheSame();
     void nothingIsEverHeldWholeAndNothingBeyondTheOpenLimitIsEverOpen();
     void theAnswerIsTheSameHoweverManyThreadsRead();
 
@@ -1161,6 +1163,39 @@ void TestDuplicates::aGroupReachesTheWindowWhileTheScanIsStillStandingInConfirm(
     QVERIFY2(arrivedBeforeTheScanMovedOn.load(),
         "the group did not reach the window until the scan had finished with it");
     QCOMPARE(task->groups().size(), 1);
+}
+
+/// Two files whose reads both died in the same round.
+///
+/// The comparison read with the QByteArray overload, which answers a failed
+/// read and the end of a file with the same empty array -- so two files on a
+/// drive that dropped its connection were taken to be at their ends, having
+/// agreed the whole way, and offered as copies "proved by comparison". See
+/// MOLE-519.
+void TestDuplicates::filesWhoseReadsAllDiedTogetherAreNotTheSame()
+{
+    auto memory = std::make_shared<MemoryFileSystem>();
+    QByteArray a(600 * 1024, 'p');
+    QByteArray b = a;
+    for (qsizetype i = 256 * 1024; i < b.size(); ++i)
+        b[i] = 'q';
+    memory->addFile(QStringLiteral("/a.bin"), a);
+    memory->addFile(QStringLiteral("/b.bin"), b);
+
+    auto drive = std::make_shared<FaultyFileSystem>(memory);
+    drive->readFailsAt(256 * 1024);
+
+    QList<FileEntry> files;
+    for (const QString& name : { QStringLiteral("/a.bin"), QStringLiteral("/b.bin") }) {
+        const Result<FileEntry> stat = memory->stat(VfsUri(QStringLiteral("mem"), QString(), name));
+        QVERIFY(stat.ok());
+        files.append(stat.value());
+    }
+
+    const QList<QList<FileEntry>> classes
+        = partitionByContents(files, [&drive](const FileEntry&) { return drive.get(); }, CancelToken {});
+    for (const QList<FileEntry>& found : classes)
+        QVERIFY2(found.size() < 2, "two files nobody read to the end were called identical");
 }
 
 MOLE_TEST_MAIN(TestDuplicates)
