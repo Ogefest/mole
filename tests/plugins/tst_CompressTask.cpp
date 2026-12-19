@@ -44,6 +44,7 @@ private slots:
     void sevenZipCannotCarryAPasswordAndSaysSo();
     void theOriginalsGoOnlyWhenAskedAndOnlyAfterTheArchiveIsWritten();
     void theOriginalsAreKeptWhenAnythingCouldNotBeRead();
+    void theOriginalsAreKeptWhenAFolderCouldNotBeListed();
     void aReadThatStopsShortRefusesTheArchiveRatherThanPaddingIt();
     void aSourceLongerThanTheListingSaidIsRefusedRatherThanTruncated();
     void aReadThatFailsMidEntryRefusesTheArchive();
@@ -852,6 +853,37 @@ void TestCompressTask::theSourceHoldingTheArchiveIsNeverDeleted()
     QVERIFY(task->removedSources().isEmpty());
     QVERIFY2(task->statusText().contains(QStringLiteral("could not be removed")),
         "said plainly rather than silently skipped");
+}
+
+/// A folder inside the tree whose listing failed.
+///
+/// The walker records a folder it could not list and carries on, and plan()
+/// never read the record. The archive was written without that folder, no
+/// failure was reported, and "delete the originals" then removed everything --
+/// the files that never went in included. See MOLE-516.
+void TestCompressTask::theOriginalsAreKeptWhenAFolderCouldNotBeListed()
+{
+    auto source = std::make_shared<FaultyFileSystem>(m_fs);
+    source->listFails(m_tree->rootUri().child(QStringLiteral("reports/deeper")).path(),
+        VfsError::NetworkError, QStringLiteral("the connection went away"));
+
+    CompressTask::Request request;
+    request.sourceFileSystem = source;
+    request.targetFileSystem = m_fs;
+    request.sources.append(m_tree->rootUri().child(QStringLiteral("reports")));
+    request.target = m_tree->rootUri().child(QStringLiteral("partial.zip"));
+    request.removeSourcesWhenDone = true;
+
+    auto* task = new CompressTask(request);
+    m_tasks->submit(task);
+    QVERIFY(waitForTask(task, 30000));
+
+    QVERIFY2(!task->failures().isEmpty(), "the folder that could not be listed was not recorded");
+    QVERIFY(task->removedSources().isEmpty());
+    QVERIFY2(QFile::exists(QDir(m_tree->path()).filePath(QStringLiteral("reports/deeper/q2.txt"))),
+        "a file that never went into the archive was deleted");
+    QVERIFY2(QFile::exists(QDir(m_tree->path()).filePath(QStringLiteral("partial.zip"))),
+        "what could be read is still packed and kept");
 }
 
 MOLE_TEST_MAIN(TestCompressTask)

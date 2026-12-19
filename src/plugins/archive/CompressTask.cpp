@@ -204,7 +204,7 @@ bool CompressTask::plan(QList<Item>& items)
         DirectoryWalker::Options walk;
         walk.includeHidden = true;
         DirectoryWalker walker(m_request.sourceFileSystem, walk);
-        walker.walk(source, cancelToken(), [&](const FileEntry& found, int) {
+        const Result<void> walked = walker.walk(source, cancelToken(), [&](const FileEntry& found, int) {
             QString relative = found.uri.path().mid(base.size());
             if (relative.startsWith(QLatin1Char('/')))
                 relative.remove(0, 1);
@@ -212,6 +212,20 @@ bool CompressTask::plan(QList<Item>& items)
             items.append(itemFor(found, found.uri, found.isDir ? inArchive + QLatin1Char('/') : inArchive));
             return DirectoryWalker::Action::Continue;
         });
+
+        // A folder the walker could not list is recorded and passed over, and
+        // nothing used to read the record: the archive was written without it,
+        // no failure was reported, and "delete the originals" then removed the
+        // files that never went in. Every other whole-tree task reads it. The
+        // archive is still written with what could be read (ADR-0009); it is
+        // only no longer called complete. See MOLE-516.
+        if (!walked.ok()) {
+            if (walked.error().code == VfsError::Cancelled)
+                return false;
+            m_failures.append(QStringLiteral("%1: %2").arg(source.fileName(), walked.error().message));
+        }
+        for (const VfsError& error : walker.errors())
+            m_failures.append(error.message);
     }
     return !items.isEmpty();
 }
