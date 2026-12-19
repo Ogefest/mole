@@ -397,8 +397,16 @@ namespace {
     class NfsFile final : public QIODevice, public ICommitsOnClose
     {
     public:
-        NfsFile(NfsFileSystem::Mount mount, struct nfsfh* handle, qint64 size, QString what)
-            : m_mount(std::move(mount))
+        /// `drive` is held for as long as the device, as every device a backend
+        /// hands out holds its drive: a write commits through it on close, and
+        /// a holder that keeps the device and closes it after an unmount used to
+        /// commit through a destroyed object. Empty for a drive that is not
+        /// owned by a shared_ptr -- a stack instance in a test -- where its own
+        /// scope is the answer. See MOLE-529 and MOLE-364.
+        NfsFile(
+            FileSystemPtr drive, NfsFileSystem::Mount mount, struct nfsfh* handle, qint64 size, QString what)
+            : m_drive(std::move(drive))
+            , m_mount(std::move(mount))
             , m_handle(handle)
             , m_size(size)
             , m_what(std::move(what))
@@ -536,6 +544,9 @@ namespace {
                 nfs_unlink(m_mount.context(), m_stagingPath.toUtf8().constData());
         }
 
+        /// Never dereferenced; m_owner is. Declared first so it is let go of
+        /// last, after the connection. See the constructor.
+        FileSystemPtr m_drive;
         NfsFileSystem::Mount m_mount;
         struct nfsfh* m_handle = nullptr;
         qint64 m_size = -1;
@@ -900,7 +911,7 @@ Result<std::unique_ptr<QIODevice>> NfsFileSystem::openRead(
     if (length < 0 && described == 0)
         length = qint64(details.nfs_size);
 
-    auto file = std::make_unique<NfsFile>(std::move(mount), handle, length, what);
+    auto file = std::make_unique<NfsFile>(sharedSelf(), std::move(mount), handle, length, what);
     if (!file->open(QIODevice::ReadOnly))
         return Result<std::unique_ptr<QIODevice>>::failure(VfsError::IoError, file->errorString());
     return Result<std::unique_ptr<QIODevice>>(std::unique_ptr<QIODevice>(file.release()));
@@ -944,7 +955,7 @@ Result<std::unique_ptr<QIODevice>> NfsFileSystem::openWrite(
         }
     }
 
-    auto file = std::make_unique<NfsFile>(std::move(mount), handle, -1, what);
+    auto file = std::make_unique<NfsFile>(sharedSelf(), std::move(mount), handle, -1, what);
     file->commitOnCloseTo(*this, staging, target, replacing);
     if (!file->open(QIODevice::WriteOnly))
         return Result<std::unique_ptr<QIODevice>>::failure(VfsError::IoError, file->errorString());

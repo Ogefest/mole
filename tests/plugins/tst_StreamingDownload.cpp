@@ -1220,7 +1220,7 @@ void TestStreamingDownload::everyDeviceABackendHandsOutHoldsItsDrive()
     // plugins/network that builds a device has to name sharedSelf() at least as
     // many times as it builds one.
     static const QRegularExpression builds(QStringLiteral(
-        "make_unique<(?:net::)?(?:StreamingDownload|StreamingUpload|BufferedUpload|SmbFile)>"));
+        "make_unique<(?:net::)?(?:StreamingDownload|StreamingUpload|BufferedUpload|SmbFile|NfsFile)>"));
 
     const QDir directory(QStringLiteral(MOLE_SHELL_SOURCE_DIR) + QStringLiteral("/plugins/network"));
     const QStringList sources = directory.entryList({ QStringLiteral("*.cpp") }, QDir::Files, QDir::Name);
