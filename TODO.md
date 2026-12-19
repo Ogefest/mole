@@ -38,7 +38,11 @@ project, and a contributor should never hit a wall of text they cannot read.
   library or a 7-Zip binary on the path, neither of which anyone has asked for.
   Also accepted: **a password is checked against one member**, so a zip whose
   members were encrypted with different passwords asks once and then fails the
-  others as *wrong password* when they are read. See MOLE-506 and ADR-0116.
+  others as *wrong password* when they are read. And **a link inside an encrypted
+  zip is listed but cannot be copied out**: the zip stores where it points as the
+  entry's data, `zip -P` encrypts that, and libarchive returns the ciphertext as the
+  target even when it has the password. The link is refused by name rather than
+  written pointing at noise. See MOLE-506, MOLE-507 and ADR-0116.
 
 - **The text preview reads UTF-8 and UTF-16, and nothing else by name.** The
   decoder is chosen from the byte order mark at the front of the first window --

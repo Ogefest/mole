@@ -31,6 +31,7 @@
 #include "core/sets/FileSetStore.h"
 #include "core/settings/Preferences.h"
 #include "core/tasks/DriveCheckTask.h"
+#include "core/tasks/Extraction.h"
 #include "core/tasks/FolderSizesTask.h"
 #include "core/tasks/SweepLeftoversTask.h"
 #include "core/tasks/TaskManager.h"
@@ -45,13 +46,14 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QFontDatabase>
-#include <QElapsedTimer>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QKeySequence>
 #include <QLocale>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSortFilterProxyModel>
@@ -2241,6 +2243,19 @@ void AppController::registerShellActions()
     }
     {
         MenuAction action;
+        action.id = QStringLiteral("mole.tools.extract");
+        action.section = MenuAction::Section::Operations;
+        action.title = QStringLiteral("Extract…");
+        action.iconText = QStringLiteral("\U0001F4E4");
+        action.sortOrder = 26;
+        action.enabled = [this] { return canExtract(); };
+        action.trigger = [this] { emit extractionRequested(); };
+        // Absent, like Compress…, in a build where nothing can mount an archive.
+        if (!mountableSuffixes().isEmpty())
+            m_actions->addAction(std::move(action));
+    }
+    {
+        MenuAction action;
         action.id = QStringLiteral("mole.tools.folderSizes");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Folder sizes");
@@ -2838,6 +2853,210 @@ void AppController::compressSelection(
         emit notification(static_cast<int>(EventBus::Severity::Warning), QStringLiteral("Cannot compress"),
             QStringLiteral("Nothing here can write a %1").arg(format));
     }
+}
+
+QStringList AppController::mountableSuffixes() const
+{
+    QStringList out;
+    if (!m_vfs)
+        return out;
+    for (IFileSystemFactory* factory : m_vfs->factories())
+        out += factory->mountableFileSuffixes();
+    return out;
+}
+
+QStringList AppController::extractionTargets() const
+{
+    const QStringList targets = currentTargetsOrCursor();
+    // Every one of them or none: an extraction of three archives and a text
+    // file would have to decide what to do with the text file, and the honest
+    // answer is that the action is not for that selection.
+    for (const QString& uri : targets) {
+        if (!isMountableArchive(uri) || VfsUri::fromString(uri).toLocalPath().isEmpty())
+            return {};
+    }
+    return targets;
+}
+
+bool AppController::canExtract() const
+{
+    return !extractionTargets().isEmpty();
+}
+
+QVariantMap AppController::extractionPlan() const
+{
+    QVariantMap plan;
+    const QStringList targets = extractionTargets();
+    plan.insert(QStringLiteral("count"), static_cast<int>(targets.size()));
+    if (targets.isEmpty())
+        return plan;
+
+    const VfsUri first = VfsUri::fromString(targets.first());
+    const QString besideLocal = QFileInfo(first.toLocalPath()).absolutePath();
+    plan.insert(QStringLiteral("besidePath"), QDir::toNativeSeparators(besideLocal));
+    if (targets.size() == 1) {
+        plan.insert(QStringLiteral("archiveName"), first.fileName());
+        const QDir beside(besideLocal);
+        plan.insert(QStringLiteral("folderName"),
+            extraction::freeName(extraction::folderNameFor(first.fileName(), mountableSuffixes()),
+                [&beside](const QString& name) { return QFileInfo::exists(beside.filePath(name)); }));
+    }
+
+    // The other pane, when there is one to unpack into and it can be written to.
+    // A browser in single view has an other pane too; it is not on screen, so it
+    // is not a choice anybody can see they are making.
+    QObject* other = currentTabProperty("otherPane").value<QObject*>();
+    if (other && currentTabProperty("splitEnabled").toBool()) {
+        const VfsUri there = VfsUri::fromString(other->property("currentUri").toString());
+        const FileSystemPtr fs = m_vfs ? m_vfs->resolve(there) : nullptr;
+        if (fs && fs->capabilities().testFlag(VfsCapability::Write))
+            plan.insert(QStringLiteral("otherPanePath"), other->property("displayPath").toString());
+    }
+    return plan;
+}
+
+void AppController::extractSelection(bool intoOtherPane, const QString& folderName, const QString& conflict)
+{
+    const QStringList targets = extractionTargets();
+    if (targets.isEmpty())
+        return;
+
+    VfsUri into = VfsUri::fromString(targets.first()).parent();
+    if (intoOtherPane) {
+        QObject* other = currentTabProperty("otherPane").value<QObject*>();
+        if (!other)
+            return;
+        into = VfsUri::fromString(other->property("currentUri").toString());
+    }
+    const TransferTask::Conflict onConflict = conflict == QLatin1String("overwrite")
+        ? TransferTask::Conflict::Overwrite
+        : conflict == QLatin1String("skip") ? TransferTask::Conflict::Skip
+                                            : TransferTask::Conflict::Fail;
+    extractArchives(targets, into, !intoOtherPane, folderName, onConflict);
+}
+
+void AppController::extractArchives(const QStringList& archiveUris, const VfsUri& into, bool freeNames,
+    const QString& folderName, TransferTask::Conflict conflict, std::function<void(Task*)> submitted)
+{
+    const FileSystemPtr target = m_vfs ? m_vfs->resolve(into) : nullptr;
+    if (!target || !target->capabilities().testFlag(VfsCapability::Write)) {
+        emit notification(static_cast<int>(EventBus::Severity::Warning), QStringLiteral("Cannot extract"),
+            QStringLiteral("%1 cannot be written to").arg(into.toString()));
+        return;
+    }
+
+    // The mounts this extraction made for itself, taken away again when it is
+    // over -- finished, or abandoned at the password. Internal ones: a mount is
+    // how anything in Mole reads a file, and an extraction is somebody reading
+    // a file, not a place in the sidebar or a tab. See Mount::internal and
+    // MOLE-310.
+    struct MountsMade
+    {
+        QPointer<VfsManager> vfs;
+        QStringList ids;
+        ~MountsMade()
+        {
+            if (vfs) {
+                for (const QString& id : std::as_const(ids))
+                    vfs->removeMount(id);
+            }
+        }
+    };
+    auto made = std::make_shared<MountsMade>();
+    made->vfs = m_vfs;
+
+    const QStringList suffixes = mountableSuffixes();
+    const QString intoLocal = into.toLocalPath();
+    QStringList namesSoFar;
+    QList<extraction::Item> items;
+    QStringList roots;
+    for (const QString& uri : archiveUris) {
+        const VfsUri archive = VfsUri::fromString(uri);
+        const QString localPath = archive.toLocalPath();
+        IFileSystemFactory* opener = nullptr;
+        for (IFileSystemFactory* factory : m_vfs->factories()) {
+            if (factory->mountableFileSuffixes().contains(archive.suffix())) {
+                opener = factory;
+                break;
+            }
+        }
+        if (!opener || localPath.isEmpty())
+            continue;
+
+        extraction::Item item;
+        item.root = opener->rootUriForFile(localPath);
+        item.archiveName = archive.fileName();
+        // An archive already open in a tab is read through that mount, which is
+        // also where any password given for it is held.
+        item.archive = m_vfs->resolve(item.root);
+        if (!item.archive) {
+            QString error;
+            FileSystemPtr inside = opener->create(opener->configForFile(localPath), &error);
+            if (!inside) {
+                emit notification(static_cast<int>(EventBus::Severity::Warning),
+                    QStringLiteral("Cannot extract %1").arg(archive.fileName()), error);
+                continue;
+            }
+            Mount mount;
+            mount.displayName = archive.fileName();
+            mount.root = item.root;
+            mount.fileSystem = std::move(inside);
+            mount.internal = true;
+            const QString id = m_vfs->addMount(std::move(mount));
+            if (id.isEmpty())
+                continue;
+            made->ids.append(id);
+            item.archive = m_vfs->mount(id).fileSystem;
+        }
+
+        QString name = archiveUris.size() == 1 && !folderName.trimmed().isEmpty()
+            ? folderName.trimmed()
+            : extraction::folderNameFor(archive.fileName(), suffixes);
+        if (freeNames) {
+            const QDir there(intoLocal);
+            name = extraction::freeName(name, [&](const QString& candidate) {
+                return namesSoFar.contains(candidate)
+                    || (!intoLocal.isEmpty() && QFileInfo::exists(there.filePath(candidate)));
+            });
+        }
+        namesSoFar.append(name);
+        item.folderName = name;
+        roots.append(item.root.toString());
+        items.append(item);
+    }
+    if (items.isEmpty())
+        return;
+
+    // Read first, and off the thread that draws: listing a tar.gz is a pass over
+    // the whole of it, and it is the listing that says whether any member is
+    // encrypted. Only then can the password be asked for -- once, before the
+    // copy, rather than once per file inside it.
+    auto* watcher = new QFutureWatcher<void>(this);
+    connect(watcher, &QFutureWatcher<void>::finished, this,
+        [this, watcher, items, roots, target, into, conflict, made, submitted]() {
+            watcher->deleteLater();
+            whenReadable(roots, [this, items, target, into, conflict, made, submitted]() {
+                TransferTask* task = extraction::makeTask({ items, target, into, conflict });
+                if (!task)
+                    return;
+                connect(task, &Task::finished, this, [this, task, into, made]() mutable {
+                    if (!task->failures().isEmpty()) {
+                        emit notification(static_cast<int>(EventBus::Severity::Warning),
+                            QStringLiteral("Some files were not extracted"),
+                            task->failures().mid(0, 5).join(QLatin1String("; ")));
+                    }
+                    m_events->postDirectoryChanged(into);
+                    made.reset();
+                });
+                if (submitted)
+                    submitted(task);
+                m_taskManager->submit(task);
+            });
+        });
+    watcher->setFuture(QtConcurrent::run([items] {
+        for (const extraction::Item& item : items)
+            item.archive->list(item.root, CancelToken());
+    }));
 }
 
 void AppController::measureFolderSizes()

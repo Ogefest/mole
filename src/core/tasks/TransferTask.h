@@ -3,6 +3,7 @@
 #include "core/tasks/Task.h"
 #include "core/vfs/IFileSystem.h"
 
+#include <QHash>
 #include <QSet>
 #include <QStringList>
 
@@ -52,6 +53,15 @@ public:
         /// ignored when there is more than one source, since there would be
         /// nothing sensible to call the rest.
         QString targetName;
+        /// Renames each source on arrival, keyed by the source's uri as a
+        /// string. For a transfer whose sources would otherwise arrive under
+        /// names they do not have -- the root of an archive has none, and
+        /// extracting several archives into one folder gives each a folder of
+        /// its own named after it. Wins over targetName. See MOLE-507.
+        QHash<QString, QString> arrivalNames;
+        /// What the jobs list calls it, when "Copy 2 items" would describe it
+        /// wrongly -- an extraction is a copy, and is not what anybody asked for.
+        QString title;
         /// Asked when a file fails: the root of a drive this transfer depends on
         /// that is no longer there, if one has gone. A stick pulled out mid-copy
         /// otherwise fails as a run of files that could not be read, which is the

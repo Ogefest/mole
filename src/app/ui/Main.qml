@@ -350,6 +350,7 @@ ApplicationWindow {
         target: App
         function onDrivesRequested() { drivesDialog.open() }
         function onCompressionRequested() { compressDialog.open() }
+        function onExtractionRequested() { extractDialog.open() }
         function onCredentialsRequested() { unlockDialog.open() }
         function onArchivePassphraseRequested(archiveName) {
             archivePassphraseDialog.archiveName = archiveName
@@ -504,6 +505,7 @@ ApplicationWindow {
     AppMenu { id: appMenu }
     CommandPalette { id: commandPalette }
     CompressDialog { id: compressDialog }
+    ExtractDialog { id: extractDialog }
 
     // Last stop for navigation keys.
     //

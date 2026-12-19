@@ -680,9 +680,15 @@ Result<void> ArchiveFileSystem::ensureIndexed()
         // reported success. See MOLE-352.
         node.encrypted = archive_entry_is_data_encrypted(entry) != 0;
         node.isSymlink = filetype == AE_IFLNK;
-        if (node.isSymlink) {
+        if (node.isSymlink && !node.encrypted) {
             node.linkTarget = nameFromHeader(archive_entry_symlink_utf8(entry), archive_entry_symlink(entry));
         }
+        // A zip keeps a link's target as the entry's data, so `zip -P` encrypts
+        // it -- and libarchive hands the ciphertext over as the target whether
+        // or not it has the password. Measured with 3.7.4: the link comes back
+        // pointing at sixteen bytes of noise. No target at all, then, which is
+        // a link that can be listed and refused by name, rather than one that
+        // extracts as a link to nowhere. See MOLE-507.
         // A hard link carries no data of its own: the bytes are in the member it
         // names, and reading the entry itself gives nothing at all.
         if (const QString hard
@@ -904,6 +910,10 @@ Result<QString> ArchiveFileSystem::readLink(const VfsUri& link)
     if (node == m_nodes.constEnd())
         return VfsError::make(
             VfsError::NotFound, QStringLiteral("No such entry in archive: %1").arg(link.path()));
+    if (node->isSymlink && node->encrypted) {
+        return VfsError::make(VfsError::NotSupported,
+            QStringLiteral("Where %1 points is encrypted, and cannot be read from a zip").arg(link.path()));
+    }
     if (!node->isSymlink || node->linkTarget.isEmpty()) {
         return VfsError::make(VfsError::NotALink, QStringLiteral("Not a symbolic link: %1").arg(link.path()));
     }

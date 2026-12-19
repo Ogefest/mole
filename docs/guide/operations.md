@@ -67,6 +67,35 @@ sinking the whole archive.
 
 It writes a new archive and nothing else — archive mounts stay read-only.
 
+## Extracting
+
+**Operations → Extract…** unpacks an archive into a folder. It is offered when the row
+under the cursor, or every ticked row, is an archive Mole can open — the same files
+that open as a folder when you press Enter on them.
+
+The dialog asks one thing: where.
+
+- **Into a new folder beside it** is the default, named after the archive with its
+  suffix taken off: `photos.tar.gz` unpacks into `photos`. Unpacking never scatters
+  files into a folder that already holds others, so if `photos` is already there the
+  suggestion becomes `photos (2)`. The name can be changed before pressing Extract.
+- **Into the other pane** is offered when two panes are open. The archive arrives as a
+  folder named after it inside the folder shown there, and because that is a place you
+  chose, what happens when something is already there is asked the way a copy asks it.
+
+Several ticked archives are one job, each into a folder of its own. It runs in the
+background, shows in the jobs list and can be cancelled there. A password-protected
+zip asks for its password once, before anything is written.
+
+It is the same copy as `F5`, so the same things hold: a link arrives as a link, a pipe
+or a device node is refused by name rather than written as an empty file, a name the
+destination cannot hold is refused before anything is written, and a member whose path
+tries to climb out of the archive stays inside it. That is also the other way to
+extract: open the archive, tick what you want, and `F5` it into the other pane. One
+exception, from the library Mole reads archives with: in a password-protected zip,
+where a link points is encrypted and cannot be read back, so such a link is listed as
+not extracted rather than written pointing at nothing.
+
 ## What an operation is aimed at
 
 Every dialog that deletes, overwrites or packs lists the files by name rather than

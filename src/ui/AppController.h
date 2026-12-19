@@ -12,6 +12,7 @@
 
 #include "core/automation/Scheduler.h"
 #include "core/data/JsonFileStore.h"
+#include "core/tasks/TransferTask.h"
 
 #include <QObject>
 #include <QStringList>
@@ -561,6 +562,29 @@ public:
     /// is written -- and only then, and only if every one of them could be read.
     Q_INVOKABLE void compressSelection(const QString& archiveName, const QString& format,
         const QString& passphrase = {}, bool removeSources = false);
+
+    /// Whether Extract… has something to act on: the row under the cursor, or
+    /// every ticked row, is a local file something can mount as an archive.
+    Q_INVOKABLE bool canExtract() const;
+    /// What the extract dialog shows before anything happens: `count`, the
+    /// `archiveName` and suggested `folderName` when there is one archive,
+    /// `besidePath` for the folder it unpacks beside, and `otherPanePath` when a
+    /// second pane is open to unpack into instead. No I/O beyond whether the
+    /// suggested folder is already there.
+    Q_INVOKABLE QVariantMap extractionPlan() const;
+    /// Unpacks what canExtract() named. Beside the archive, each into a new
+    /// folder of its own that never merges into one already there -- `photos
+    /// (2)` rather than into `photos`. Into the other pane, each into a folder
+    /// named after it, through the copy's own `conflict` handling (`fail`,
+    /// `skip`, `overwrite`). `folderName` overrides the name for one archive.
+    Q_INVOKABLE void extractSelection(bool intoOtherPane, const QString& folderName, const QString& conflict);
+    /// The same, for archives and a destination named outright. `freeNames`
+    /// is what "beside" means: a folder that is already there is never merged
+    /// into. `submitted` is handed the job just before it is queued, which is
+    /// after the archives have been read and any password asked for. See MOLE-507.
+    void extractArchives(const QStringList& archiveUris, const VfsUri& into, bool freeNames,
+        const QString& folderName, TransferTask::Conflict conflict,
+        std::function<void(Task*)> submitted = {});
     /// Starts a scan with no dialog in the way, for whoever already knows what
     /// they are asking for.
     ///
@@ -694,6 +718,8 @@ signals:
     /// The shell asks for the little dialog: a name and a format are the user's to
     /// choose, and a controller has no business owning a window.
     void compressionRequested();
+    /// The shell should show the extract dialog.
+    void extractionRequested();
     /// A menu entry whose body is a QML dialog was picked; the shell decides
     /// which one to show. Keeps dialog markup out of C++.
     void dialogRequested(const QString& actionId);
@@ -720,6 +746,11 @@ private slots:
 private:
     /// previewFile() once nothing stands in the way of reading the file.
     void showInPreview(const QString& uri);
+    /// The suffixes something can mount, without the dot.
+    QStringList mountableSuffixes() const;
+    /// The ticked rows, or the row under the cursor, when every one of them is
+    /// an archive on a local disk; empty otherwise.
+    QStringList extractionTargets() const;
     /// Turns a store's "that did not reach the disk" into something the user
     /// sees, and its "I could not read this and kept it" into the same.
     ///

@@ -22,15 +22,19 @@
 #include "core/sets/FileSetStore.h"
 #include "core/settings/Preferences.h"
 #include "core/tasks/TaskManager.h"
+#include "core/tasks/TransferTask.h"
 #include "core/vfs/VfsManager.h"
 #include "core/vfs/backends/MemoryFileSystem.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+
+#include <filesystem>
 
 using namespace mole;
 using namespace mole::test;
@@ -84,6 +88,12 @@ private slots:
     void openingAnArchiveMovesTheTabTheRowWasActivatedIn();
     void aUriIntoAnArchiveWithNoMountRebuildsIt();
     void anEncryptedArchiveAsksForItsPasswordOnceBeforeItIsRead();
+    void extractingAnArchiveWritesItsTreeBesideItMemberForMember_data();
+    void extractingAnArchiveWritesItsTreeBesideItMemberForMember();
+    void extractingBesideAFolderOfTheSameNameMakesANewOneRatherThanMerging();
+    void severalArchivesAreOneJobEachIntoItsOwnFolder();
+    void aCancelledExtractionStopsAndSaysSo();
+    void extractingAnEncryptedZipAsksForItsPasswordOnceFirst();
     void thePreviewsOwnMountIsInternalAndNotAnUnlistedOne();
     void aScanIndexesWhatIsInsideAnArchive();
     void dualPaneIsItsOwnFeature();
@@ -1445,6 +1455,256 @@ void TestAppIntegration::anEncryptedArchiveAsksForItsPasswordOnceBeforeItIsRead(
     QCOMPARE(ran, 2);
     Result<std::unique_ptr<QIODevice>> read = fs->openRead(VfsUri::fromString(member));
     QVERIFY2(read.ok(), qPrintable(read.error().message));
+}
+
+namespace {
+
+/// Everything under `root`, as relative path -> what it is: a folder, a link and
+/// the text it points at, or a file and its bytes. Links are read rather than
+/// followed, so a tree whose link arrived as a copy of its target is a
+/// different tree.
+QMap<QString, QByteArray> treeOf(const QString& root)
+{
+    QMap<QString, QByteArray> out;
+    QDirIterator it(root, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
+        QDirIterator::Subdirectories);
+    const QDir base(root);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QFileInfo info(path);
+        const QString relative = base.relativeFilePath(path);
+        if (info.isSymLink()) {
+            std::error_code ignored;
+            out.insert(relative,
+                "link:"
+                    + QByteArray::fromStdString(
+                        std::filesystem::read_symlink(path.toStdString(), ignored).string()));
+        } else if (info.isDir()) {
+            out.insert(relative, "dir");
+        } else {
+            QFile file(path);
+            out.insert(relative, file.open(QIODevice::ReadOnly) ? "file:" + file.readAll() : "unreadable");
+        }
+    }
+    return out;
+}
+
+/// The tree every extraction case packs: nested folders, an empty one, a link,
+/// and a name that is not ASCII.
+bool writeExtractionSource(TempTree& tree, const QString& under)
+{
+    QByteArray payload(70 * 1024, Qt::Uninitialized);
+    for (int i = 0; i < payload.size(); ++i)
+        payload[i] = static_cast<char>(i * 31 % 251);
+    if (!tree.writeFile(under + QStringLiteral("/top.txt"), "at the top\n")
+        || !tree.writeFile(under + QStringLiteral("/dir/sub/deep.bin"), payload)
+        || !tree.makeDirs(under + QStringLiteral("/empty"))
+        || !tree.writeFile(under + QStringLiteral("/zażółć gęślą.txt"), "not ascii\n")) {
+        return false;
+    }
+    return QFile::link(QStringLiteral("sub/deep.bin"), tree.absolute(under + QStringLiteral("/dir/link")));
+}
+
+/// `sourceDir` packed as `kind` ("zip" or "tar.gz") into `archivePath`, with
+/// whatever the machine has. False when it has nothing.
+bool packForExtraction(const QString& sourceDir, const QString& archivePath, const QString& kind)
+{
+    const bool zip = kind == QLatin1String("zip");
+    const QString tool = QStandardPaths::findExecutable(zip ? QStringLiteral("zip") : QStringLiteral("tar"));
+    if (tool.isEmpty())
+        return false;
+    QProcess pack;
+    pack.setWorkingDirectory(sourceDir);
+    // -y keeps a link a link; without it zip stores what the link points at.
+    pack.start(tool,
+        zip ? QStringList { QStringLiteral("-qry"), archivePath, QStringLiteral(".") }
+            : QStringList { QStringLiteral("-czf"), archivePath, QStringLiteral(".") });
+    return pack.waitForFinished(30000) && pack.exitCode() == 0;
+}
+
+} // namespace
+
+void TestAppIntegration::extractingAnArchiveWritesItsTreeBesideItMemberForMember_data()
+{
+    QTest::addColumn<QString>("kind");
+    QTest::newRow("zip") << QStringLiteral("zip");
+    QTest::newRow("tar.gz") << QStringLiteral("tar.gz");
+}
+
+void TestAppIntegration::extractingAnArchiveWritesItsTreeBesideItMemberForMember()
+{
+    // Unpacking is the copy F5 runs, from the archive's mount into a folder --
+    // so the first question is whether that copy brings the whole tree out:
+    // nested folders, an empty one, a link as a link, a name that is not ASCII,
+    // byte for byte. See MOLE-507.
+    if (!QDir(QStringLiteral(MOLE_TEST_PLUGIN_DIR)).exists())
+        QSKIP("archive plugin was not built");
+    QFETCH(QString, kind);
+    QVERIFY(writeExtractionSource(*m_tree, QStringLiteral("source")));
+    const QString archivePath = m_tree->absolute(QStringLiteral("bundle.") + kind);
+    if (!packForExtraction(m_tree->absolute(QStringLiteral("source")), archivePath, kind))
+        QSKIP("nothing here can build the fixture");
+    const QMap<QString, QByteArray> expected = treeOf(m_tree->absolute(QStringLiteral("source")));
+    QVERIFY(expected.contains(QStringLiteral("empty")));
+    QCOMPARE(expected.value(QStringLiteral("dir/link")), QByteArray("link:sub/deep.bin"));
+
+    // The F5 route first, which the ticket asked to be established before
+    // anything was built on it: every row of the archive's root, copied into a
+    // folder.
+    const QString root = m_app->openArchive(VfsUri::fromLocalPath(archivePath).toString());
+    QVERIFY(!root.isEmpty());
+    {
+        const VfsUri rootUri = VfsUri::fromString(root);
+        const FileSystemPtr inside = m_app->services().vfs->resolve(rootUri);
+        const Result<FileEntryList> rows = inside->list(rootUri, CancelToken());
+        QVERIFY2(rows.ok(), qPrintable(rows.error().message));
+        QVERIFY(m_tree->makeDirs(QStringLiteral("by-f5")));
+        TransferTask::Request copy;
+        copy.sourceFileSystem = inside;
+        copy.targetFileSystem = m_app->services().vfs->resolve(m_tree->rootUri());
+        for (const FileEntry& row : rows.value())
+            copy.sources.append(row.uri);
+        copy.targetDirectory = m_tree->rootUri().child(QStringLiteral("by-f5"));
+        auto* task = new TransferTask(copy);
+        m_app->services().tasks->submit(task);
+        QVERIFY(waitForTask(task, 30000));
+        QVERIFY2(task->failures().isEmpty(), qPrintable(task->failures().join(QLatin1String("; "))));
+        QCOMPARE(treeOf(m_tree->absolute(QStringLiteral("by-f5"))), expected);
+    }
+
+    // And Extract…, beside the archive, into a folder named after it.
+    Task* job = nullptr;
+    m_app->extractArchives({ VfsUri::fromLocalPath(archivePath).toString() }, m_tree->rootUri(), true, {},
+        TransferTask::Conflict::Fail, [&job](Task* queued) { job = queued; });
+    QVERIFY(waitFor([&job] { return job != nullptr; }, 30000));
+    QVERIFY(waitForTask(job, 30000));
+    QCOMPARE(job->state(), Task::State::Succeeded);
+    QVERIFY2(job->title().startsWith(QStringLiteral("Extract")), qPrintable(job->title()));
+    QCOMPARE(treeOf(m_tree->absolute(QStringLiteral("bundle"))), expected);
+}
+
+void TestAppIntegration::extractingBesideAFolderOfTheSameNameMakesANewOneRatherThanMerging()
+{
+    if (!QDir(QStringLiteral(MOLE_TEST_PLUGIN_DIR)).exists())
+        QSKIP("archive plugin was not built");
+    QVERIFY(writeExtractionSource(*m_tree, QStringLiteral("source")));
+    const QString archivePath = m_tree->absolute(QStringLiteral("photos.tar.gz"));
+    if (!packForExtraction(m_tree->absolute(QStringLiteral("source")), archivePath, QStringLiteral("tar.gz")))
+        QSKIP("nothing here can build the fixture");
+    // Somebody's own folder, already called what the archive would be.
+    QVERIFY(m_tree->writeFile(QStringLiteral("photos/mine.txt"), "keep me"));
+
+    Task* job = nullptr;
+    m_app->extractArchives({ VfsUri::fromLocalPath(archivePath).toString() }, m_tree->rootUri(), true, {},
+        TransferTask::Conflict::Fail, [&job](Task* queued) { job = queued; });
+    QVERIFY(waitFor([&job] { return job != nullptr; }, 30000));
+    QVERIFY(waitForTask(job, 30000));
+    QCOMPARE(job->state(), Task::State::Succeeded);
+
+    QCOMPARE(treeOf(m_tree->absolute(QStringLiteral("photos"))),
+        (QMap<QString, QByteArray> { { QStringLiteral("mine.txt"), "file:keep me" } }));
+    QCOMPARE(treeOf(m_tree->absolute(QStringLiteral("photos (2)"))),
+        treeOf(m_tree->absolute(QStringLiteral("source"))));
+    // And nothing it mounted to read the archive is left behind.
+    for (const Mount& mount : m_app->services().vfs->mounts())
+        QVERIFY2(mount.root.scheme() != QLatin1String("archive"), qPrintable(mount.root.toString()));
+}
+
+void TestAppIntegration::severalArchivesAreOneJobEachIntoItsOwnFolder()
+{
+    if (!QDir(QStringLiteral(MOLE_TEST_PLUGIN_DIR)).exists())
+        QSKIP("archive plugin was not built");
+    QVERIFY(writeExtractionSource(*m_tree, QStringLiteral("source")));
+    const QString zip = m_tree->absolute(QStringLiteral("first.zip"));
+    const QString tgz = m_tree->absolute(QStringLiteral("second.tar.gz"));
+    if (!packForExtraction(m_tree->absolute(QStringLiteral("source")), zip, QStringLiteral("zip"))
+        || !packForExtraction(m_tree->absolute(QStringLiteral("source")), tgz, QStringLiteral("tar.gz"))) {
+        QSKIP("nothing here can build the fixtures");
+    }
+
+    int jobs = 0;
+    Task* job = nullptr;
+    m_app->extractArchives({ VfsUri::fromLocalPath(zip).toString(), VfsUri::fromLocalPath(tgz).toString() },
+        m_tree->rootUri(), true, {}, TransferTask::Conflict::Fail, [&](Task* queued) {
+            job = queued;
+            ++jobs;
+        });
+    QVERIFY(waitFor([&job] { return job != nullptr; }, 30000));
+    QVERIFY(waitForTask(job, 30000));
+    QCOMPARE(jobs, 1);
+    QCOMPARE(job->state(), Task::State::Succeeded);
+    const QMap<QString, QByteArray> expected = treeOf(m_tree->absolute(QStringLiteral("source")));
+    QCOMPARE(treeOf(m_tree->absolute(QStringLiteral("first"))), expected);
+    QCOMPARE(treeOf(m_tree->absolute(QStringLiteral("second"))), expected);
+}
+
+void TestAppIntegration::aCancelledExtractionStopsAndSaysSo()
+{
+    // Cancelled before the copy is under way, which is a condition and not a
+    // race: the job is handed over before it is queued, and a job cancelled then
+    // never starts. A cancel part way through is the copy's own, and
+    // tst_TransferTask covers it.
+    if (!QDir(QStringLiteral(MOLE_TEST_PLUGIN_DIR)).exists())
+        QSKIP("archive plugin was not built");
+    QVERIFY(writeExtractionSource(*m_tree, QStringLiteral("source")));
+    const QString archivePath = m_tree->absolute(QStringLiteral("bundle.zip"));
+    if (!packForExtraction(m_tree->absolute(QStringLiteral("source")), archivePath, QStringLiteral("zip")))
+        QSKIP("nothing here can build the fixture");
+
+    Task* job = nullptr;
+    m_app->extractArchives({ VfsUri::fromLocalPath(archivePath).toString() }, m_tree->rootUri(), true, {},
+        TransferTask::Conflict::Fail, [&job](Task* queued) {
+            job = queued;
+            queued->requestCancel();
+        });
+    QVERIFY(waitFor([&job] { return job != nullptr; }, 30000));
+    QVERIFY(waitForTask(job, 30000));
+    QCOMPARE(job->state(), Task::State::Cancelled);
+    QVERIFY2(!QFileInfo::exists(m_tree->absolute(QStringLiteral("bundle/top.txt"))),
+        "a cancelled job wrote files");
+}
+
+void TestAppIntegration::extractingAnEncryptedZipAsksForItsPasswordOnceFirst()
+{
+    // Once for the archive, before the job, rather than once per member inside
+    // it -- the path MOLE-506 built, which is why this ticket came second.
+    if (!QDir(QStringLiteral(MOLE_TEST_PLUGIN_DIR)).exists())
+        QSKIP("archive plugin was not built");
+    const QString zip = QStandardPaths::findExecutable(QStringLiteral("zip"));
+    if (zip.isEmpty())
+        QSKIP("zip is not available to build a fixture");
+    QVERIFY(writeExtractionSource(*m_tree, QStringLiteral("source")));
+    const QString archivePath = m_tree->absolute(QStringLiteral("locked.zip"));
+    QProcess pack;
+    pack.setWorkingDirectory(m_tree->absolute(QStringLiteral("source")));
+    pack.start(zip,
+        { QStringLiteral("-qry"), QStringLiteral("-P"), QStringLiteral("hush"), archivePath,
+            QStringLiteral(".") });
+    QVERIFY(pack.waitForFinished(30000));
+    QCOMPARE(pack.exitCode(), 0);
+
+    QSignalSpy asked(m_app.get(), &AppController::archivePassphraseRequested);
+    Task* job = nullptr;
+    m_app->extractArchives({ VfsUri::fromLocalPath(archivePath).toString() }, m_tree->rootUri(), true, {},
+        TransferTask::Conflict::Fail, [&job](Task* queued) { job = queued; });
+    QVERIFY(waitFor([&asked] { return asked.size() == 1; }, 30000));
+    QVERIFY2(!job, "nothing is queued before the password is given");
+
+    m_app->supplyArchivePassphrase(QStringLiteral("hush"));
+    QVERIFY(waitFor([&job] { return job != nullptr; }, 30000));
+    QVERIFY(waitForTask(job, 30000));
+    QCOMPARE(job->state(), Task::State::Succeeded);
+    QCOMPARE(asked.size(), 1);
+
+    // Everything but the link, which `zip -P` encrypted where it points and
+    // libarchive cannot decrypt: it is refused by name, not written pointing at
+    // noise -- which is what it did before this case was written.
+    QMap<QString, QByteArray> expected = treeOf(m_tree->absolute(QStringLiteral("source")));
+    expected.remove(QStringLiteral("dir/link"));
+    QCOMPARE(treeOf(m_tree->absolute(QStringLiteral("locked"))), expected);
+    const QStringList failures = static_cast<TransferTask*>(job)->failures();
+    QCOMPARE(failures.size(), 1);
+    QVERIFY2(failures.first().contains(QStringLiteral("link")), qPrintable(failures.first()));
 }
 
 void TestAppIntegration::aUriIntoAnArchiveWithNoMountRebuildsIt()

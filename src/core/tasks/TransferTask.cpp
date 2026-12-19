@@ -24,7 +24,9 @@ namespace {
 } // namespace
 
 TransferTask::TransferTask(Request request, QObject* parent)
-    : Task(describe(request.mode, static_cast<int>(request.sources.size())), parent)
+    : Task(request.title.isEmpty() ? describe(request.mode, static_cast<int>(request.sources.size()))
+                                   : request.title,
+          parent)
     , m_request(std::move(request))
 {
     // The source, as SyncTask does: one lane per task, because a task holding two
@@ -113,6 +115,10 @@ std::optional<VfsError> TransferTask::refusalFor(const VfsUri& source, bool sour
 
 QString TransferTask::arrivalNameFor(const VfsUri& source) const
 {
+    if (const auto named = m_request.arrivalNames.constFind(source.toString());
+        named != m_request.arrivalNames.constEnd() && !named->isEmpty()) {
+        return *named;
+    }
     return (m_request.sources.size() == 1 && !m_request.targetName.isEmpty()) ? m_request.targetName
                                                                               : source.fileName();
 }

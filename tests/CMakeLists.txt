@@ -369,6 +369,7 @@ mole_add_test(tst_ContentSearch     SOURCES core/tst_ContentSearch.cpp)
 mole_add_test(tst_QueryLine         SOURCES core/tst_QueryLine.cpp)
 mole_add_test(tst_EventBus          SOURCES core/tst_EventBus.cpp)
 mole_add_test(tst_TransferTask      SOURCES core/tst_TransferTask.cpp)
+mole_add_test(tst_Extraction        SOURCES core/tst_Extraction.cpp)
 
 # A file arrives whole, or the copy says it did not: every pair of the backends
 # that need no server, at every boundary size the copy loop has.

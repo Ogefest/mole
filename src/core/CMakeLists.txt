@@ -96,6 +96,8 @@ add_library(mole_core STATIC
     tasks/ReadRangeTask.cpp
     tasks/TransferTask.h
     tasks/TransferTask.cpp
+    tasks/Extraction.h
+    tasks/Extraction.cpp
     settings/Preferences.h
     settings/Preferences.cpp
     tasks/FolderSizesTask.h
