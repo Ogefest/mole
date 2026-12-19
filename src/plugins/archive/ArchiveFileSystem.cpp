@@ -502,10 +502,17 @@ namespace {
 
             int at = 0;
             while (struct archive_entry* entry = m_reader->nextHeader()) {
-                const bool isTheOne = m_ordinal >= 0
-                    ? at == m_ordinal
-                    : pathOfEntry(entry, m_archivePath, m_open.singleStream, m_reader->isZip())
+                // The position tells two members of one name apart (MOLE-352),
+                // and the name is still asked: the index is built once per mount
+                // and every read opens the file again, so an archive replaced
+                // under the same name answered a read of notes.txt with whatever
+                // now sat at that position, at the old size. A position that
+                // holds another name is the member having vanished. See MOLE-536.
+                const bool isTheOne = (m_ordinal < 0 || at == m_ordinal)
+                    && pathOfEntry(entry, m_archivePath, m_open.singleStream, m_reader->isZip())
                         == m_memberPath;
+                if (m_ordinal >= 0 && at == m_ordinal && !isTheOne)
+                    break;
                 if (isTheOne) {
                     // The data and not the metadata: a zip encrypts what is in
                     // a member and leaves its name readable, which is why the

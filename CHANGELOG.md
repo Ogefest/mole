@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-536 An archive replaced while it is open no longer serves another file's bytes under a member's name
 2026-12-19 #MOLE-535 Reading where a link points and checking an archive before extracting are ordinary tasks, and quitting waits for the credential store
 2026-12-19 #MOLE-534 Finished thumbnails, listings and other background reads are let go of within a minute instead of an hour
 2026-12-19 #MOLE-533 Quitting while thumbnails are still being made no longer writes into a freed cache

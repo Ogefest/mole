@@ -242,6 +242,36 @@ QString zipCryptoArchive(
     return path;
 }
 
+/// A plain tar holding `files` in exactly this order, through libarchive's own
+/// writer. Empty when it could not be written.
+QString tarInOrder(const QString& path, const QList<QPair<QString, QByteArray>>& files)
+{
+    struct archive* writer = archive_write_new();
+    if (!writer)
+        return {};
+    const auto done = qScopeGuard([writer] { archive_write_free(writer); });
+    if (archive_write_set_format_pax_restricted(writer) != ARCHIVE_OK
+        || archive_write_open_filename(writer, QFile::encodeName(path).constData()) != ARCHIVE_OK) {
+        return {};
+    }
+    for (const auto& [name, contents] : files) {
+        struct archive_entry* entry = archive_entry_new();
+        archive_entry_set_pathname_utf8(entry, name.toUtf8().constData());
+        archive_entry_set_filetype(entry, AE_IFREG);
+        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_size(entry, contents.size());
+        const bool written = archive_write_header(writer, entry) == ARCHIVE_OK
+            && archive_write_data(writer, contents.constData(), static_cast<size_t>(contents.size()))
+                == contents.size();
+        archive_entry_free(entry);
+        if (!written)
+            return {};
+    }
+    if (archive_write_close(writer) != ARCHIVE_OK)
+        return {};
+    return path;
+}
+
 } // namespace
 
 class TestArchiveFileSystem : public QObject
@@ -287,6 +317,7 @@ private slots:
     void anArchiveInsideAnArchiveCannotBeOpenedInPlace();
 
     void everyMemberIsListedWhateverLocaleTheProcessIsIn();
+    void anArchiveReplacedUnderTheMountDoesNotServeAnotherMember();
     void aTarballCutShortIsAnErrorRatherThanTheTreeItGotThrough();
     void aTextFileNamedZipThatAFormatBidsForFailsCleanly();
     void twoEntriesWithOneNameReadTheOneTheListingDescribes();
@@ -1760,6 +1791,39 @@ void TestArchiveFileSystem::anArchiveWhoseListingIsEncryptedSaysSoRatherThanThat
     const Result<void> offered = fs->supplyPassphrase(QStringLiteral("fixture"));
     QVERIFY(!offered.ok());
     QCOMPARE(offered.error().code, VfsError::NotSupported);
+}
+
+/// An archive replaced, under the same name, while it was mounted.
+///
+/// A member was found by its position alone once the index knew it, and every
+/// read opens the file again -- so after the archive was packed again with its
+/// members in another order, a read of notes.txt answered with whatever now sat
+/// at that position, at the old size. The name is asked as well now, and a
+/// position that holds another name is the member having gone. See MOLE-536.
+void TestArchiveFileSystem::anArchiveReplacedUnderTheMountDoesNotServeAnotherMember()
+{
+    const QString path = QDir(m_workspace->path()).filePath(QStringLiteral("replaced.tar"));
+    QVERIFY(!tarInOrder(path,
+        { { QStringLiteral("notes.txt"), QByteArray("the notes") },
+            { QStringLiteral("secret.txt"), QByteArray("not the notes") } })
+            .isEmpty());
+
+    const FileSystemPtr fs = openArchive(path);
+    QVERIFY(fs->list(rootOf(path), CancelToken()).ok());
+
+    // Packed again, the other way round, and nothing else told.
+    QVERIFY(QFile::remove(path));
+    QVERIFY(!tarInOrder(path,
+        { { QStringLiteral("secret.txt"), QByteArray("not the notes") },
+            { QStringLiteral("other.txt"), QByteArray("something else") } })
+            .isEmpty());
+
+    Result<std::unique_ptr<QIODevice>> opened = fs->openRead(rootOf(path).child(QStringLiteral("notes.txt")));
+    if (opened.ok()) {
+        QFAIL(qPrintable(QStringLiteral("notes.txt was read as \"%1\"")
+                .arg(QString::fromUtf8(opened.value()->readAll()))));
+    }
+    QCOMPARE(opened.error().code, VfsError::NotFound);
 }
 
 MOLE_TEST_MAIN(TestArchiveFileSystem)
