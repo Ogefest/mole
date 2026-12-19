@@ -1896,10 +1896,15 @@ void TestWalkthrough::aLongGlyphInThePaletteStaysInItsColumn()
         qPrintable(QStringLiteral("%1 px of glyph drawn in a %2 px column with nothing to cut it")
                 .arg(drawn)
                 .arg(wordy->width())));
-    const QList<QQuickItem*> row = wordy->parentItem()->childItems();
-    const int at = row.indexOf(wordy);
+    // Since MOLE-545 the glyph shares its column with the bundled icon, so the
+    // column is the glyph's parent and the title is the column's neighbour.
+    QQuickItem* column = wordy->parentItem();
+    QVERIFY(column);
+    QVERIFY2(wordy->width() <= column->width(), "the glyph is wider than its column");
+    const QList<QQuickItem*> row = column->parentItem()->childItems();
+    const int at = row.indexOf(column);
     QVERIFY(at >= 0 && at + 1 < row.size());
-    QVERIFY(wordy->x() + wordy->width() <= row.at(at + 1)->x());
+    QVERIFY(column->x() + column->width() <= row.at(at + 1)->x());
 
     QVERIFY(QMetaObject::invokeMethod(palette, "close"));
     QVERIFY(m_harness->until([palette] { return !palette->property("opened").toBool(); }));
