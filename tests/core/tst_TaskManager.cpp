@@ -11,10 +11,12 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSemaphore>
 #include <QSignalSpy>
 #include <QThread>
+#include <QThreadPool>
 
 #include <atomic>
 #include <cmath>
@@ -35,6 +37,7 @@ private slots:
     void progressUpdatesReachTheUiThread();
     void activeCountTracksRunningTasks();
     void clearFinishedKeepsRunningTasks();
+    void clearingATaskAsItsFinalStateArrivesStillGivesItsLaneBack();
     void destroyingManagerCancelsAndWaits();
 
     void finishedTasksAreStampedAndRetired();
@@ -1167,6 +1170,48 @@ void TestTaskManager::everyTaskHandedADriveDeclaresIt()
     QVERIFY2(silent.isEmpty(),
         qPrintable(QStringLiteral("handed a drive and does not say which: %1")
                        .arg(silent.join(QStringLiteral(", ")))));
+}
+
+/// Clearing finished tasks from a handler of the last one's final state.
+///
+/// execute() posted the final state, and then -- after two log lines that read
+/// the task -- a second call that emitted finished(). The first made
+/// isFinished() true, so "Clear finished" could delete the task before the
+/// second was delivered: it was dropped with the object, onTaskFinished()
+/// never ran, the active count stayed one too high and the task's lane was a
+/// slot short for the rest of the session. The test makes that window certain
+/// rather than likely: the UI thread waits for the worker to leave execute()
+/// altogether, so everything it posts is queued, and the handler deletes the
+/// task at once. See MOLE-531.
+void TestTaskManager::clearingATaskAsItsFinalStateArrivesStillGivesItsLaneBack()
+{
+    TaskManager manager;
+    auto drive = std::make_shared<MemoryFileSystem>();
+    drive->addFile(QStringLiteral("/note.txt"), QByteArray("x"));
+
+    auto* task = new ListDirectoryTask(drive, VfsUri::fromString(QStringLiteral("mem:///")));
+    connect(task, &Task::stateChanged, &manager, [&manager, task] {
+        if (task->isFinished()) {
+            manager.clearFinished();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+    });
+    QPointer<Task> watch(task);
+    manager.submit(task);
+
+    QThreadPool* pool = manager.findChild<QThreadPool*>();
+    QVERIFY(pool);
+    QVERIFY(pool->waitForDone(30000));
+
+    QVERIFY2(waitFor([&watch] { return watch.isNull(); }), "the finished task was never cleared");
+    QVERIFY2(waitFor([&manager] { return manager.activeCount() == 0; }),
+        qPrintable(QStringLiteral("%1 task(s) still counted as running").arg(manager.activeCount())));
+
+    // And the lane is whole: the next listing of the same drive runs.
+    auto* next = new ListDirectoryTask(drive, VfsUri::fromString(QStringLiteral("mem:///")));
+    manager.submit(next);
+    QVERIFY(waitForTask(next));
+    QCOMPARE(next->state(), Task::State::Succeeded);
 }
 
 MOLE_TEST_MAIN(TestTaskManager)

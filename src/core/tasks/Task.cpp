@@ -46,10 +46,9 @@ void Task::execute()
     // all. The token is cooperative and this is the first place it can be
     // co-operated with. See MOLE-362.
     if (m_cancel.isCancelled()) {
-        setState(State::Cancelled);
         qCDebug(
             taskLog, "%s [%s]: cancelled before it started", qPrintable(m_title), qPrintable(m_id.left(8)));
-        QMetaObject::invokeMethod(this, [this] { emit finished(); }, Qt::QueuedConnection);
+        finishAs(State::Cancelled);
         return;
     }
 
@@ -108,14 +107,13 @@ void Task::execute()
     const bool stoppedForACancel = m_cancel.wasNoticed() || m_error.code == VfsError::Cancelled;
 
     const char* outcome = "finished";
+    State final = State::Succeeded;
     if (stoppedForACancel) {
-        setState(State::Cancelled);
+        final = State::Cancelled;
         outcome = "cancelled";
     } else if (m_error.isError()) {
-        setState(State::Failed);
+        final = State::Failed;
         outcome = "failed";
-    } else {
-        setState(State::Succeeded);
     }
 
     if (loud) {
@@ -137,8 +135,34 @@ void Task::execute()
         qCWarning(taskLog, "%s failed: %s", qPrintable(m_title), qPrintable(m_error.message));
     }
 
-    // Queued so the UI observes finished() after the final state change.
-    QMetaObject::invokeMethod(this, [this] { emit finished(); }, Qt::QueuedConnection);
+    // The last thing this thread does with the task. See finishAs().
+    finishAs(final);
+}
+
+void Task::finishAs(State state)
+{
+    // **One call, and nothing on this thread after it.** The final state used
+    // to be posted first and finished() second, with two log lines between
+    // them that read the task. The first made isFinished() true, so "Clear
+    // finished" could delete the task before the second was delivered: the
+    // worker read a freed object, the finished() post was dropped with it,
+    // TaskManager::onTaskFinished() never ran, and the active count stayed one
+    // too high and the task's lane a slot short for the rest of the session.
+    // See MOLE-531.
+    //
+    // Inside the call, finished() goes before stateChanged(), with the state
+    // already set: whoever handles finished() sees the final state, and a
+    // stateChanged() handler that deletes the task -- clearing the list -- is
+    // the last thing to touch it.
+    QMetaObject::invokeMethod(
+        this,
+        [this, state] {
+            const bool changed = recordState(state);
+            emit finished();
+            if (changed)
+                emit stateChanged();
+        },
+        Qt::QueuedConnection);
 }
 
 void Task::setProgress(int percent)
@@ -485,23 +509,29 @@ void Task::reportTimeLeft(qint64 done)
         TaskMetrics::kTimeLeft, QStringLiteral("Left"), {}, m_timeLeftMs, TaskMetric::Kind::Duration, 35 });
 }
 
+bool Task::recordState(State state)
+{
+    if (m_state == state)
+        return false;
+    m_state = state;
+    if (state == State::Running && !m_startedAt.isValid())
+        m_startedAt = QDateTime::currentDateTime();
+    // Stamped on the UI thread with the rest of the state, so the
+    // retention sweep and the list always agree about when this ended.
+    if (isFinished() && !m_finishedAt.isValid())
+        m_finishedAt = QDateTime::currentDateTime();
+    if (isFinished() && m_finishedElapsedMs < 0 && (m_since.isValid() || m_elapsedSource))
+        m_finishedElapsedMs = elapsedNow();
+    return true;
+}
+
 void Task::setState(State state)
 {
     QMetaObject::invokeMethod(
         this,
         [this, state] {
-            if (m_state == state)
-                return;
-            m_state = state;
-            if (state == State::Running && !m_startedAt.isValid())
-                m_startedAt = QDateTime::currentDateTime();
-            // Stamped on the UI thread with the rest of the state, so the
-            // retention sweep and the list always agree about when this ended.
-            if (isFinished() && !m_finishedAt.isValid())
-                m_finishedAt = QDateTime::currentDateTime();
-            if (isFinished() && m_finishedElapsedMs < 0 && (m_since.isValid() || m_elapsedSource))
-                m_finishedElapsedMs = elapsedNow();
-            emit stateChanged();
+            if (recordState(state))
+                emit stateChanged();
         },
         Qt::QueuedConnection);
 }

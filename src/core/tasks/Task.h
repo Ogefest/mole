@@ -296,6 +296,12 @@ protected:
 
 private:
     void setState(State state);
+    /// Sets the final state and emits finished() in one queued call, which is
+    /// the last thing the worker does with the task. See MOLE-531.
+    void finishAs(State state);
+    /// The state and its stamps, on the drawing thread. False when nothing
+    /// changed.
+    bool recordState(State state);
     /// Empties the box if the window is open, and asks to be called again when
     /// it opens if it is not. Runs on the drawing thread.
     void drainReports();
