@@ -814,10 +814,18 @@ if(NOT MOLE_CORE_ONLY)
         "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(mole_test_plugin_short_services PRIVATE Qt6::Core Qt6::Gui)
 
-    set_target_properties(mole_test_plugin_stale_api mole_test_plugin_short_services PROPERTIES
+    # Adds a feature and then throws: refused after it has contributed something,
+    # which is the one refusal where its code must stay mapped. See MOLE-540.
+    qt_add_plugin(mole_test_plugin_throws_midway SHARED CLASS_NAME ThrowsMidwayPlugin)
+    target_sources(mole_test_plugin_throws_midway PRIVATE support/plugins/ThrowsMidwayPlugin.cpp)
+    target_include_directories(mole_test_plugin_throws_midway PRIVATE "${CMAKE_SOURCE_DIR}/src")
+    target_link_libraries(mole_test_plugin_throws_midway PRIVATE Qt6::Core Qt6::Gui)
+
+    set_target_properties(mole_test_plugin_stale_api mole_test_plugin_short_services
+        mole_test_plugin_throws_midway PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests/fixture-plugins")
     add_dependencies(tst_PluginManager
-        mole_test_plugin_stale_api mole_test_plugin_short_services)
+        mole_test_plugin_stale_api mole_test_plugin_short_services mole_test_plugin_throws_midway)
 endif()
 
 if(MOLE_HAVE_ARCHIVE_PLUGIN)

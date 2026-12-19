@@ -305,6 +305,9 @@ bool PluginManager::acceptPlugin(IPlugin* plugin, const QString& filePath, bool 
     }
 
     ScopedRegistry registry(m_services, m_destinations, metadata.id, &m_errors, &m_notes);
+    // From here a refusal leaves something behind: whatever registerExtensions()
+    // added before it threw is in a registry already. See loadFromDirectory().
+    m_refusedAfterContributing = true;
     try {
         plugin->registerExtensions(registry);
     } catch (const std::exception& problem) {
@@ -396,12 +399,21 @@ int PluginManager::loadFromDirectory(const QString& directory)
             continue;
         }
 
+        m_refusedAfterContributing = false;
         if (acceptPlugin(plugin, path, false)) {
             ++loaded;
             m_loaders.push_back(loader);
+        } else if (m_refusedAfterContributing) {
+            // Refused part way through registering: what it added before it
+            // threw is in a registry, and its code is in this library. Unloading
+            // it left the registry holding objects whose code was gone, and the
+            // next call through one -- the feature list, a destructor at exit --
+            // jumped into nothing. Kept mapped instead; taking the contributions
+            // back out would need a removal on every registry. See MOLE-540.
+            m_loaders.push_back(loader);
         } else {
-            // Refused, so nothing it contributed is in a registry and the code
-            // behind it is safe to let go of.
+            // Refused before it registered anything, so nothing it contributed is
+            // in a registry and the code behind it is safe to let go of.
             loader->unload();
             delete loader;
         }

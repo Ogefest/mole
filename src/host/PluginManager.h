@@ -108,6 +108,10 @@ private:
     /// anyway, because "nothing can unload a plugin" should be a decision that is
     /// written down rather than a side effect of where a variable lived.
     std::vector<QPluginLoader*> m_loaders;
+    /// Set by acceptPlugin() once registerExtensions() has been called, so the
+    /// loader can tell a refusal that left contributions behind from one that
+    /// did not. See MOLE-540.
+    bool m_refusedAfterContributing = false;
     std::vector<LoadedPlugin> m_loaded;
     QStringList m_errors;
     QStringList m_notes;

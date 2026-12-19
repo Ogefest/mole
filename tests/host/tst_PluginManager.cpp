@@ -17,6 +17,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QPluginLoader>
 #include <QTemporaryDir>
 
 using namespace mole;
@@ -47,6 +48,7 @@ private slots:
     void aPluginLoadedFromDiskIsToldToShutDown();
     void aSymlinkedPluginLoads();
     void aPluginThatThrowsWhileRegisteringIsReportedAndSkipped();
+    void aPluginThatThrowsAfterContributingKeepsItsCodeMapped();
     void aPluginThatThrowsWhenAskedWhatItIsIsReportedAndSkipped();
     void aHostWithNowhereToPutSomethingSaysSoWithoutCallingItAFault();
     void aPluginBuiltAgainstAnotherApiIsRefusedWithoutBeingAsked();
@@ -666,6 +668,35 @@ void TestPluginManager::aPluginBuiltAgainstAShorterServicesReadsTheFieldsItKnows
     // And it is a plugin the host accepted, not one it tolerated.
     QCOMPARE(manager->loaded().size(), 1);
     QCOMPARE(manager->loaded().front().metadata.id, QStringLiteral("test.short-services"));
+}
+
+/// A plugin that added a feature and then threw.
+///
+/// The loader unloaded every refused library under a comment saying nothing it
+/// contributed was in a registry -- true of every other refusal, which all
+/// happen before registration, and false of this one: the registry kept a
+/// feature whose code had just been unmapped, and the next call through it
+/// jumped into nothing. The library is kept loaded instead. Rolling the
+/// contribution back would need a removal on every registry. See MOLE-540.
+void TestPluginManager::aPluginThatThrowsAfterContributingKeepsItsCodeMapped()
+{
+    const QString directory = fixtureAlone(QStringLiteral("throws_midway"));
+    if (directory.isEmpty())
+        QSKIP("the fixture plugin was not built");
+
+    PluginManager* manager = makeManager();
+    QCOMPARE(manager->loadFromDirectory(directory), 0);
+    QVERIFY2(manager->errors().join(QLatin1Char(' ')).contains(QStringLiteral("threw during registration")),
+        qPrintable(manager->errors().join(QStringLiteral("; "))));
+    for (const auto& loaded : manager->loaded())
+        QVERIFY(loaded.metadata.id != QLatin1String("test.throws-midway"));
+
+    // What it added is still in the registry, so its code has to be too.
+    IFeature* added = m_features->feature(QStringLiteral("test.throws-midway.feature"));
+    QVERIFY(added != nullptr);
+    QPluginLoader probe(QDir(directory).filePath(QStringLiteral("libfixture.so")));
+    QVERIFY2(probe.isLoaded(), "the library was unloaded under a feature it had registered");
+    QCOMPARE(added->title(), QStringLiteral("Added before the plugin threw"));
 }
 
 MOLE_TEST_MAIN(TestPluginManager)
