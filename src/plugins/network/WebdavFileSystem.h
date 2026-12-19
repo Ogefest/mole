@@ -64,6 +64,9 @@ private:
         /// -1 sends without a length, which curl does as chunked transfer
         /// encoding. Only for a payload whose size genuinely is not known yet.
         qint64 payloadSize = 0;
+        /// A range past the start was asked for, so only a 206 is the file. See
+        /// CurlPool::Lease::expectPartialContent().
+        bool partialOnly = false;
     };
     net::Response send(const Call& call, const CancelToken& cancel, QIODevice* sink = nullptr);
 

@@ -10,6 +10,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <curl/curl.h>
 
@@ -153,6 +154,8 @@ private slots:
     void itSatisfiesTheConformanceSuite();
     void aLargeFileGoesUpWholeThroughAChunkedPut();
     void aLargeFileIsStreamedInRangesRatherThanDownloadedWhole();
+    void anErrorPageIsNotPartOfTheFile();
+    void aWholeFileAnsweringARangeIsNotAppended();
     void aWeakEtagIsNotSentAsAPrecondition();
     void aSpanRefusedBecauseTheFileChangedIsAskedOnce();
     void aStagedWriteTooBigToBufferAlsoArrives();
@@ -889,6 +892,104 @@ void TestWebdavFileSystem::aStagedWriteTooBigToBufferAlsoArrives()
     QCOMPARE(returned.size(), size);
     QCOMPARE(returned.left(kBlockSize), blockAt(0));
     QCOMPARE(returned.right(kBlockSize), blockAt(kMegabytes - 1));
+}
+
+/// A span answered with an error page, and then answered properly.
+///
+/// Every body byte went to the sink whatever the status, so a 503 SlowDown --
+/// routine on a store under load -- had its error document counted as the
+/// first bytes of the file, and the retry asked for the range after it. The
+/// read ended at exactly the right length with the error page inside it. See
+/// MOLE-513.
+void TestWebdavFileSystem::anErrorPageIsNotPartOfTheFile()
+{
+    constexpr qint64 kBig = 512LL * 1024 * 1024;
+    const QByteArray filler(64 * 1024, 'x');
+    std::atomic<int> gets { 0 };
+
+    ScriptedHttpServer server([&filler, &gets](const ScriptedHttpServer::Request& request) {
+        ScriptedHttpServer::Reply reply;
+        if (request.method == "HEAD") {
+            reply.claimedLength = kBig;
+            reply.headers.append("ETag: \"the-file\"");
+            return reply;
+        }
+        if (gets.fetch_add(1) == 0) {
+            reply.status = 503;
+            reply.reason = "Slow Down";
+            reply.body = QByteArray("<Error><Code>SlowDown</Code></Error>").leftJustified(200, ' ');
+            return reply;
+        }
+        reply.status = 206;
+        reply.reason = "Partial Content";
+        reply.body = filler;
+        return reply;
+    });
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<WebdavFileSystem>(QStringLiteral("webdav"), against(server));
+    Result<std::unique_ptr<QIODevice>> opened
+        = fileSystem->openRead(VfsUri(QStringLiteral("webdav"), QString(), QStringLiteral("/backup.tar")));
+    QVERIFY2(opened.ok(), qPrintable(opened.error().message));
+
+    QByteArray buffer(4096, Qt::Uninitialized);
+    QCOMPARE(opened.value()->read(buffer.data(), buffer.size()), qint64(buffer.size()));
+    opened.value().reset();
+    QVERIFY2(buffer == filler.left(buffer.size()), "the file begins with something that is not the file");
+
+    QList<QByteArray> ranges;
+    for (const ScriptedHttpServer::Request& asked : server.received()) {
+        if (asked.method == "GET")
+            ranges.append(asked.header("Range"));
+    }
+    QVERIFY(ranges.size() >= 2);
+    QVERIFY2(ranges.at(1).startsWith("bytes=0-"), ranges.at(1).constData());
+}
+
+/// A span at an offset answered with the whole file.
+///
+/// A server or a proxy that ignores Range answers 200 with the file from its
+/// first byte, and that was appended at the offset asked for. See MOLE-513.
+void TestWebdavFileSystem::aWholeFileAnsweringARangeIsNotAppended()
+{
+    constexpr qint64 kBig = 512LL * 1024 * 1024;
+    std::atomic<int> gets { 0 };
+
+    ScriptedHttpServer server([&gets](const ScriptedHttpServer::Request& request) {
+        ScriptedHttpServer::Reply reply;
+        if (request.method == "HEAD") {
+            reply.claimedLength = kBig;
+            reply.headers.append("ETag: \"the-file\"");
+            return reply;
+        }
+        if (gets.fetch_add(1) == 0) {
+            // The first span stops part way, so the next one starts past zero.
+            reply.status = 206;
+            reply.reason = "Partial Content";
+            reply.body = QByteArray(128 * 1024, 'x');
+            reply.hangUpAfter = 64 * 1024;
+            return reply;
+        }
+        reply.body = QByteArray(128 * 1024, 'y');
+        return reply;
+    });
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<WebdavFileSystem>(QStringLiteral("webdav"), against(server));
+    Result<std::unique_ptr<QIODevice>> opened
+        = fileSystem->openRead(VfsUri(QStringLiteral("webdav"), QString(), QStringLiteral("/backup.tar")));
+    QVERIFY2(opened.ok(), qPrintable(opened.error().message));
+
+    QByteArray got;
+    QByteArray buffer(16 * 1024, Qt::Uninitialized);
+    qint64 last = 0;
+    while ((last = opened.value()->read(buffer.data(), buffer.size())) > 0)
+        got.append(buffer.constData(), last);
+    opened.value().reset();
+
+    QVERIFY2(!got.contains('y'), "the start of the file was appended where its middle belongs");
+    QCOMPARE(last, qint64(-1));
+    QVERIFY(gets.load() >= 2);
 }
 
 MOLE_TEST_MAIN(TestWebdavFileSystem)

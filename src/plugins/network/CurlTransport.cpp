@@ -92,14 +92,55 @@ namespace {
         return bytes;
     }
 
+    /// Where a body goes when the caller handed a device for it.
+    struct Delivery
+    {
+        QIODevice* sink = nullptr;
+        QByteArray* body = nullptr;
+        CURL* handle = nullptr;
+        /// HTTP, where a status decides what the body is. SFTP and FTP have a
+        /// protocol reply instead, and their body is always the file.
+        bool http = false;
+        bool partialOnly = false;
+    };
+
+    /// How much of an error's body is kept for errorFor() to read. An error
+    /// document is a few hundred bytes; this is a bound, not an expectation.
+    constexpr qsizetype kErrorBodyBytes = 64 * 1024;
+
     size_t writeToDevice(char* data, size_t size, size_t count, void* userData)
     {
-        auto* sink = static_cast<QIODevice*>(userData);
+        auto* delivery = static_cast<Delivery*>(userData);
         const qint64 bytes = static_cast<qint64>(size * count);
+
+        // **Only the payload reaches the sink.** Every body byte used to,
+        // whatever the status, so a 503 with an error document went into the
+        // file being downloaded, a ranged read counted it as progress and the
+        // retry asked for the range *after* it -- a file of exactly the right
+        // length with an error page inside it. Asked per block rather than
+        // once, because a transfer that authenticates sees a 401 before its
+        // 200. Not CURLOPT_FAILONERROR: it folds 403, 404, 412 and 416 into
+        // one code that nothing above could tell apart. See MOLE-513.
+        if (delivery->http) {
+            long status = 0;
+            curl_easy_getinfo(delivery->handle, CURLINFO_RESPONSE_CODE, &status);
+            const bool payload = status == 206 || (status == 200 && !delivery->partialOnly);
+            if (!payload) {
+                // The whole file, answering a range that started past it: not
+                // worth downloading only to throw away.
+                if (status == 200)
+                    return 0;
+                const qsizetype room = kErrorBodyBytes - delivery->body->size();
+                if (room > 0)
+                    delivery->body->append(data, std::min<qsizetype>(room, bytes));
+                return static_cast<size_t>(bytes);
+            }
+        }
+
         // A short write is how libcurl is told to stop: returning anything other
         // than the byte count aborts the transfer with CURLE_WRITE_ERROR, which
         // is exactly right when the local disk filled up.
-        return sink->write(data, bytes) == bytes ? static_cast<size_t>(bytes) : 0;
+        return delivery->sink->write(data, bytes) == bytes ? static_cast<size_t>(bytes) : 0;
     }
 
     /// The payload of an upload, and whether reading it failed.
@@ -589,9 +630,12 @@ Response CurlPool::perform(const Lease& lease, const CancelToken& cancel, QIODev
     }
 
     curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, errorBuffer);
+    Delivery delivery { sink, &response.body, handle,
+        lease.url().startsWith("http://") || lease.url().startsWith("https://"),
+        lease.expectsPartialContent() };
     if (sink) {
         curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, writeToDevice);
-        curl_easy_setopt(handle, CURLOPT_WRITEDATA, sink);
+        curl_easy_setopt(handle, CURLOPT_WRITEDATA, &delivery);
     } else {
         curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, writeToBuffer);
         curl_easy_setopt(handle, CURLOPT_WRITEDATA, &response.body);

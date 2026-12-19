@@ -131,6 +131,9 @@ private:
         net::HeaderList headers;
         QIODevice* body = nullptr;
         qint64 bodySize = 0;
+        /// A range past the start was asked for, so only a 206 is the file. See
+        /// CurlPool::Lease::expectPartialContent().
+        bool partialOnly = false;
     };
 
     net::Response send(const Call& call, const CancelToken& cancel, QIODevice* sink = nullptr);

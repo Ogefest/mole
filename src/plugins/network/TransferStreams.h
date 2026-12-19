@@ -183,6 +183,11 @@ Result<std::unique_ptr<QIODevice>> openDownloadedFile(std::unique_ptr<QTemporary
 /// WebDAV's. See MOLE-348.
 VfsError fileChangedWhileBeingRead();
 
+/// What a ranged read says when the server answered a range that starts past
+/// the beginning with the whole file. Not retried: a server that ignores Range
+/// ignores it next time too. See MOLE-513.
+VfsError rangeWasIgnored(const QString& what);
+
 /// What a drive with no validator of its own can say about which file this is:
 /// how big it is and when it was last written.
 ///

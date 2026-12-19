@@ -322,6 +322,12 @@ StreamingDownload::StreamingDownload(Fetch fetch, qint64 size, qint64 spanBytes,
 {
 }
 
+VfsError rangeWasIgnored(const QString& what)
+{
+    return VfsError::make(VfsError::NotSupported,
+        QStringLiteral("%1: the server sent the whole file when part of it was asked for").arg(what));
+}
+
 VfsError fileChangedWhileBeingRead()
 {
     // Its own code rather than IoError, which is what a truncated body arrives

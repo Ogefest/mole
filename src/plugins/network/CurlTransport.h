@@ -234,6 +234,13 @@ public:
         /// SftpFileSystem for what was measured.
         void useOwnConnection();
 
+        /// Says only a 206 is the payload: the request asked for a range past
+        /// the start, and a 200 is a server that ignored it and is sending the
+        /// file from its first byte. That answer is stopped rather than
+        /// delivered. See MOLE-513.
+        void expectPartialContent() { m_partialOnly = true; }
+        bool expectsPartialContent() const { return m_partialOnly; }
+
         /// Says this handle must be closed rather than pooled, because its
         /// transfer was abandoned part way and its connection is mid-message.
         /// The next caller inheriting that would read somebody else's reply.
@@ -272,6 +279,7 @@ public:
         /// and perform() is handed the lease by const reference.
         mutable bool m_pooled = true;
         mutable PayloadState m_payload;
+        bool m_partialOnly = false;
     };
 
     /// Enough to keep every TaskManager worker warm. Past that a handle is

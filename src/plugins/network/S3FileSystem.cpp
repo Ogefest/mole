@@ -460,6 +460,8 @@ net::Response S3FileSystem::send(const Call& call, const CancelToken& cancel, QI
         curl_easy_setopt(lease.get(), CURLOPT_CUSTOMREQUEST, call.method.constData());
     }
 
+    if (call.partialOnly)
+        lease.expectPartialContent();
     const net::Response response = m_pool->perform(lease, cancel, sink);
     curl_slist_free_all(headerList);
     return response;
@@ -951,7 +953,15 @@ VfsError S3FileSystem::fetchSpan(const QString& key, const QString& versionId, c
     if (!validator.isEmpty())
         call.headers.append({ QByteArray("If-Match"), validator });
 
+    // Past the start, a 200 is a server or a proxy that ignored the range and
+    // is sending the file from its first byte. That used to be appended at the
+    // offset asked for. The transport stops it before a byte lands, and it is
+    // refused here rather than retried. See MOLE-513.
+    call.partialOnly = offset > 0;
+
     const net::Response response = send(call, cancel, &sink);
+    if (offset > 0 && response.status == 200)
+        return net::rangeWasIgnored(what);
     // 412 here is the precondition above and nothing else: the object changed
     // while it was being read. Said in the one sentence every backend uses for
     // it, rather than as a status nobody above could interpret.

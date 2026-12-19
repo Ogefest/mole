@@ -4,6 +4,7 @@
 
 #include "core/vfs/backends/LocalFileSystem.h"
 
+#include <QBuffer>
 #include <QElapsedTimer>
 #include <QTest>
 
@@ -31,6 +32,7 @@ private slots:
     void anUnknownLengthIsNotTreatedAsShort();
     void aRequestThatAskedForNoBodyIsNotShort();
     void anHttpStatusStillWins();
+    void anErrorPageNeverReachesTheFile();
 
     void aTransferThatKeepsMovingIsNeverGivenUpOn();
     void aTransferThatStopsMovingIsGivenUpOnAfterTheWait();
@@ -766,6 +768,38 @@ void TestCurlTransport::nothingWithACredentialInItReachesTheLog()
     QCOMPARE(net::withoutSecrets("PASV"), QByteArray("PASV"));
     QCOMPARE(net::withoutSecrets("Content-Length: 12"), QByteArray("Content-Length: 12"));
     QCOMPARE(net::withoutSecrets("PASSWORD-POLICY: strict"), QByteArray("PASSWORD-POLICY: strict"));
+}
+
+/// The body of an error is the server talking, not the file.
+///
+/// Every body byte was written to the sink whatever the status, so a 503 with an
+/// error document went into the file being downloaded and a ranged read counted
+/// it as progress. And the store's own reason for refusing -- which S3 parses
+/// out of the body -- was never there to read. See MOLE-513.
+void TestCurlTransport::anErrorPageNeverReachesTheFile()
+{
+    const QByteArray page = QByteArray("<Error><Code>SlowDown</Code></Error>").leftJustified(200, ' ');
+    ScriptedHttpServer server([&page](const ScriptedHttpServer::Request&) {
+        ScriptedHttpServer::Reply reply;
+        reply.status = 503;
+        reply.reason = "Slow Down";
+        reply.body = page;
+        return reply;
+    });
+    QVERIFY2(server.start(), "could not take a port for the scripted server");
+
+    net::CurlPool pool(net::TransportOptions {});
+    auto lease = pool.take();
+    QVERIFY(lease);
+    lease.setUrl((server.url() + QStringLiteral("/object")).toUtf8());
+
+    QBuffer file;
+    file.open(QIODevice::WriteOnly);
+    const net::Response response = pool.perform(lease, CancelToken {}, &file);
+
+    QCOMPARE(response.status, 503L);
+    QVERIFY2(file.data().isEmpty(), file.data().constData());
+    QCOMPARE(response.body, page);
 }
 
 MOLE_TEST_MAIN(TestCurlTransport)
