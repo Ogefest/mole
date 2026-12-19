@@ -882,10 +882,17 @@ Result<void> S3FileSystem::rename(const VfsUri& from, const VfsUri& to, const Ca
     const Result<FileEntry> source = stat(from);
     if (!source.ok())
         return Result<void>(source.error());
-    if (stat(to).ok()) {
+    // Only "not there" lets the rename go ahead. Any other failure to answer --
+    // a 503 on the HEAD, a data channel that would not open -- used to fall
+    // through to it, and a rename over a name nobody could ask about is how a
+    // file nobody mentioned is replaced. See MOLE-517.
+    const Result<FileEntry> standing = stat(to);
+    if (standing.ok()) {
         return Result<void>::failure(
             VfsError::AlreadyExists, QStringLiteral("%1 already exists").arg(to.path()));
     }
+    if (standing.error().code != VfsError::NotFound)
+        return Result<void>(standing.error());
 
     const QString fromKey = keyFor(from);
     const QString toKey = keyFor(to);

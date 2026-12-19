@@ -344,6 +344,7 @@ private slots:
 
     void aCancelledUploadIsAbandonedRatherThanLeftBeingPaidFor();
     void anObjectTooBigForOneCopyRequestIsCopiedInRanges();
+    void aDestinationThatCouldNotBeAskedAboutIsNotCopiedOver();
     void aLargeObjectIsStreamedInRangesRatherThanDownloadedWhole();
     void anErrorPageIsNotPartOfTheFile();
     void aWholeFileAnsweringARangeIsNotAppended();
@@ -1426,6 +1427,47 @@ void TestS3FileSystem::aWholeFileAnsweringARangeIsNotAppended()
     QVERIFY2(!got.contains('y'), "the start of the file was appended where its middle belongs");
     QCOMPARE(last, qint64(-1));
     QVERIFY(gets.load() >= 2);
+}
+
+/// A rename whose destination could not be asked about.
+///
+/// Only a HEAD that succeeded was a refusal, so a 503 on it fell through to the
+/// rename -- which on S3 is a CopyObject over whatever is at the key, and then
+/// a delete of the source. "Not there" is one answer and "could not find out" is
+/// another. See MOLE-517.
+void TestS3FileSystem::aDestinationThatCouldNotBeAskedAboutIsNotCopiedOver()
+{
+    ScriptedHttpServer server([](const ScriptedHttpServer::Request& request) {
+        ScriptedHttpServer::Reply reply;
+        if (request.method == "HEAD" && request.path.contains("report.txt")) {
+            reply.claimedLength = 7;
+            reply.headers.append("Last-Modified: Wed, 12 Oct 2022 10:00:00 GMT");
+            return reply;
+        }
+        if (request.method == "HEAD") {
+            reply.status = 503;
+            reply.reason = "Slow Down";
+            return reply;
+        }
+        if (request.method == "GET") {
+            reply.headers.append("Content-Type: application/xml");
+            reply.body = listingOf({}, {});
+            return reply;
+        }
+        return reply;
+    });
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<S3FileSystem>(QStringLiteral("s3"), againstScript(server));
+    const Result<void> renamed
+        = fileSystem->rename(VfsUri(QStringLiteral("s3"), QString(), QStringLiteral("/report.txt")),
+            VfsUri(QStringLiteral("s3"), QString(), QStringLiteral("/somebody-elses.txt")));
+    QVERIFY2(!renamed.ok(), "a rename went ahead over a key nobody could ask about");
+
+    for (const ScriptedHttpServer::Request& request : server.received()) {
+        QVERIFY2(request.header("x-amz-copy-source").isEmpty(), "the object was copied over");
+        QVERIFY2(request.method != "DELETE", "and the source was deleted");
+    }
 }
 
 MOLE_TEST_MAIN(TestS3FileSystem)
