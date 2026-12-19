@@ -736,6 +736,33 @@ Result<void> NfsFileSystem::remove(const VfsUri& target, bool recursive, const C
 {
     if (cancel.isCancelled())
         return Result<void>::failure(VfsError::Cancelled, QStringLiteral("Cancelled"));
+
+    // The name itself first. stat() follows links -- openRead() and the listing
+    // rely on a link to a file reading as the file -- so a link to a directory
+    // read as a directory: it was listed *through*, everything under its
+    // target was removed, and the rmdir on the link was then refused. Deleting
+    // projects/ where projects/current points at another tree on the export
+    // emptied that other tree. A link is unlinked and never listed, at the top
+    // and inside the recursion, as the local disk does. See MOLE-525 and
+    // ADR-0092.
+    {
+        Mount mount(m_settings);
+        if (!mount.ok())
+            return mount.failure();
+        const QByteArray path = pathFor(target).toUtf8();
+        struct nfs_stat_64 itself {};
+        if (nfs_lstat64(mount.context(), path.constData(), &itself) == 0
+            && S_ISLNK(mode_t(itself.nfs_mode))) {
+            const int rc = nfs_unlink(mount.context(), path.constData());
+            if (rc < 0) {
+                if (!isAnAnswerRatherThanABrokenConnection(-rc))
+                    mount.abandon();
+                return errorFromNfs(rc, mount.context(), QStringLiteral("Removing %1").arg(target.path()));
+            }
+            return {};
+        }
+    }
+
     const Result<FileEntry> what = stat(target);
     if (!what.ok())
         return Result<void>(what.error());
@@ -786,7 +813,10 @@ Result<void> NfsFileSystem::rename(const VfsUri& from, const VfsUri& to, const C
     struct nfs_stat_64 already
     {
     };
-    if (nfs_stat64(mount.context(), toPath.constData(), &already) == 0) {
+    // Asked of the name and not of what it points at: a dangling link there
+    // followed to nothing and read as "nothing there", and was replaced. See
+    // MOLE-525.
+    if (nfs_lstat64(mount.context(), toPath.constData(), &already) == 0) {
         return VfsError::make(VfsError::AlreadyExists,
             QStringLiteral("Renaming %1: there is already something called %2")
                 .arg(from.path(), to.fileName()));

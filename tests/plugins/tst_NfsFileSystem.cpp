@@ -5,6 +5,8 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 
+#include <nfsc/libnfs.h>
+
 using namespace mole;
 using namespace mole::test;
 
@@ -51,6 +53,7 @@ private slots:
     void anExportThatIsNotThereFailsRatherThanHangs();
     void aSessionWithNoLoginNameIsRefusedRatherThanCrashedIn();
     void itSatisfiesTheConformanceSuite();
+    void removingAFolderDoesNotFollowALinkInsideIt();
 };
 
 void TestNfsFileSystem::aFormWithoutAServerIsRefused()
@@ -310,6 +313,60 @@ void TestNfsFileSystem::itSatisfiesTheConformanceSuite()
     // Nothing is left connected: the pool would otherwise hold sockets open past
     // the end of the suite, and a leak at the end of a test looks like a leak in
     // the code under test.
+    NfsFileSystem::forgetPooledMounts();
+}
+
+/// A recursive remove that met a link to a directory.
+///
+/// remove() asked stat(), which follows links, so the link read as a directory:
+/// it was listed through, everything under its target was removed, and the
+/// rmdir on the link was then refused. Deleting projects/ where
+/// projects/current pointed at another tree on the export emptied that tree.
+/// See MOLE-525.
+void TestNfsFileSystem::removingAFolderDoesNotFollowALinkInsideIt()
+{
+    const Export target = exportFromEnvironment();
+    if (!target.isConfigured()) {
+        QSKIP("No NFS export in the environment; set MOLE_TEST_NFS_HOST and MOLE_TEST_NFS_EXPORT "
+              "to run this against a real server.");
+    }
+
+    NfsSettings settings = NfsFileSystemFactory::settingsFrom(target.asConfig());
+    settings.remoteRoot = (target.base.isEmpty() ? QString() : target.base)
+        + QStringLiteral("/mole-nfs-links-%1").arg(QCoreApplication::applicationPid());
+    auto fileSystem = std::make_shared<NfsFileSystem>(QStringLiteral("nfs"), settings);
+
+    const VfsUri root(QStringLiteral("nfs"), QString(), QStringLiteral("/"));
+    fileSystem->remove(root, true);
+    QVERIFY(fileSystem->makeDirectory(root).ok());
+    QVERIFY(fileSystem->makeDirectory(root.child(QStringLiteral("victim"))).ok());
+    QVERIFY(fileSystem->makeDirectory(root.child(QStringLiteral("tree"))).ok());
+    {
+        Result<std::unique_ptr<QIODevice>> keep
+            = fileSystem->openWrite(root.child(QStringLiteral("victim/keep.txt")), 4);
+        QVERIFY(keep.ok());
+        QCOMPARE(keep.value()->write("keep", 4), qint64(4));
+        keep.value()->close();
+    }
+
+    // The link is made with libnfs directly: the drive has no way to make one,
+    // and this is the only NFS client the process has.
+    {
+        NfsFileSystem::Mount mount(settings);
+        QVERIFY(mount.ok());
+        const QByteArray link = fileSystem->pathFor(root.child(QStringLiteral("tree/ptr"))).toUtf8();
+        const QByteArray victim = fileSystem->pathFor(root.child(QStringLiteral("victim"))).toUtf8();
+        QVERIFY2(nfs_symlink(mount.context(), victim.constData(), link.constData()) == 0,
+            nfs_get_error(mount.context()));
+    }
+
+    const Result<void> removed = fileSystem->remove(root.child(QStringLiteral("tree")), true);
+    QVERIFY2(removed.ok(), qPrintable(removed.error().message));
+    QVERIFY2(fileSystem->stat(root.child(QStringLiteral("victim/keep.txt"))).ok(),
+        "a recursive remove went through a link and emptied what it pointed at");
+    QVERIFY(!fileSystem->stat(root.child(QStringLiteral("tree"))).ok());
+
+    fileSystem->remove(root, true);
     NfsFileSystem::forgetPooledMounts();
 }
 

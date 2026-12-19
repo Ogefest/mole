@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-525 Deleting a folder on NFS removes a symbolic link inside it instead of emptying what it points at
 2026-12-19 #MOLE-527 Cancelling a delete or a rename of a large tree on S3, SMB or NFS stops it at the next item
 2026-12-19 #MOLE-528 A cancelled upload to WebDAV removes its working file instead of leaving it in the folder
 2026-12-19 #MOLE-526 A paged read that fails is reported as a failure instead of shown as an empty window
