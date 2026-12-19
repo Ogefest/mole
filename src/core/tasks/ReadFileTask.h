@@ -14,6 +14,12 @@ class ReadFileTask final : public Task
     Q_OBJECT
 
 public:
+    /// The most read from the drive in one call. A whole file landed on the
+    /// local disk goes through in pieces this size rather than being held, so
+    /// Enter on an 8 GB image inside an archive does not ask for 8 GB of
+    /// memory. See MOLE-521.
+    static constexpr qint64 kChunkBytes = 1024 * 1024;
+
     /// `maxBytes` of -1 reads the whole file.
     ReadFileTask(FileSystemPtr fileSystem, VfsUri target, qint64 maxBytes = -1, QObject* parent = nullptr);
 
@@ -33,7 +39,9 @@ public:
     /// Where the bytes were written, once the task has succeeded.
     const QString& landedAt() const { return m_landAt; }
 
-    /// Valid once finished() has been delivered.
+    /// Valid once finished() has been delivered. Empty when the whole file was
+    /// landed with landAt(): it went straight to the disk, and neither caller
+    /// that lands one reads it. See MOLE-521.
     const QByteArray& contents() const { return m_contents; }
     /// True when the file was longer than maxBytes.
     bool truncated() const { return m_truncated; }
@@ -52,6 +60,16 @@ protected:
     void run() override;
 
 private:
+    /// Reads up to `limit` bytes (-1 for all of them) into `out`, a piece at a
+    /// time. False, with the task failed, when the drive's read failed.
+    bool readInto(QIODevice& stream, qint64 limit, QByteArray& out);
+    /// The whole file, written to landAt() as it arrives.
+    void landWhole(QIODevice& stream, qint64 listed);
+    /// ADR-0027's question, for a whole-file read that came up short of the
+    /// size the drive gave: did the file really shrink, or did the read stop?
+    /// False, with the task failed, for the second.
+    bool arrivedWhole(qint64 listed, qint64 arrived);
+
     FileSystemPtr m_fileSystem;
     VfsUri m_target;
     qint64 m_maxBytes = -1;

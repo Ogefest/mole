@@ -378,6 +378,7 @@ mole_add_test(tst_FilesArriveWhole  SOURCES core/tst_FilesArriveWhole.cpp)
 # What happens when the machine runs out of something.
 mole_add_test(tst_RunningOut        SOURCES core/tst_RunningOut.cpp)
 mole_add_test(tst_Staging            SOURCES core/tst_Staging.cpp)
+mole_add_test(tst_ReadFileTask       SOURCES core/tst_ReadFileTask.cpp)
 mole_add_test(tst_Chain              SOURCES core/tst_Chain.cpp)
 mole_add_test(tst_ChainTask          SOURCES core/tst_ChainTask.cpp)
 mole_add_test(tst_ChainSources       SOURCES core/tst_ChainSources.cpp)
