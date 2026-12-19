@@ -65,6 +65,8 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+## 0.1.9 — released 2026-12-19
+
 2026-12-19 #MOLE-549 The AppImage builds again, after 0.1.8 could not be published
 
 ## 0.1.8 — released 2026-12-19
