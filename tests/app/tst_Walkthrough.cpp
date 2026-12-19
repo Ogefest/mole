@@ -1592,19 +1592,129 @@ void TestWalkthrough::aPdfOpensAsPages()
         QSKIP("this build cannot render a PDF");
 
     // Written here rather than committed: a binary fixture is one nobody reviews.
+    //
+    // **A document that looks like one**, because this picture is the README's
+    // first sight of a document preview. It used to be a title and one sentence,
+    // drawn into a box narrower than the page, so even the title sat off centre.
+    // Laid out against the page's own width now. See MOLE-511.
     const QString path = m_harness->fixturePath() + QStringLiteral("/manual.pdf");
     {
         QPdfWriter writer(path);
         writer.setPageSize(QPageSize(QPageSize::A4));
+        writer.setResolution(300);
+        // Edge to edge, so the band across the top is one.
+        writer.setPageMargins(QMarginsF(0, 0, 0, 0));
+        writer.setTitle(QStringLiteral("Quarterly storage report"));
         QPainter painter(&writer);
         QVERIFY(painter.isActive());
-        painter.setFont(QFont(QStringLiteral("sans"), 48));
-        painter.drawText(QRect(0, 0, 6000, 1200), Qt::AlignCenter, QStringLiteral("Mole"));
-        painter.setFont(QFont(QStringLiteral("sans"), 18));
-        painter.drawText(QRect(0, 1400, 6000, 800), Qt::AlignCenter,
-            QStringLiteral("A document, rendered a page at a time."));
+        painter.setRenderHint(QPainter::Antialiasing);
+        const int width = writer.width();
+        const int margin = width / 12;
+        const int inner = width - 2 * margin;
+        const QColor ink(0x22, 0x2a, 0x38);
+        const QColor accent(0x2f, 0x6f, 0xd6);
+        const QColor muted(0x6b, 0x74, 0x84);
+
+        // A band across the top, the way a company template starts.
+        painter.fillRect(QRect(0, 0, width, 260), accent);
+        painter.setPen(Qt::white);
+        painter.setFont(QFont(QStringLiteral("sans"), 13, QFont::Bold));
+        painter.drawText(QRect(margin, 0, inner, 260), Qt::AlignVCenter | Qt::AlignLeft,
+            QStringLiteral("NORTHWIND STUDIO"));
+        painter.setFont(QFont(QStringLiteral("sans"), 11));
+        painter.drawText(QRect(margin, 0, inner, 260), Qt::AlignVCenter | Qt::AlignRight,
+            QStringLiteral("Q3 2026  ·  Internal"));
+
+        int y = 360;
+        painter.setPen(ink);
+        painter.setFont(QFont(QStringLiteral("sans"), 24, QFont::Bold));
+        painter.drawText(QRect(margin, y, inner, 170), Qt::AlignLeft | Qt::AlignVCenter,
+            QStringLiteral("Quarterly storage report"));
+        y += 160;
+        painter.setPen(muted);
+        painter.setFont(QFont(QStringLiteral("sans"), 12));
+        painter.drawText(QRect(margin, y, inner, 90), Qt::AlignLeft | Qt::AlignVCenter,
+            QStringLiteral("Where the space went, and what to archive before the next quarter"));
+        y += 120;
+        painter.fillRect(QRect(margin, y, inner, 6), accent);
+        y += 60;
+
+        painter.setPen(ink);
+        painter.setFont(QFont(QStringLiteral("serif"), 10));
+        const QString body = QStringLiteral(
+            "Across the four shared drives the studio now holds 18.4 TB, up 2.1 TB on the "
+            "previous quarter. Most of the growth is raw footage from the two autumn shoots, "
+            "which is still kept in three places. Archiving finished projects to cold storage "
+            "remains the largest single saving, as the chart below shows.");
+        const QRect text(margin, y, inner, 900);
+        QRect used;
+        painter.drawText(text, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, body, &used);
+        y = used.bottom() + 90;
+
+        // A bar chart: used space per drive, with the quarter's growth in a lighter shade.
+        painter.setFont(QFont(QStringLiteral("sans"), 11, QFont::Bold));
+        painter.drawText(QRect(margin, y, inner, 80), Qt::AlignLeft | Qt::AlignVCenter,
+            QStringLiteral("Used space by drive, TB"));
+        y += 100;
+        const struct
+        {
+            const char* name;
+            double before;
+            double growth;
+        } drives[] = { { "Footage", 7.9, 1.4 }, { "Edit", 4.2, 0.4 }, { "Stills", 2.6, 0.2 },
+            { "Archive", 1.6, 0.1 } };
+        const int labelWidth = inner / 6;
+        const int barSpace = inner - labelWidth - 260;
+        const double scale = barSpace / 10.0;
+        painter.setFont(QFont(QStringLiteral("sans"), 10));
+        for (const auto& drive : drives) {
+            painter.setPen(ink);
+            painter.drawText(QRect(margin, y, labelWidth, 90), Qt::AlignLeft | Qt::AlignVCenter,
+                QString::fromLatin1(drive.name));
+            const int x = margin + labelWidth;
+            const int solid = int(drive.before * scale);
+            const int light = int(drive.growth * scale);
+            painter.fillRect(QRect(x, y + 15, solid, 60), accent);
+            painter.fillRect(QRect(x + solid, y + 15, light, 60), QColor(0x9d, 0xbf, 0xf2));
+            painter.setPen(muted);
+            painter.drawText(QRect(x + solid + light + 30, y, 260, 90), Qt::AlignLeft | Qt::AlignVCenter,
+                QString::number(drive.before + drive.growth, 'f', 1));
+            y += 105;
+        }
+        y += 60;
+
+        // A small table, the other thing every report has.
+        const QStringList header { QStringLiteral("Action"), QStringLiteral("Saves"),
+            QStringLiteral("Owner") };
+        const QList<QStringList> rows { { QStringLiteral("Archive finished projects"),
+                                            QStringLiteral("3.2 TB"), QStringLiteral("Production") },
+            { QStringLiteral("Drop camera-card copies"), QStringLiteral("1.3 TB"), QStringLiteral("Edit") },
+            { QStringLiteral("Remove duplicate stills"), QStringLiteral("0.6 TB"),
+                QStringLiteral("Design") } };
+        const int columns[] = { inner * 55 / 100, inner * 20 / 100, inner * 25 / 100 };
+        const int rowHeight = 95;
+        painter.fillRect(QRect(margin, y, inner, rowHeight), QColor(0xe8, 0xee, 0xf8));
+        painter.setFont(QFont(QStringLiteral("sans"), 10, QFont::Bold));
+        painter.setPen(ink);
+        for (int c = 0, x = margin; c < 3; x += columns[c], ++c)
+            painter.drawText(
+                QRect(x + 30, y, columns[c] - 30, rowHeight), Qt::AlignLeft | Qt::AlignVCenter, header.at(c));
+        painter.setFont(QFont(QStringLiteral("sans"), 10));
+        for (const QStringList& row : rows) {
+            y += rowHeight;
+            painter.setPen(QPen(QColor(0xd5, 0xdb, 0xe5), 3));
+            painter.drawLine(margin, y, margin + inner, y);
+            painter.setPen(ink);
+            for (int c = 0, x = margin; c < 3; x += columns[c], ++c)
+                painter.drawText(QRect(x + 30, y, columns[c] - 30, rowHeight),
+                    Qt::AlignLeft | Qt::AlignVCenter, row.at(c));
+        }
+
         QVERIFY(writer.newPage());
-        painter.drawText(QRect(0, 0, 6000, 1000), Qt::AlignCenter, QStringLiteral("Page two"));
+        painter.setPen(ink);
+        painter.setFont(QFont(QStringLiteral("sans"), 20, QFont::Bold));
+        painter.drawText(QRect(margin, 300, inner, 150), Qt::AlignLeft | Qt::AlignVCenter,
+            QStringLiteral("Appendix: drives and owners"));
     }
 
     const QString pdf = m_harness->fixtureUri() + QStringLiteral("/manual.pdf");
