@@ -6,7 +6,6 @@
 #include <QBuffer>
 #include <QFileInfo>
 #include <QMutexLocker>
-#include <QScopeGuard>
 #include <QUrl>
 
 #include <algorithm>
@@ -783,21 +782,24 @@ Result<void> ArchiveFileSystem::ensureIndexed()
     // one no password would open and nobody should be asked for one.
     m_decryptable = reader.isZip();
     m_indexed = true;
+    m_complete.store(true, std::memory_order_release);
     return {};
 }
 
 bool ArchiveFileSystem::needsPassphrase(const VfsUri& target)
 {
-    // Asked from the thread that draws, so it never waits and never reads: an
-    // archive nobody has listed yet -- or one a worker is listing right now --
-    // answers no, and a read of it that does need a password fails with
-    // PassphraseRequired instead. Anything somebody is looking inside has been
-    // listed, which is the case this is for.
-    if (!m_mutex.tryLock())
+    // Asked from the thread that draws, so it never waits on the archive and
+    // never reads it: an archive nobody has finished listing answers no, and a
+    // read of it that does need a password fails with PassphraseRequired
+    // instead. Once the index is complete it is never changed, so it is read
+    // here without m_mutex -- which a listing on a worker may be holding.
+    if (!m_complete.load(std::memory_order_acquire) || !m_decryptable)
         return false;
-    const auto unlock = qScopeGuard([this] { m_mutex.unlock(); });
-    if (!m_indexed || !m_decryptable || !m_passphrases.isEmpty())
-        return false;
+    {
+        QMutexLocker held(&m_passphraseMutex);
+        if (!m_passphrases.isEmpty())
+            return false;
+    }
 
     // The member itself, or anything under it when it is a folder: copying a
     // folder out of an encrypted zip is the case that has to ask once for all
@@ -850,6 +852,7 @@ Result<void> ArchiveFileSystem::supplyPassphrase(const QString& passphrase)
                 : VfsError::make(VfsError::IoError, QStringLiteral("Cannot read %1").arg(m_archivePath));
         }
     }
+    QMutexLocker held(&m_passphraseMutex);
     if (!m_passphrases.contains(bytes))
         m_passphrases.append(bytes);
     return {};
@@ -1016,6 +1019,7 @@ Result<std::unique_ptr<QIODevice>> ArchiveFileSystem::openRead(
         }
         known = node->size;
         ordinal = node->ordinal;
+        QMutexLocker held(&m_passphraseMutex);
         passphrases = m_passphrases;
     }
 

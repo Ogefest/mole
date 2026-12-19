@@ -7,6 +7,8 @@
 #include <QHash>
 #include <QMutex>
 
+#include <atomic>
+
 namespace mole {
 
 /// Browses inside a zip/tar/7z/... as if it were a drive.
@@ -102,12 +104,21 @@ private:
     /// millions of string comparisons, all under the mutex. See MOLE-352.
     QHash<QString, QStringList> m_children;
     bool m_indexed = false;
+    /// The same fact, readable without m_mutex: the index is never changed
+    /// once it is complete, so needsPassphrase() can read it while a listing on
+    /// a worker holds the mutex. Answering "no" whenever the mutex was busy made
+    /// F3 during a listing skip the password and fail instead. See MOLE-509's
+    /// commit.
+    std::atomic<bool> m_complete { false };
     /// Whether libarchive can decrypt this format at all, which is zip and
     /// nothing else.
     bool m_decryptable = false;
     /// Every password accepted for this archive, in memory only. See
     /// supplyPassphrase().
     QList<QByteArray> m_passphrases;
+    /// Guards m_passphrases alone, and is only ever held for a copy or an
+    /// append -- never across a read of the archive.
+    mutable QMutex m_passphraseMutex;
 };
 
 class ArchiveFileSystemFactory final : public IFileSystemFactory
