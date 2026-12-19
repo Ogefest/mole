@@ -67,6 +67,16 @@ class AppController : public QObject
     /// changes; the tokens inside it notify, which is what lets a theme repaint a
     /// running window. See Palette.h and ADR-0072.
     Q_PROPERTY(mole::Palette* colour READ colour CONSTANT)
+    /// Goes up when what an action answers may have changed -- the tab, the pane,
+    /// where it is, what is ticked, the theme, an action run, the registry's
+    /// contents. At most once per turn of the event loop, however many of those
+    /// happened in it. What a view that stays open -- the ribbon -- binds to, so
+    /// it asks the registry again exactly when there is a reason to. See MOLE-546.
+    Q_PROPERTY(int actionsRevision READ actionsRevision NOTIFY actionsChanged)
+    /// View → Ribbon, and whether it is folded to its tab row. Both remembered,
+    /// as `ui.ribbon` and `ui.ribbonCollapsed`. Off by default. See MOLE-546.
+    Q_PROPERTY(bool ribbonShown READ ribbonShown WRITE setRibbonShown NOTIFY ribbonChanged)
+    Q_PROPERTY(bool ribbonCollapsed READ ribbonCollapsed WRITE setRibbonCollapsed NOTIFY ribbonChanged)
     Q_PROPERTY(mole::DriveListModel* drives READ drives CONSTANT)
     Q_PROPERTY(mole::TaskListModel* tasks READ tasks CONSTANT)
     Q_PROPERTY(mole::FeatureRegistry* features READ features CONSTANT)
@@ -419,6 +429,12 @@ public:
     /// the caller can fall back to a glyph. See IconSet and ADR-0118.
     Q_INVOKABLE QString iconPath(const QString& name) const;
 
+    int actionsRevision() const { return m_actionsRevision; }
+    bool ribbonShown() const;
+    void setRibbonShown(bool shown);
+    bool ribbonCollapsed() const;
+    void setRibbonCollapsed(bool collapsed);
+
     /// The three standing tabs, by name rather than by id.
     ///
     /// **QML spelled `mole.browser`, `mole.commander` and `mole.livesearch` as
@@ -685,6 +701,8 @@ public:
     Q_INVOKABLE void saveSessionNow();
 
 signals:
+    void actionsChanged();
+    void ribbonChanged();
     void credentialsChanged();
     /// The answer to unlockCredentials(), once the derivation has finished.
     /// False leaves the reason in credentialsError().
@@ -744,6 +762,9 @@ signals:
     void indexFolderRequested(const QString& uri, const QString& label);
 
 private slots:
+    /// Asks for actionsRevision to go up once the event loop comes round. Any
+    /// number of calls before then are one refresh. See MOLE-546.
+    void scheduleActionsRefresh();
     /// Rebuilds the entries a drive contributes for the row under the cursor.
     ///
     /// Nothing here knows what any of them do: the ids and the titles come from
@@ -758,6 +779,20 @@ private slots:
     void watchActivePane();
 
 private:
+    /// Connects every change signal of the current tab, its active pane and that
+    /// pane's file list to scheduleActionsRefresh(), replacing what was watched
+    /// before. Generic rather than a list of signals, so a property a predicate
+    /// starts reading next year is watched without anybody remembering to.
+    void watchForActions();
+    void connectEveryNotify(QObject* object);
+
+    int m_actionsRevision = 0;
+    bool m_actionsRefreshPending = false;
+    /// Set while buildMenu() runs: it rebuilds the drive's entries, and that is
+    /// not news to anybody -- the view asking is the one doing it.
+    bool m_buildingMenu = false;
+    QList<QMetaObject::Connection> m_actionWatches;
+
     /// previewFile() once nothing stands in the way of reading the file.
     void showInPreview(const QString& uri);
     /// The suffixes something can mount, without the dot.

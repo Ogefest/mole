@@ -721,6 +721,7 @@ mole_add_test(tst_PreviewScrolling  SOURCES app/tst_PreviewScrolling.cpp LIBS mo
 # walkthrough: this one configures drives and connects them, which is state the
 # walkthrough's narrative would have to step around.
 mole_add_test(tst_Sidebar           SOURCES app/tst_Sidebar.cpp         LIBS mole_qml_harness)
+mole_add_test(tst_Ribbon            SOURCES app/tst_Ribbon.cpp          LIBS mole_qml_harness)
 
 # The scan dialog's two ticks for reading images, the cost under each, the model
 # each needs and the button that fetches it, and the indexes tab's account of what

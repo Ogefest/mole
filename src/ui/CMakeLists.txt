@@ -92,6 +92,7 @@ qt_add_resources(mole_ui "mole_icons"
     icons/copy.svg
     icons/database.svg
     icons/download.svg
+    icons/ellipsis.svg
     icons/eye-off.svg
     icons/eye.svg
     icons/file-archive.svg
@@ -114,6 +115,7 @@ qt_add_resources(mole_ui "mole_icons"
     icons/monitor.svg
     icons/moon.svg
     icons/package-open.svg
+    icons/panel-top.svg
     icons/pencil.svg
     icons/puzzle.svg
     icons/refresh-cw.svg

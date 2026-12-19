@@ -585,8 +585,24 @@ ApplicationWindow {
             }
         }
 
+    // View → Ribbon. Off by default, and then it is not built at all and the
+    // window below starts where it always did. See MOLE-546.
+    Loader {
+        id: ribbonLoader
+        objectName: "ribbonLoader"
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        active: App.ribbonShown
+        height: active && item ? item.implicitHeight : 0
+        sourceComponent: Ribbon {}
+    }
+
     SplitView {
-        anchors.fill: parent
+        anchors.top: ribbonLoader.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
         orientation: Qt.Horizontal
 
         // The divider, spelled out rather than left to the style. Material's own

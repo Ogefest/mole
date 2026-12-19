@@ -1665,15 +1665,19 @@ void TestKeyboardNavigation::thePalettesIconsAreDrawnInTheThemesColour()
         return nullptr;
     };
 
-    for (const QString& theme : { QStringLiteral("midnight"), QStringLiteral("paper") }) {
+    QList<QColor> drawn;
+    for (const QString& theme : { QStringLiteral("Midnight"), QStringLiteral("Paper") }) {
         m_app->setTheme(theme);
+        QCOMPARE(colour->property("theme").toString(), theme);
         pressKey(Qt::Key_R, Qt::ControlModifier);
         QQuickItem* icon = nullptr;
         QVERIFY2(waitFor([&] { return (icon = firstIcon()) != nullptr; }, 10000), "the palette drew no icon");
         QCOMPARE(icon->property("color").value<QColor>(), colour->property("accent").value<QColor>());
+        drawn.append(icon->property("color").value<QColor>());
         pressKey(Qt::Key_Escape);
         QVERIFY(waitFor([&] { return firstIcon() == nullptr; }, 10000));
     }
+    QVERIFY2(drawn.first() != drawn.last(), "the same icon was drawn in one colour under both themes");
 }
 
 #include "tst_KeyboardNavigation.moc"

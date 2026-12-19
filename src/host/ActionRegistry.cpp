@@ -42,6 +42,7 @@ bool ActionRegistry::addAction(MenuAction action)
         return false;
 
     m_actions.push_back(std::move(action));
+    emit changed();
     return true;
 }
 
@@ -56,6 +57,7 @@ bool ActionRegistry::removeAction(const QString& id)
     for (auto it = m_actions.begin(); it != m_actions.end(); ++it) {
         if (it->id == id) {
             m_actions.erase(it);
+            emit changed();
             return true;
         }
     }
@@ -68,6 +70,8 @@ int ActionRegistry::removeActionsStartingWith(const QString& prefix)
         [&prefix](const MenuAction& action) { return action.id.startsWith(prefix); });
     const int count = static_cast<int>(std::distance(removed, m_actions.end()));
     m_actions.erase(removed, m_actions.end());
+    if (count > 0)
+        emit changed();
     return count;
 }
 
@@ -102,6 +106,9 @@ bool ActionRegistry::trigger(const QString& id)
     if (enabled && !enabled())
         return false;
     run();
+    // What it did may have changed what every other entry answers -- a pane
+    // switched, a file deleted, a theme picked.
+    emit changed();
     return true;
 }
 

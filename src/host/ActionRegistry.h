@@ -69,6 +69,12 @@ public:
 
     static QString sectionTitle(MenuAction::Section section);
 
+signals:
+    /// Something may now answer differently: an entry was added or removed, or
+    /// one was run. The menu does not need it -- it asks again each time it opens
+    /// -- but a view that stays open, the ribbon, does. See MOLE-546.
+    void changed();
+
 private:
     std::vector<MenuAction> m_actions;
     /// action or feature id -> the key the window declared for it. See

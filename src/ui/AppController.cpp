@@ -572,6 +572,13 @@ bool AppController::initialise(std::vector<std::unique_ptr<IPlugin>> builtIns, Q
     // exists only once the menu has been built is one neither can find.
     connect(m_tabs, &TabsModel::currentIndexChanged, this, &AppController::watchActivePane);
     connect(m_tabs, &TabsModel::rowsInserted, this, &AppController::watchActivePane);
+    // A view that stays open asks the registry again when its answers may have
+    // moved. See actionsRevision and MOLE-546.
+    connect(m_tabs, &TabsModel::currentIndexChanged, this, &AppController::scheduleActionsRefresh);
+    connect(m_tabs, &TabsModel::rowsInserted, this, &AppController::scheduleActionsRefresh);
+    connect(m_tabs, &TabsModel::rowsRemoved, this, &AppController::scheduleActionsRefresh);
+    connect(m_actions, &ActionRegistry::changed, this, &AppController::scheduleActionsRefresh);
+    connect(m_colour, &Palette::changed, this, &AppController::scheduleActionsRefresh);
 
     // Registered after the plugins so the "new tab" entries cover every
     // feature that exists, built-in or not.
@@ -2046,6 +2053,20 @@ void AppController::registerShellActions()
             if (QObject* pane = currentTabProperty("activePane").value<QObject*>())
                 QMetaObject::invokeMethod(pane, "refresh");
         };
+        m_actions->addAction(std::move(action));
+    }
+    {
+        // The ribbon: every action as a row of buttons, for anybody who would
+        // rather see them than open a menu. Off unless asked for. See MOLE-546.
+        MenuAction action;
+        action.id = QStringLiteral("mole.view.ribbon");
+        action.icon = QStringLiteral("panel-top");
+        action.group = QStringLiteral("Show");
+        action.section = MenuAction::Section::View;
+        action.title = QStringLiteral("Ribbon");
+        action.sortOrder = 40;
+        action.checked = [this] { return ribbonShown(); };
+        action.trigger = [this] { setRibbonShown(!ribbonShown()); };
         m_actions->addAction(std::move(action));
     }
 
@@ -3616,13 +3637,98 @@ void AppController::setTheme(const QString& name)
         m_preferences->setValue(QStringLiteral("ui.theme"), m_colour->theme());
 }
 
+void AppController::scheduleActionsRefresh()
+{
+    if (m_buildingMenu || m_actionsRefreshPending)
+        return;
+    m_actionsRefreshPending = true;
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            m_actionsRefreshPending = false;
+            // What to watch follows the same things: a new tab, a new pane.
+            watchForActions();
+            ++m_actionsRevision;
+            emit actionsChanged();
+        },
+        Qt::QueuedConnection);
+}
+
+void AppController::connectEveryNotify(QObject* object)
+{
+    if (!object)
+        return;
+    static const int slot = staticMetaObject.indexOfSlot("scheduleActionsRefresh()");
+    const QMetaMethod refresh = staticMetaObject.method(slot);
+    const QMetaObject* meta = object->metaObject();
+    for (int i = 0; i < meta->propertyCount(); ++i) {
+        const QMetaProperty property = meta->property(i);
+        if (property.hasNotifySignal())
+            m_actionWatches.append(
+                connect(object, property.notifySignal(), this, refresh, Qt::UniqueConnection));
+    }
+}
+
+void AppController::watchForActions()
+{
+    for (const QMetaObject::Connection& connection : std::as_const(m_actionWatches))
+        disconnect(connection);
+    m_actionWatches.clear();
+
+    QObject* tab = m_tabs ? m_tabs->currentController() : nullptr;
+    connectEveryNotify(tab);
+    QObject* pane = currentTabProperty("activePane").value<QObject*>();
+    connectEveryNotify(pane);
+    // Ticking rows is a change in the list's data rather than a property.
+    if (auto* files = pane ? pane->property("files").value<QAbstractItemModel*>() : nullptr) {
+        connectEveryNotify(files);
+        m_actionWatches.append(
+            connect(files, &QAbstractItemModel::dataChanged, this, &AppController::scheduleActionsRefresh));
+        m_actionWatches.append(
+            connect(files, &QAbstractItemModel::modelReset, this, &AppController::scheduleActionsRefresh));
+        m_actionWatches.append(
+            connect(files, &QAbstractItemModel::rowsInserted, this, &AppController::scheduleActionsRefresh));
+        m_actionWatches.append(
+            connect(files, &QAbstractItemModel::rowsRemoved, this, &AppController::scheduleActionsRefresh));
+    }
+}
+
+bool AppController::ribbonShown() const
+{
+    return m_preferences && m_preferences->value(QStringLiteral("ui.ribbon"), false).toBool();
+}
+
+void AppController::setRibbonShown(bool shown)
+{
+    if (!m_preferences || ribbonShown() == shown)
+        return;
+    m_preferences->setValue(QStringLiteral("ui.ribbon"), shown);
+    emit ribbonChanged();
+    scheduleActionsRefresh();
+}
+
+bool AppController::ribbonCollapsed() const
+{
+    return m_preferences && m_preferences->value(QStringLiteral("ui.ribbonCollapsed"), false).toBool();
+}
+
+void AppController::setRibbonCollapsed(bool collapsed)
+{
+    if (!m_preferences || ribbonCollapsed() == collapsed)
+        return;
+    m_preferences->setValue(QStringLiteral("ui.ribbonCollapsed"), collapsed);
+    emit ribbonChanged();
+}
+
 QVariantList AppController::buildMenu()
 {
     // What a drive offers depends on the row the cursor is on, so the entries
     // are rebuilt as the menu is opened rather than kept in step with the
     // cursor. It is the same answer ActionRegistry gives about its predicates:
     // a menu is opened rarely and read once.
+    m_buildingMenu = true;
     refreshDriveActions();
+    m_buildingMenu = false;
     return m_actions ? m_actions->buildModel() : QVariantList {};
 }
 

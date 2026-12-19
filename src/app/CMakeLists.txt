@@ -45,6 +45,7 @@ set(MOLE_QML_FILES
     ui/ConfirmButtons.qml
     ui/ActionButton.qml
     ui/Icon.qml
+    ui/Ribbon.qml
     ui/DimVeil.qml
     ui/Toast.qml
     ui/MoleDialog.qml
