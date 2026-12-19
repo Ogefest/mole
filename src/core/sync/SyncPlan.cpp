@@ -16,13 +16,16 @@ namespace {
     /// that could not be listed look identical in the result, and in a mirror
     /// that is the difference between "the source has nothing here" and "we
     /// could not see" -- the first of which is an instruction to delete
-    /// everything at the far end. At the destination the two really are the
-    /// same: a target that does not exist yet reads as empty, which is exactly
-    /// right for a first sync.
+    /// everything at the far end. At the destination only one failure is the
+    /// same as empty: a target that does not exist yet, which is exactly right
+    /// for a first sync. Any other failure there is kept apart -- see walk().
     struct Listing
     {
         QHash<QString, FileEntry> byName;
         bool readable = true;
+        /// Why it was not, which the destination needs: "not there" is an
+        /// answer and anything else is the absence of one. See MOLE-515.
+        VfsError::Code error = VfsError::None;
     };
 
     Listing listByName(IFileSystem* fs, const VfsUri& dir, const CancelToken& cancel)
@@ -37,6 +40,7 @@ namespace {
             // Cancellation is not a fault in the source, but it is still not a
             // picture of it, and the caller must not act on the difference.
             out.readable = false;
+            out.error = listed.error().code;
             return out;
         }
         for (const FileEntry& entry : listed.value())
@@ -142,7 +146,21 @@ namespace {
         }
 
         const QHash<QString, FileEntry>& here = sourceListing.byName;
-        const QHash<QString, FileEntry> there = listByName(targetFs, target, cancel).byName;
+        const Listing targetListing = listByName(targetFs, target, cancel);
+        // A destination folder that does not exist yet is empty, which is what a
+        // first sync needs, and one that is a file reads the same way for the
+        // folder-against-file handling above. **Anything else is not knowing**,
+        // and it used to read as empty too: every source file under it became a
+        // plain copy written over what was there, so FillGaps and skipNewer were
+        // bypassed by a timeout. Treated as an unreadable source folder is, with
+        // nothing planned under it. See MOLE-515.
+        if (!targetListing.readable && targetListing.error != VfsError::NotFound
+            && targetListing.error != VfsError::NotADirectory) {
+            if (!cancel.isCancelled())
+                unreadable.append(target.path());
+            return;
+        }
+        const QHash<QString, FileEntry>& there = targetListing.byName;
 
         for (auto it = here.constBegin(); it != here.constEnd(); ++it) {
             if (cancel.isCancelled())

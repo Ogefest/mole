@@ -61,6 +61,8 @@ private slots:
     void aLinkIsPlannedAsALinkAndNotWalkedIntoAtAll();
     void aLinkAtTheDestinationIsNotWalkedThrough();
     void aLinkAtTheDestinationIsNotWrittenThrough();
+    void aDestinationFolderThatCouldNotBeListedIsNotEmpty_data();
+    void aDestinationFolderThatCouldNotBeListedIsNotEmpty();
 
     void aDryRunWritesNothing();
     void aDryRunAgainstADriveThatRefusesEveryWriteStillReportsNoFailures();
@@ -948,6 +950,46 @@ void TestSync::aLinkAtTheDestinationIsNotWrittenThrough()
         "the link itself was replaced");
     QCOMPARE(task->plan().steps().size(), qsizetype(1));
     QCOMPARE(task->plan().steps().first().action, SyncPlan::Action::Skip);
+}
+
+void TestSync::aDestinationFolderThatCouldNotBeListedIsNotEmpty_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::newRow("fill the gaps") << int(SyncOptions::Mode::FillGaps);
+    QTest::newRow("update") << int(SyncOptions::Mode::Update);
+}
+
+/// A destination folder whose listing failed was planned as an empty one.
+///
+/// Every source file under it became a plain copy and was written over what
+/// was there, so FillGaps -- which promises to leave existing files alone --
+/// and skipNewer were both bypassed by a timeout. "Not there" is one answer and
+/// "could not find out" is another; a folder that could not be read is treated
+/// like an unreadable source folder, and nothing is planned under it. See
+/// MOLE-515.
+void TestSync::aDestinationFolderThatCouldNotBeListedIsNotEmpty()
+{
+    QFETCH(int, mode);
+
+    QVERIFY(m_tree->writeFile(QStringLiteral("src/work/report.txt"), QByteArray("older, from the source")));
+    QVERIFY(m_tree->writeFile(QStringLiteral("dest/work/report.txt"), QByteArray("newer work")));
+    QVERIFY(touch(QStringLiteral("src/work/report.txt"), QDateTime::currentDateTime().addDays(-2)));
+
+    auto destination = std::make_shared<FaultyFileSystem>(m_fs);
+    destination->listFails(m_tree->rootUri().child(QStringLiteral("dest/work")).path(),
+        VfsError::NetworkError, QStringLiteral("the connection dropped"));
+
+    SyncOptions options;
+    options.mode = static_cast<SyncOptions::Mode>(mode);
+    options.skipNewer = true;
+    auto* task = new SyncTask(m_fs, m_tree->rootUri().child(QStringLiteral("src")), destination,
+        m_tree->rootUri().child(QStringLiteral("dest")), std::move(options));
+    m_tasks->submit(task);
+    QVERIFY(waitFor([task] { return task->isFinished(); }, 30000));
+
+    QCOMPARE(contentsOf(QStringLiteral("dest/work/report.txt")), QByteArray("newer work"));
+    QVERIFY2(task->plan().unreadable().join(QLatin1Char(' ')).contains(QStringLiteral("dest/work")),
+        qPrintable(task->plan().unreadable().join(QStringLiteral(", "))));
 }
 
 MOLE_TEST_MAIN(TestSync)
