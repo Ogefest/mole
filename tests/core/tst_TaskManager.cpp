@@ -43,6 +43,7 @@ private slots:
 
     void finishedTasksAreStampedAndRetired();
     void runningTasksAreNeverRetired();
+    void theCrowdIsRetiredWithoutWaitingOutTheHour();
 
     void aTaskPublishesWhateverItWants();
     void byteProgressDrivesThePercentageAndTheRate();
@@ -1254,6 +1255,27 @@ void TestTaskManager::aTaskStillRunningPastTheGraceIsSaidSoAndKeepsWhatItHolds()
     QVERIFY(waitFor([&taskWatch] { return taskWatch && taskWatch->isFinished(); }));
     delete taskWatch.data();
     QVERIFY(watch.expired());
+}
+
+/// A thumbnail, a listing or a ranged read has no row anybody can look up, and
+/// each was kept for the hour with its result in it -- a decoded image per tile
+/// scrolled past. The crowd and the background go on the first sweep after they
+/// end; a job with a row keeps its hour. See MOLE-534.
+void TestTaskManager::theCrowdIsRetiredWithoutWaitingOutTheHour()
+{
+    TaskManager manager; // the real retention, an hour
+
+    auto* tile = new ScriptedTask(QStringLiteral("Thumbnail of a.jpg"), [](ScriptedTask&) { });
+    tile->setOneOfMany(true);
+    auto* sweep = new ScriptedTask(QStringLiteral("Check free space"), [](ScriptedTask&) { });
+    sweep->setBackground(true);
+    auto* copy = new ScriptedTask(QStringLiteral("Copy 3 items"), [](ScriptedTask&) { });
+    for (ScriptedTask* task : { tile, sweep, copy })
+        manager.submit(task);
+    QVERIFY(waitFor([&] { return tile->isFinished() && sweep->isFinished() && copy->isFinished(); }));
+
+    QCOMPARE(manager.retireOldTasks(), 2);
+    QCOMPARE(manager.tasks(), QList<Task*> { copy });
 }
 
 MOLE_TEST_MAIN(TestTaskManager)

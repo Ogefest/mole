@@ -191,8 +191,18 @@ int TaskManager::retireOldTasks()
     for (Task* task : std::as_const(m_tasks)) {
         // A finished task with no timestamp predates this behaviour or was
         // never stamped; keeping it is safer than guessing it is old.
-        const bool expired
-            = task && task->isFinished() && task->finishedAt().isValid() && task->finishedAt() < cutoff;
+        //
+        // **The crowd does not wait out the retention.** The hour exists so that a
+        // job somebody started can be looked up afterwards, and a thumbnail, a
+        // listing, a ranged read or a metadata read never has a row to look it up
+        // by -- yet each was kept for the hour with its result in its members: a
+        // decoded image per tile scrolled past, half a megabyte per screenful of
+        // a hex view, a backend kept alive after its drive was unmounted. Retired
+        // on the first sweep after its stamp, and never from inside its finished()
+        // slot, whose handlers read the result. See MOLE-534 and ADR-0064.
+        const bool crowd = task && (task->isOneOfMany() || task->isBackground());
+        const bool expired = task && task->isFinished() && task->finishedAt().isValid()
+            && (crowd || task->finishedAt() < cutoff);
         if (expired)
             doomed.append(task);
         else
