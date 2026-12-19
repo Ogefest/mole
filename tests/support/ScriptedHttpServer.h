@@ -71,6 +71,11 @@ public:
         /// the ordinary case; anything else is the lie being tested.
         qint64 claimedLength = -1;
 
+        /// Send no `Content-Length` at all. A HEAD from a store or proxy that
+        /// gives no usable length is unusual and not impossible, and the size of
+        /// the object is then unknown rather than zero. See MOLE-522.
+        bool withoutLength = false;
+
         /// Close the connection after this much of the body has gone out.
         /// Negative sends all of it. This is a transfer that stops early
         /// without ever saying so — the failure that looks like success.

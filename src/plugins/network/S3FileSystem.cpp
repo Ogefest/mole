@@ -1015,7 +1015,13 @@ Result<std::unique_ptr<QIODevice>> S3FileSystem::openRead(
     // not be read at all on a machine with 84 GB free, and a preview of a large
     // object paid for all of it. SFTP and FTP have had this shape since MOLE-127.
     // See MOLE-370.
-    if (length >= 0 && length <= kFetchWholeBelow) {
+    //
+    // **And so is an object of unknown size.** A HEAD with no usable
+    // Content-Length is unusual and not impossible, and the streamed read of
+    // length -1 answered end of file before a request was made: a copy wrote a
+    // zero-byte file as a success. WebDAV always had it this way round. See
+    // MOLE-522.
+    if (length < 0 || length <= kFetchWholeBelow) {
         auto scratch = std::make_unique<QTemporaryFile>();
         QString staging;
         if (!staging::openFile(*scratch, &staging)) {

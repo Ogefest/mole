@@ -240,7 +240,8 @@ bool ScriptedHttpServer::answerOne(QTcpSocket& socket)
     QByteArray out = "HTTP/1.1 " + QByteArray::number(reply.status) + ' ' + reply.reason + "\r\n";
     for (const QByteArray& header : headers)
         out += header + "\r\n";
-    out += "Content-Length: " + QByteArray::number(claimed) + "\r\n";
+    if (!reply.withoutLength)
+        out += "Content-Length: " + QByteArray::number(claimed) + "\r\n";
     // Closing is the default, because keep-alive is one more thing to get right
     // in a fixture whose whole job is to be wrong in exactly one way at a time.
     // The case that is about connection reuse asks for the other behaviour.

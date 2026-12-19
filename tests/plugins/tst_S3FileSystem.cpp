@@ -345,6 +345,7 @@ private slots:
     void aCancelledUploadIsAbandonedRatherThanLeftBeingPaidFor();
     void anObjectTooBigForOneCopyRequestIsCopiedInRanges();
     void aDestinationThatCouldNotBeAskedAboutIsNotCopiedOver();
+    void anObjectOfUnknownSizeIsReadRatherThanEmpty();
     void aLargeObjectIsStreamedInRangesRatherThanDownloadedWhole();
     void anErrorPageIsNotPartOfTheFile();
     void aWholeFileAnsweringARangeIsNotAppended();
@@ -1468,6 +1469,33 @@ void TestS3FileSystem::aDestinationThatCouldNotBeAskedAboutIsNotCopiedOver()
         QVERIFY2(request.header("x-amz-copy-source").isEmpty(), "the object was copied over");
         QVERIFY2(request.method != "DELETE", "and the source was deleted");
     }
+}
+
+/// A HEAD that gives no length.
+///
+/// The read went to the streamed branch with a length of -1, whose first read
+/// answered end of file without asking for anything, and a copy wrote an empty
+/// file as a success. See MOLE-522.
+void TestS3FileSystem::anObjectOfUnknownSizeIsReadRatherThanEmpty()
+{
+    ScriptedHttpServer server([](const ScriptedHttpServer::Request& request) {
+        ScriptedHttpServer::Reply reply;
+        if (request.method == "HEAD") {
+            // No Content-Length at all, which the fixture otherwise always sends.
+            reply.headers.append("ETag: \"the-object\"");
+            reply.withoutLength = true;
+            return reply;
+        }
+        reply.body = "the object's own bytes";
+        return reply;
+    });
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<S3FileSystem>(QStringLiteral("s3"), againstScript(server));
+    Result<std::unique_ptr<QIODevice>> opened
+        = fileSystem->openRead(VfsUri(QStringLiteral("s3"), QString(), QStringLiteral("/no-length.bin")));
+    QVERIFY2(opened.ok(), qPrintable(opened.error().message));
+    QCOMPARE(opened.value()->readAll(), QByteArray("the object's own bytes"));
 }
 
 MOLE_TEST_MAIN(TestS3FileSystem)
