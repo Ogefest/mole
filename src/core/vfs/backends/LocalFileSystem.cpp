@@ -67,10 +67,22 @@ namespace {
             m_committed = true;
 
             const bool flushed = flush();
+            // And whether the close itself worked. On NFS, a FUSE mount or a
+            // volume over quota the kernel reports ENOSPC, EDQUOT or EIO for
+            // bytes it had already accepted at close(2), not at write(2), and
+            // the working file is then short. Nothing read that, so it was
+            // renamed over the destination as a finished write. QFile records
+            // a failed close as its error; anything there now is the close's,
+            // the flush's having been read already. See MOLE-524.
+            unsetError();
             QFile::close();
-            if (!flushed) {
+            const bool closed = error() == QFileDevice::NoError;
+            if (!flushed || !closed) {
+                const QString why = closed ? QString() : errorString();
                 m_error = VfsError::make(VfsError::IoError,
-                    QStringLiteral("Could not finish writing %1").arg(m_target.toLocalPath()));
+                    why.isEmpty()
+                        ? QStringLiteral("Could not finish writing %1").arg(m_target.toLocalPath())
+                        : QStringLiteral("Could not finish writing %1: %2").arg(m_target.toLocalPath(), why));
                 QFile::remove();
                 setErrorString(m_error.message);
                 return;
