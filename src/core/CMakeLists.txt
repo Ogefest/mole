@@ -90,6 +90,8 @@ add_library(mole_core STATIC
     tasks/QueryAccessTask.cpp
     tasks/MakeDirectoryTask.h
     tasks/MakeDirectoryTask.cpp
+    tasks/CallTask.h
+    tasks/CallTask.cpp
     tasks/StatTask.h
     tasks/StatTask.cpp
     tasks/ReadRangeTask.h

@@ -56,6 +56,7 @@ private slots:
     void aBatchSpanningTwoDrivesUsesEachDrivesOwnNameRules();
     void addsADriveThroughTheSameFormEveryBackendDeclares();
     void aSavedPasswordIsNeverInTheSettingsFile();
+    void quittingWhileTheStoreIsBeingMadeWaitsForIt();
     void savingADriveChecksItStraightAway();
     void copyingThisFoldersPathGivesANativePath();
     void copyingTheSelectedFilesPathUsesTheRowUnderTheCursor();
@@ -954,6 +955,31 @@ int main(int argc, char** argv)
     TestFileSets testObject;
     QTEST_SET_MAIN_SOURCE_PATH
     return QTest::qExec(&testObject, argc, argv);
+}
+
+/// The window closed while the credential store was being made.
+///
+/// The derivation runs on Qt's pool with a bare pointer to the store, which is
+/// a child of the controller, and ~QFutureWatcher does not wait -- so the store
+/// was destroyed while the pool thread was inside it, holding its lock and
+/// about to write the derived key. The controller now waits for it, which costs
+/// at most one derivation. Clean under make asan. See MOLE-535.
+void TestFileSets::quittingWhileTheStoreIsBeingMadeWaitsForIt()
+{
+    if (!m_app->credentialsAvailable())
+        QSKIP("this build cannot encrypt");
+
+    m_app->unlockCredentials(QStringLiteral("a passphrase"));
+    QVERIFY(m_app->credentialsBusy());
+    m_app.reset();
+
+    // And what it was making was made: the next run finds the store.
+    m_app = std::make_unique<AppController>();
+    std::vector<std::unique_ptr<IPlugin>> builtIns;
+    builtIns.push_back(std::make_unique<BuiltinPlugin>(m_tree->rootUri().toString()));
+    QString error;
+    QVERIFY2(m_app->initialise(std::move(builtIns), &error), qPrintable(error));
+    QVERIFY2(m_app->credentialsExist(), "the store being made when the window closed was not finished");
 }
 
 #include "tst_FileSets.moc"

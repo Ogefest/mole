@@ -30,6 +30,7 @@
 #include "core/index/ScanTask.h"
 #include "core/sets/FileSetStore.h"
 #include "core/settings/Preferences.h"
+#include "core/tasks/CallTask.h"
 #include "core/tasks/DriveCheckTask.h"
 #include "core/tasks/Extraction.h"
 #include "core/tasks/FolderSizesTask.h"
@@ -239,6 +240,15 @@ void AppController::rememberWindowGeometry(int x, int y, int width, int height, 
 
 AppController::~AppController()
 {
+    // The credential store is a child of this object and goes after this body;
+    // an unlock in flight is inside it, holding its lock and about to write the
+    // derived key. Waited for, which costs at most one derivation. It stays on
+    // QtConcurrent rather than becoming a task because ADR-0090 keeps it out of
+    // the strip and the log, and a task cut loose at quit would be no better
+    // here. See MOLE-535.
+    if (m_unlocking.isRunning())
+        m_unlocking.waitForFinished();
+
     // The debounce may still be pending; losing the last few seconds of
     // navigation because the user quit quickly would be its own small bug.
     //
@@ -831,7 +841,7 @@ void AppController::unlockCredentials(const QString& passphrase)
         m_credentialsError = answer.second;
         finishUnlock(answer.first);
     });
-    watcher->setFuture(QtConcurrent::run([secrets, passphrase, creating] {
+    m_unlocking = QtConcurrent::run([secrets, passphrase, creating] {
         // How long the derivation took, because it is expensive by design and a
         // test that waits for its answer needs to know what "expensive" came to
         // on the machine it ran on. See MOLE-471.
@@ -842,7 +852,8 @@ void AppController::unlockCredentials(const QString& passphrase)
         qCInfo(taskLog).noquote() << (creating ? "Creating" : "Unlocking") << "the credential store took"
                                   << clock.elapsed() << "ms" << (ok ? "and succeeded" : "and was refused");
         return QPair<bool, QString> { ok, error };
-    }));
+    });
+    watcher->setFuture(m_unlocking);
 }
 
 void AppController::finishUnlock(bool ok)
@@ -3072,10 +3083,28 @@ void AppController::extractArchives(const QStringList& archiveUris, const VfsUri
     // the whole of it, and it is the listing that says whether any member is
     // encrypted. Only then can the password be asked for -- once, before the
     // copy, rather than once per file inside it.
-    auto* watcher = new QFutureWatcher<void>(this);
-    connect(watcher, &QFutureWatcher<void>::finished, this,
-        [this, watcher, items, roots, target, into, conflict, made, submitted]() {
-            watcher->deleteLater();
+    //
+    // As a task, on the first archive's lane and with the task's own token, so
+    // cancelling and the quit grace reach it. It went to QtConcurrent::run and
+    // round the task manager before. See MOLE-535.
+    auto* reading = new CallTask(QStringLiteral("Read %1").arg(items.first().archiveName),
+        items.first().archive, [items](const CancelToken& cancel) {
+            for (const extraction::Item& item : items) {
+                if (cancel.isCancelled())
+                    return;
+                item.archive->list(item.root, cancel);
+            }
+        });
+    // Single shot, so the handler -- and the mounts it keeps alive through
+    // `made` -- goes as soon as it has run, rather than with the finished task,
+    // which is kept for a while afterwards.
+    connect(
+        reading, &Task::finished, this,
+        [this, reading, items, roots, target, into, conflict, made, submitted]() {
+            // A listing that was stopped -- quitting, or Cancel all -- is not an
+            // extraction anybody still wants.
+            if (reading->state() == Task::State::Cancelled)
+                return;
             whenReadable(roots, [this, items, target, into, conflict, made, submitted]() {
                 TransferTask* task = extraction::makeTask({ items, target, into, conflict });
                 if (!task)
@@ -3093,11 +3122,9 @@ void AppController::extractArchives(const QStringList& archiveUris, const VfsUri
                     submitted(task);
                 m_taskManager->submit(task);
             });
-        });
-    watcher->setFuture(QtConcurrent::run([items] {
-        for (const extraction::Item& item : items)
-            item.archive->list(item.root, CancelToken());
-    }));
+        },
+        Qt::SingleShotConnection);
+    m_taskManager->submit(reading);
 }
 
 void AppController::measureFolderSizes()

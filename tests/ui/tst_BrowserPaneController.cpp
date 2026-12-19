@@ -19,8 +19,10 @@
 #include "core/vfs/backends/MemoryFileSystem.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -165,6 +167,7 @@ private slots:
     void aLocationWithNoDriveKeepsItsPathAndRefreshRetriesIt();
     void aPaneWaitingForADriveComesBackWhenItArrives();
     void goingBackIntoADriveWhoseMountWasPrunedRebuildsIt();
+    void readingWhereALinkPointsIsATaskTheManagerCanLetGoOf();
 
 private:
     BrowserPaneController* makePane();
@@ -2546,6 +2549,116 @@ void TestBrowserPaneController::anotherDriveGoingLeavesThePaneAlone()
     stick.pullOut();
     QCOMPARE(pane->files()->rowCount(), rows);
     QVERIFY(pane->errorText().isEmpty());
+}
+
+namespace {
+
+/// A drive whose readLink() does not come back until the test says so, and
+/// pays no attention to a cancel -- a mount that has stopped answering.
+class LinkThatHangs final : public IFileSystem
+{
+public:
+    explicit LinkThatHangs(std::shared_ptr<QSemaphore> gate)
+        : m_gate(std::move(gate))
+    {
+    }
+
+    QString scheme() const override { return QStringLiteral("hang"); }
+    VfsCapabilities capabilities() const override { return VfsCapability::Read; }
+    Result<FileEntryList> list(const VfsUri&, const CancelToken&) override { return FileEntryList {}; }
+    Result<FileEntry> stat(const VfsUri& target) override
+    {
+        FileEntry entry;
+        entry.uri = target;
+        entry.name = target.fileName();
+        entry.isSymlink = true;
+        return entry;
+    }
+    Result<void> makeDirectory(const VfsUri&) override
+    {
+        return Result<void>::failure(VfsError::NotSupported, {});
+    }
+    Result<void> remove(const VfsUri&, bool, const CancelToken&) override
+    {
+        return Result<void>::failure(VfsError::NotSupported, {});
+    }
+    Result<void> rename(const VfsUri&, const VfsUri&, const CancelToken&) override
+    {
+        return Result<void>::failure(VfsError::NotSupported, {});
+    }
+    Result<std::unique_ptr<QIODevice>> openRead(const VfsUri&, qint64, const CancelToken&) override
+    {
+        return Result<std::unique_ptr<QIODevice>>::failure(VfsError::NotSupported, {});
+    }
+    Result<std::unique_ptr<QIODevice>> openWrite(const VfsUri&, qint64, const CancelToken&) override
+    {
+        return Result<std::unique_ptr<QIODevice>>::failure(VfsError::NotSupported, {});
+    }
+    Result<QString> readLink(const VfsUri&) override
+    {
+        m_asked.release();
+        m_gate->acquire();
+        return QStringLiteral("somewhere");
+    }
+
+    QSemaphore& asked() { return m_asked; }
+
+private:
+    std::shared_ptr<QSemaphore> m_gate;
+    QSemaphore m_asked;
+};
+
+} // namespace
+
+/// Reading where a link points went to QtConcurrent::run, round the task
+/// manager: no lane, no cancellation, no quit grace. Hovering a link on a mount
+/// that had stopped answering pinned a thread of Qt's global pool per hover,
+/// and that pool is waited for at exit with no bound. It is a task now, which
+/// the manager can see and can let go of. See MOLE-535.
+void TestBrowserPaneController::readingWhereALinkPointsIsATaskTheManagerCanLetGoOf()
+{
+    auto gate = std::make_shared<QSemaphore>();
+    // Whatever happens below, the drive answers in the end: a thread left in
+    // readLink() would hold the process at exit, which is the fault itself.
+    struct Opens
+    {
+        std::shared_ptr<QSemaphore> gate;
+        ~Opens() { gate->release(8); }
+    } opens { gate };
+    auto drive = std::make_shared<LinkThatHangs>(gate);
+    Mount mount;
+    mount.displayName = QStringLiteral("stopped answering");
+    mount.root = VfsUri::fromString(QStringLiteral("hang:///"));
+    mount.fileSystem = drive;
+    m_vfs->addMount(mount);
+
+    auto* tasks = new TaskManager;
+    tasks->setQuitGrace(100);
+    PluginServices services = m_services;
+    services.tasks = tasks;
+    auto* pane = new BrowserPaneController(services, m_panes.get());
+    QSignalSpy answered(pane, &BrowserPaneController::linkTargetRead);
+
+    pane->readLinkTarget(QStringLiteral("hang:///current"));
+    drive->asked().acquire();
+    QCOMPARE(tasks->activeCount(), 1);
+    QCOMPARE(tasks->tasks().size(), qsizetype(1));
+    const QPointer<Task> stuck = tasks->tasks().first();
+
+    QElapsedTimer clock;
+    clock.start();
+    QVERIFY2(!tasks->shutDown(), "the manager waited for a call it can see is stuck");
+    delete tasks;
+    QVERIFY2(
+        clock.elapsed() < 5000, qPrintable(QStringLiteral("letting go took %1 ms").arg(clock.elapsed())));
+
+    // The thread comes back once the drive does, and nothing it touches is gone:
+    // the answer still arrives, once.
+    gate->release();
+    QVERIFY(waitFor([&answered] { return answered.count() == 1; }));
+    QCOMPARE(answered.first().at(1).toString(), QStringLiteral("somewhere"));
+    QVERIFY(waitFor([&stuck] { return stuck && stuck->isFinished(); }));
+    delete stuck.data(); // cut loose at "quit", so nobody else will
 }
 
 MOLE_TEST_MAIN(TestBrowserPaneController)

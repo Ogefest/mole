@@ -14,6 +14,7 @@
 #include "core/data/JsonFileStore.h"
 #include "core/tasks/TransferTask.h"
 
+#include <QFuture>
 #include <QObject>
 #include <QStringList>
 #include <QUrl>
@@ -863,6 +864,11 @@ private:
     RemoteRegistry* m_remotes = nullptr;
     QString m_credentialsError;
     bool m_credentialsBusy = false;
+    /// The unlock or creation of the credential store while it runs. Waited for
+    /// by the destructor before the store goes: the derivation takes a noticeable
+    /// fraction of a second by design, it writes the derived key into the store
+    /// under the store's lock, and ~QFutureWatcher does not wait. See MOLE-535.
+    QFuture<QPair<bool, QString>> m_unlocking;
     /// Where goTo() was heading when it found the store shut, so unlocking can
     /// finish the journey rather than leaving the user to ask twice.
     QString m_pendingNavigation;

@@ -6,6 +6,7 @@
 #include "core/analysis/AnalysisStore.h"
 #include "core/events/EventBus.h"
 #include "core/rename/RenameTask.h"
+#include "core/tasks/CallTask.h"
 #include "core/tasks/InvokeFileActionTask.h"
 #include "core/tasks/ListDirectoryTask.h"
 #include "core/tasks/MakeDirectoryTask.h"
@@ -21,11 +22,9 @@
 #include "core/vfs/backends/LocalFileSystem.h"
 
 #include <QFileInfo>
-#include <QFutureWatcher>
 #include <QLocale>
 #include <QSet>
 #include <QUrl>
-#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <chrono>
@@ -574,18 +573,27 @@ void BrowserPaneController::readLinkTarget(const QString& uri)
         return;
     }
 
+    if (!m_services.tasks) {
+        emit linkTargetRead(uri, QString(), tr("Nothing is running that could ask the drive"));
+        return;
+    }
+
+    // A task rather than QtConcurrent::run, which went round the task manager:
+    // hovering a link on a mount that had stopped answering pinned a thread of
+    // Qt's global pool per hover, outside cancelAll() and outside the quit grace.
+    // On the drive's lane now, cancelled with the rest and cut loose at quit.
+    // See MOLE-535.
     using Answer = QPair<QString, QString>;
-    auto* watcher = new QFutureWatcher<Answer>(this);
-    connect(watcher, &QFutureWatcher<Answer>::finished, this, [this, watcher, uri] {
-        const Answer answer = watcher->result();
-        watcher->deleteLater();
-        emit linkTargetRead(uri, answer.first, answer.second);
-    });
-    watcher->setFuture(QtConcurrent::run([fs, link] {
-        const Result<QString> target = fs->readLink(link);
-        return target.ok() ? Answer { target.value(), QString() }
-                           : Answer { QString(), target.error().message };
-    }));
+    auto answer = std::make_shared<Answer>(QString(), tr("The drive did not answer"));
+    auto* task = new CallTask(QStringLiteral("Read where %1 points").arg(link.fileName()), fs,
+        [fs, link, answer](const CancelToken&) {
+            const Result<QString> target = fs->readLink(link);
+            *answer = target.ok() ? Answer { target.value(), QString() }
+                                  : Answer { QString(), target.error().message };
+        });
+    connect(task, &Task::finished, this,
+        [this, uri, answer] { emit linkTargetRead(uri, answer->first, answer->second); });
+    m_services.tasks->submit(task);
 }
 
 void BrowserPaneController::toggleSelectionAndAdvance()
