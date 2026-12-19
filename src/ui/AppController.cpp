@@ -50,6 +50,8 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QMetaMethod>
+#include <QMetaProperty>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFutureWatcher>
