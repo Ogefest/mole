@@ -2,6 +2,7 @@
 
 #include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QKeySequence>
 #include <QMetaEnum>
 #include <QRegularExpression>
@@ -26,7 +27,7 @@ private slots:
     void nothingBuildsOrTakesApartAUriByHand();
     void nothingInTheShellNamesADriveOrAFilesystem();
     void everyKeyTheMenuAdvertisesIsAKeyTheWindowDeclares();
-    void everyKeyTheFilePaneHandlesIsMovementOrAnAction();
+    void everyKeyAViewHandlesIsMovementOrAnAction();
     void noIconOnlyControlIsSmallerThanTheFloor();
     void everyDialogIsBuiltOnTheOneBase();
     void everyViewThatScrollsTakesTheWheelTheSameWay();
@@ -775,21 +776,21 @@ void TestQmlConventions::nothingPaintsWithTheStyleOrADerivation()
                        .arg(offenders.join(QStringLiteral("\n    ")))));
 }
 
+/// Anything a user can do is an action.
+///
 /// Rename, copy, move and delete existed for years as F2, F5, F6 and F8 handled
 /// inside the file pane and nowhere else -- not in the menu, not in the palette,
-/// and so not reachable at all with a pointer. They are actions now, and this
-/// holds the line: every key the pane handles itself is one of the few that are
-/// not commands -- moving the cursor, opening the row, ticking it, typing to
-/// filter -- or it runs a registered action. A new key that is neither fails
-/// here, with its name. See MOLE-544 and the CLAUDE.md section "Anything a user
+/// and so not reachable at all with a pointer (MOLE-544). Nothing failed when an
+/// operation was given a key in a view and no MenuAction, so it will happen
+/// again the same way unless something fails. This is that something: every key
+/// a view handles itself -- in a Keys handler, a `case`, an `event.key ===`, or a
+/// Shortcut -- is on the short list below of keys that are not commands, or runs
+/// a registered action. See MOLE-547 and the CLAUDE.md section "Anything a user
 /// can do is an action".
-void TestQmlConventions::everyKeyTheFilePaneHandlesIsMovementOrAnAction()
+void TestQmlConventions::everyKeyAViewHandlesIsMovementOrAnAction()
 {
-    const QString pane = m_sources.value(QStringLiteral("FilePane.qml"));
-    QVERIFY2(!pane.isEmpty(), "FilePane.qml was not read");
-
-    // The keys that are not commands, each with what it is. Adding one here is a
-    // claim that it is not something anybody would look for in a menu.
+    // Keys that are not commands, wherever they are handled, each with what it
+    // is. Adding one is a claim that nobody would look for it in a menu.
     static const QHash<QString, QString> notCommands {
         { QStringLiteral("Up"), QStringLiteral("moves the cursor") },
         { QStringLiteral("Down"), QStringLiteral("moves the cursor") },
@@ -797,53 +798,113 @@ void TestQmlConventions::everyKeyTheFilePaneHandlesIsMovementOrAnAction()
         { QStringLiteral("Right"), QStringLiteral("moves the cursor") },
         { QStringLiteral("Home"), QStringLiteral("moves the cursor") },
         { QStringLiteral("End"), QStringLiteral("moves the cursor") },
-        { QStringLiteral("PageUp"), QStringLiteral("moves the cursor") },
-        { QStringLiteral("PageDown"), QStringLiteral("moves the cursor") },
-        { QStringLiteral("Backspace"), QStringLiteral("moves to the folder above") },
-        { QStringLiteral("Return"), QStringLiteral("opens the row under the cursor") },
-        { QStringLiteral("Enter"), QStringLiteral("opens the row under the cursor") },
+        { QStringLiteral("PageUp"), QStringLiteral("moves the cursor a page") },
+        { QStringLiteral("PageDown"), QStringLiteral("moves the cursor a page") },
+        { QStringLiteral("Backspace"), QStringLiteral("goes up a folder, or back a file in a preview") },
+        { QStringLiteral("Back"), QStringLiteral("back a file in a preview") },
+        { QStringLiteral("Return"), QStringLiteral("opens or accepts what is under the cursor") },
+        { QStringLiteral("Enter"), QStringLiteral("opens or accepts what is under the cursor") },
         { QStringLiteral("Tab"), QStringLiteral("moves to the other pane") },
-        { QStringLiteral("Space"), QStringLiteral("ticks the row") },
+        { QStringLiteral("Space"), QStringLiteral("ticks the row, or the next file in a preview") },
         { QStringLiteral("Insert"), QStringLiteral("ticks the row and moves on") },
-        { QStringLiteral("Escape"), QStringLiteral("unticks everything") },
+        { QStringLiteral("Escape"), QStringLiteral("leaves what is open: a find bar, a selection, a popup") },
+    };
+    // One file's own key, where the reason belongs to that view.
+    static const QHash<QString, QString> onlyHere {
+        { QStringLiteral("HexPreview.qml:C"),
+            QStringLiteral("Ctrl+C copies the selected bytes, as any text does") },
+        { QStringLiteral("TerminalPanel.qml:QuoteLeft"),
+            QStringLiteral(
+                "Ctrl+` hands the keyboard back from inside the terminal, which takes every other key") },
+    };
+    // The window's own keys that move around it rather than do anything to
+    // files, and the two that open the lists of everything else.
+    static const QHash<QString, QString> windowKeys {
+        { QStringLiteral("\"Ctrl+R\""), QStringLiteral("opens the palette, which is the list of actions") },
+        { QStringLiteral("\"F4\""), QStringLiteral("opens the menu, which is the list of actions") },
+        { QStringLiteral("[StandardKey.NextChild, \"Ctrl+PgDown\"]"),
+            QStringLiteral("moves to the next tab") },
+        { QStringLiteral("[StandardKey.PreviousChild, \"Ctrl+PgUp\"]"),
+            QStringLiteral("moves to the previous tab") },
+        { QStringLiteral("\"Ctrl+Up\""), QStringLiteral("goes up a folder; the pane's ↑ button does too") },
+        { QStringLiteral("\"Ctrl+Left\""), QStringLiteral("goes back; the pane's ← button does too") },
+        { QStringLiteral("\"Ctrl+Right\""), QStringLiteral("goes forward; the pane's → button does too") },
+        { QStringLiteral("[\"Ctrl+G\", \"Ctrl+L\"]"),
+            QStringLiteral("puts the keyboard in the path bar, which a click does") },
+        { QStringLiteral("\"Ctrl+\" + (index + 1)"), QStringLiteral("jumps to a tab, which a click does") },
     };
 
-    // Keys.onXPressed handlers, with their bodies up to the next handler.
-    static const QRegularExpression handler(QStringLiteral(R"(Keys\.on(\w+)Pressed:)"));
     QStringList offenders;
-    auto handlers = handler.globalMatch(pane);
-    QStringList seen;
-    while (handlers.hasNext()) {
-        const QRegularExpressionMatch match = handlers.next();
-        const QString key = match.captured(1);
-        if (key == QLatin1String("") || match.captured(0) == QLatin1String("Keys.onPressed:"))
-            continue;
-        seen.append(key);
-        const int bodyEnd = pane.indexOf(QStringLiteral("\n    Keys."), match.capturedEnd());
-        const QString body = pane.mid(match.capturedEnd(), bodyEnd < 0 ? 400 : bodyEnd - match.capturedEnd());
-        if (!notCommands.contains(key) && !body.contains(QLatin1String("App.triggerAction(")))
-            offenders.append(key);
-    }
-    // And the keys the general handler switches on.
+    int seen = 0;
+    const auto refuse = [&offenders](const QString& file, const QString& key) {
+        offenders.append(
+            QStringLiteral("%1 in %2 runs no registered action: add a MenuAction in "
+                           "AppController::buildActions() (or PluginRegistry::addMenuAction()) and "
+                           "run it from the key with App.triggerAction(), or -- only if it is not a "
+                           "command -- put the key on the list in "
+                           "tst_QmlConventions::everyKeyAViewHandlesIsMovementOrAnAction")
+                .arg(key, file));
+    };
+
+    static const QRegularExpression handler(QStringLiteral(R"(Keys\.on(\w+)Pressed:)"));
     static const QRegularExpression caseKey(QStringLiteral(R"(case Qt\.Key_(\w+):)"));
-    auto cases = caseKey.globalMatch(pane);
-    while (cases.hasNext()) {
-        const QRegularExpressionMatch match = cases.next();
-        const QString key = match.captured(1);
-        seen.append(key);
-        const int next = pane.indexOf(QStringLiteral("break"), match.capturedEnd());
-        const QString body = pane.mid(match.capturedEnd(), next < 0 ? 200 : next - match.capturedEnd());
-        if (!notCommands.contains(key) && !body.contains(QLatin1String("App.triggerAction(")))
-            offenders.append(key);
+    static const QRegularExpression comparedKey(QStringLiteral(R"(event\.key\s*===\s*Qt\.Key_(\w+))"));
+    // Up to the brace at the Shortcut's own indent, so a block inside it does
+    // not end it early.
+    static const QRegularExpression shortcut(QStringLiteral(R"(\n([ \t]*)Shortcut \{(.*?)\n\1\})"),
+        QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression sequence(QStringLiteral(R"(\bsequences?:\s*([^\n]+))"));
+
+    for (auto it = m_sources.constBegin(); it != m_sources.constEnd(); ++it) {
+        const QString file = QFileInfo(it.key()).fileName();
+        const QString& text = it.value();
+        const auto allowed = [&](const QString& key) {
+            return notCommands.contains(key) || onlyHere.contains(file + QLatin1Char(':') + key);
+        };
+
+        auto handlers = handler.globalMatch(text);
+        while (handlers.hasNext()) {
+            const QRegularExpressionMatch match = handlers.next();
+            const QString key = match.captured(1);
+            if (key.isEmpty() || key == QLatin1String("Shortcut"))
+                continue; // onPressed itself; and onShortcutOverride is not a key
+            ++seen;
+            const int bodyEnd = text.indexOf(QStringLiteral("\n    Keys."), match.capturedEnd());
+            const QString body
+                = text.mid(match.capturedEnd(), bodyEnd < 0 ? 400 : bodyEnd - match.capturedEnd());
+            if (!allowed(key) && !body.contains(QLatin1String("App.triggerAction(")))
+                refuse(file, key);
+        }
+        for (const QRegularExpression* expression : { &caseKey, &comparedKey }) {
+            auto keys = expression->globalMatch(text);
+            while (keys.hasNext()) {
+                const QRegularExpressionMatch match = keys.next();
+                const QString key = match.captured(1);
+                ++seen;
+                const int next = text.indexOf(QStringLiteral("break"), match.capturedEnd());
+                const QString body
+                    = text.mid(match.capturedEnd(), next < 0 ? 200 : next - match.capturedEnd());
+                if (!allowed(key) && !body.contains(QLatin1String("App.triggerAction(")))
+                    refuse(file, key);
+            }
+        }
+        auto shortcuts = shortcut.globalMatch(text);
+        while (shortcuts.hasNext()) {
+            const QString body = shortcuts.next().captured(2);
+            ++seen;
+            if (body.contains(QLatin1String("App.triggerAction("))
+                || body.contains(QLatin1String("App.declareShortcut(")))
+                continue;
+            const QString keys = sequence.match(body).captured(1).trimmed();
+            if (!windowKeys.contains(keys))
+                refuse(file, QStringLiteral("The Shortcut %1").arg(keys));
+        }
     }
 
-    QVERIFY2(seen.size() >= 10,
-        qPrintable(QStringLiteral("only %1 keys were found in FilePane.qml; the parse has stopped working")
-                .arg(seen.size())));
-    QVERIFY2(offenders.isEmpty(),
-        qPrintable(QStringLiteral("handled in the file pane and reachable nowhere else: %1. Make it a "
-                                  "MenuAction and run it from the key")
-                .arg(offenders.join(QStringLiteral(", ")))));
+    QVERIFY2(seen >= 60,
+        qPrintable(
+            QStringLiteral("only %1 keys were found in the QML; the parse has stopped working").arg(seen)));
+    QVERIFY2(offenders.isEmpty(), qPrintable(offenders.join(QStringLiteral("\n"))));
 }
 
 MOLE_TEST_MAIN_GUI(TestQmlConventions)

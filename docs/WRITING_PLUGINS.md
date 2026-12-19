@@ -380,6 +380,14 @@ editor, the scheduler and a menu entry without a window of its own.
 
 ## Adding a menu entry
 
+**Anything your plugin lets somebody do is a menu entry.** One `MenuAction`
+puts it in the `F4` menu, the palette and the ribbon together; a key or a button
+inside your tab and nothing else leaves it out of all three, and somebody using
+a pointer, or looking for it by name, cannot find it. If it has a key, bind the
+key to the action rather than to the work. The suite checks the shell's own keys
+this way and fails with the name of the key that runs no action; the same rule
+is yours. See ADR-0118.
+
 Anything a plugin contributes needs a way in, and for a feature that answers
 `false` to `opensFromNothing()` this *is* the way in. The sections are `File`,
 `View`, `Operations`, `Workflows` and `Bookmarks` — there is no `Tools`, which is

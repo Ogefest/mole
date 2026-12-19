@@ -3,6 +3,7 @@
 #include "support/QmlAppHarness.h"
 #include "support/TestSupport.h"
 #include "ui/AppController.h"
+#include "ui/models/CommandPaletteModel.h"
 #include "ui/models/FileListModel.h"
 #include "ui/models/TabsModel.h"
 
@@ -36,6 +37,7 @@ private slots:
     void anActionAPluginRegistersAppearsWithNoChangeToQml();
     void theChoiceAndTheFoldSurviveARestart();
     void atANarrowWidthEverythingIsBehindTheOverflowButton();
+    void theRibbonTheMenuAndThePaletteOfferTheSameActions();
 
 private:
     QObject* ribbon() const { return m_harness->item(QStringLiteral("ribbon")); }
@@ -303,6 +305,47 @@ void TestRibbon::atANarrowWidthEverythingIsBehindTheOverflowButton()
     QQuickItem* overflow = m_harness->item(QStringLiteral("ribbonOverflow"));
     QVERIFY(overflow);
     QVERIFY2(overflow->isVisible(), "at this width something has to be behind the overflow button");
+}
+
+/// The three views of the registry, held to one another in one place. The menu
+/// is the reference; the ribbon shows every entry it shows; the palette shows
+/// the ones that can run now, because offering a greyed-out entry in a list of
+/// things to do is what it was built not to do. A fourth view of the registry
+/// is added here. See MOLE-547.
+void TestRibbon::theRibbonTheMenuAndThePaletteOfferTheSameActions()
+{
+    m_harness->app()->setRibbonShown(true);
+    QVERIFY(m_harness->until([this] { return ribbon() != nullptr; }));
+    m_harness->settle();
+
+    QSet<QString> menu;
+    QSet<QString> runnable;
+    const QVariantList sections = m_harness->app()->buildMenu();
+    for (const QVariant& section : sections) {
+        for (const QVariant& entry : section.toMap().value(QStringLiteral("actions")).toList()) {
+            const QVariantMap action = entry.toMap();
+            menu.insert(action.value(QStringLiteral("id")).toString());
+            if (action.value(QStringLiteral("enabled")).toBool())
+                runnable.insert(action.value(QStringLiteral("id")).toString());
+        }
+    }
+
+    QSet<QString> onTheRibbon;
+    for (int i = 0; i < sections.size(); ++i)
+        onTheRibbon.unite(idsOnSection(i));
+
+    CommandPaletteModel* palette = m_harness->app()->commands();
+    palette->setFilter(QString());
+    palette->refresh();
+    QSet<QString> inThePalette;
+    for (int row = 0; row < palette->rowCount(); ++row) {
+        const QString id = palette->index(row, 0).data(CommandPaletteModel::ActionIdRole).toString();
+        if (!id.isEmpty())
+            inThePalette.insert(id);
+    }
+
+    QCOMPARE(onTheRibbon, menu);
+    QCOMPARE(inThePalette, runnable);
 }
 
 MOLE_TEST_MAIN_GUI(TestRibbon)

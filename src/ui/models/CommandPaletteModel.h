@@ -48,6 +48,9 @@ public:
         IconTextRole,
         /// The bundled icon's name, empty for a row that has none. See ADR-0118.
         IconRole,
+        /// The menu entry a row runs, empty for a place or a drive. What a test
+        /// holds the palette to the menu and the ribbon by. See MOLE-547.
+        ActionIdRole,
     };
 
     /// Any of these may be null; the palette then simply has less in it, which is

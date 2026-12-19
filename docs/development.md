@@ -39,6 +39,19 @@ The extension points — seven on `PluginRegistry`, two through `PluginServices`
 Built-in functionality is registered through the identical `PluginRegistry`
 that third-party code uses, so the API cannot quietly rot.
 
+**Anything a user can do is an action.** A feature that adds something to do
+registers it as a `MenuAction`, with an `enabled` predicate, an `icon` from the
+bundled set and a `group` — and that one registration puts it in the `F4` menu,
+the palette and the ribbon at once. A key handled in a view, or a button in a
+tab, is not enough on its own: that is how rename, copy, move and delete spent
+years as `F2` `F5` `F6` `F8` and nowhere a pointer could reach. Bind the key
+where the window binds keys, have it run the action, and let the menu read the
+key from the binding. Three checks hold this — every key a view handles is
+either movement or an action (`tst_QmlConventions`), every entry has an icon and
+a group (`tst_AppIntegration`), and the ribbon, the menu and the palette offer
+the same actions (`tst_Ribbon`) — and each says what to do when it fails. See
+[ADR-0118](adr/0118-actions-have-icons-from-a-bundled-set-and-belong-to-groups.md).
+
 ## Environment variables
 
 | Variable | Effect |

@@ -42,6 +42,8 @@ QVariant CommandPaletteModel::data(const QModelIndex& index, int role) const
         return command.iconText;
     case IconRole:
         return command.icon;
+    case ActionIdRole:
+        return command.actionId;
     default:
         return {};
     }
@@ -56,6 +58,7 @@ QHash<int, QByteArray> CommandPaletteModel::roleNames() const
         { ShortcutRole, "shortcut" },
         { IconTextRole, "iconText" },
         { IconRole, "iconName" },
+        { ActionIdRole, "actionId" },
     };
 }
 
