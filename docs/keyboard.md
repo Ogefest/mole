@@ -19,6 +19,11 @@
 | `Insert` / `Space` / `Ctrl+A` / `*` | tick and advance / tick / select all / invert |
 | `F2` `F5` `F6` `F7` `F8` | rename, copy, move, new folder, delete |
 
+Every one of those operations, and select all and invert, is also in the **Operations**
+section of the `F4` menu and in the palette (`Ctrl+R`), greyed out where it cannot run —
+so a pointer reaches them as well as the keys, and the key printed beside each entry is
+the key that runs it. Search everywhere indexed is in **File**, beside the search tab.
+
 The `⌨` button in the toolbar shows the same list in the app.
 
 In the **Sets** tab the same keys do the same kind of thing to a set's members: the

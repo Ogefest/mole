@@ -608,6 +608,7 @@ Item {
         onClosed: view.focusActivePane()
 
         Label {
+            objectName: "transferHintText"
             anchors.fill: parent
             wrapMode: Text.Wrap
             text: "Copying and moving need somewhere to copy to. Switch to Dual and point the other pane at the destination."

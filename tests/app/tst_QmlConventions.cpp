@@ -26,6 +26,7 @@ private slots:
     void nothingBuildsOrTakesApartAUriByHand();
     void nothingInTheShellNamesADriveOrAFilesystem();
     void everyKeyTheMenuAdvertisesIsAKeyTheWindowDeclares();
+    void everyKeyTheFilePaneHandlesIsMovementOrAnAction();
     void noIconOnlyControlIsSmallerThanTheFloor();
     void everyDialogIsBuiltOnTheOneBase();
     void everyViewThatScrollsTakesTheWheelTheSameWay();
@@ -772,6 +773,77 @@ void TestQmlConventions::nothingPaintsWithTheStyleOrADerivation()
     QVERIFY2(offenders.isEmpty(),
         qPrintable(QStringLiteral("the token layer is bypassed at:\n    %1")
                        .arg(offenders.join(QStringLiteral("\n    ")))));
+}
+
+/// Rename, copy, move and delete existed for years as F2, F5, F6 and F8 handled
+/// inside the file pane and nowhere else -- not in the menu, not in the palette,
+/// and so not reachable at all with a pointer. They are actions now, and this
+/// holds the line: every key the pane handles itself is one of the few that are
+/// not commands -- moving the cursor, opening the row, ticking it, typing to
+/// filter -- or it runs a registered action. A new key that is neither fails
+/// here, with its name. See MOLE-544 and the CLAUDE.md section "Anything a user
+/// can do is an action".
+void TestQmlConventions::everyKeyTheFilePaneHandlesIsMovementOrAnAction()
+{
+    const QString pane = m_sources.value(QStringLiteral("FilePane.qml"));
+    QVERIFY2(!pane.isEmpty(), "FilePane.qml was not read");
+
+    // The keys that are not commands, each with what it is. Adding one here is a
+    // claim that it is not something anybody would look for in a menu.
+    static const QHash<QString, QString> notCommands {
+        { QStringLiteral("Up"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("Down"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("Left"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("Right"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("Home"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("End"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("PageUp"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("PageDown"), QStringLiteral("moves the cursor") },
+        { QStringLiteral("Backspace"), QStringLiteral("moves to the folder above") },
+        { QStringLiteral("Return"), QStringLiteral("opens the row under the cursor") },
+        { QStringLiteral("Enter"), QStringLiteral("opens the row under the cursor") },
+        { QStringLiteral("Tab"), QStringLiteral("moves to the other pane") },
+        { QStringLiteral("Space"), QStringLiteral("ticks the row") },
+        { QStringLiteral("Insert"), QStringLiteral("ticks the row and moves on") },
+        { QStringLiteral("Escape"), QStringLiteral("unticks everything") },
+    };
+
+    // Keys.onXPressed handlers, with their bodies up to the next handler.
+    static const QRegularExpression handler(QStringLiteral(R"(Keys\.on(\w+)Pressed:)"));
+    QStringList offenders;
+    auto handlers = handler.globalMatch(pane);
+    QStringList seen;
+    while (handlers.hasNext()) {
+        const QRegularExpressionMatch match = handlers.next();
+        const QString key = match.captured(1);
+        if (key == QLatin1String("") || match.captured(0) == QLatin1String("Keys.onPressed:"))
+            continue;
+        seen.append(key);
+        const int bodyEnd = pane.indexOf(QStringLiteral("\n    Keys."), match.capturedEnd());
+        const QString body = pane.mid(match.capturedEnd(), bodyEnd < 0 ? 400 : bodyEnd - match.capturedEnd());
+        if (!notCommands.contains(key) && !body.contains(QLatin1String("App.triggerAction(")))
+            offenders.append(key);
+    }
+    // And the keys the general handler switches on.
+    static const QRegularExpression caseKey(QStringLiteral(R"(case Qt\.Key_(\w+):)"));
+    auto cases = caseKey.globalMatch(pane);
+    while (cases.hasNext()) {
+        const QRegularExpressionMatch match = cases.next();
+        const QString key = match.captured(1);
+        seen.append(key);
+        const int next = pane.indexOf(QStringLiteral("break"), match.capturedEnd());
+        const QString body = pane.mid(match.capturedEnd(), next < 0 ? 200 : next - match.capturedEnd());
+        if (!notCommands.contains(key) && !body.contains(QLatin1String("App.triggerAction(")))
+            offenders.append(key);
+    }
+
+    QVERIFY2(seen.size() >= 10,
+        qPrintable(QStringLiteral("only %1 keys were found in FilePane.qml; the parse has stopped working")
+                .arg(seen.size())));
+    QVERIFY2(offenders.isEmpty(),
+        qPrintable(QStringLiteral("handled in the file pane and reachable nowhere else: %1. Make it a "
+                                  "MenuAction and run it from the key")
+                .arg(offenders.join(QStringLiteral(", ")))));
 }
 
 MOLE_TEST_MAIN_GUI(TestQmlConventions)

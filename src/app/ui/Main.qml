@@ -201,7 +201,8 @@ ApplicationWindow {
         // to be a second tab behind this key; the scope it stood for is a field
         // in the one form now, and the key still lands on it.
         sequence: "Ctrl+Shift+I"
-        onActivated: App.openSearchEverywhere()
+        onActivated: App.triggerAction("mole.file.searchEverywhere")
+        Component.onCompleted: App.declareShortcut("mole.file.searchEverywhere", this)
     }
     // The two copy-a-location keys. Bound here rather than left to the menu: an
     // action's `shortcut` is only what the menu prints beside it, so a key named

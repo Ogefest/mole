@@ -117,12 +117,8 @@ FocusScope {
         if (paneController && !editingPath)
             paneController.files.toggleSelected(paneController.currentIndex)
     }
-    Keys.onAsteriskPressed: if (paneController && !editingPath) paneController.files.invertSelection()
+    Keys.onAsteriskPressed: if (paneController && !editingPath) App.triggerAction("mole.ops.invertSelection")
     Keys.onTabPressed: if (!editingPath) pane.switchPaneRequested()
-    Keys.onDeletePressed: {
-        if (paneController && !editingPath && paneController.targetCount() > 0)
-            deleteDialog.open()
-    }
 
     Keys.onPressed: function(event) {
         pane.trace("onPressed", event.key)
@@ -170,35 +166,91 @@ FocusScope {
             paneController.toggleSelectionAndAdvance()
             event.accepted = true
             break
-        case Qt.Key_A:
-            if (event.modifiers & Qt.ControlModifier) {
+        // No F2, F5, F6, F8, Delete or Ctrl+A here any more. They are the
+        // pane's Shortcuts below, which run the menu's actions, so the key, the
+        // menu and the palette are one code path. No F3 either: it is a window
+        // shortcut, matched before the key reaches this item. See MOLE-544,
+        // MOLE-204 and ADR-0019.
+        }
+    }
+
+    // --- the operations, as actions ---------------------------------------
+    //
+    // Rename, copy, move, delete and the selection commands are MenuActions, so
+    // the F4 menu and the palette reach them as well as the keys. The keys are
+    // bound here and nowhere else: a Shortcut that is live only while this pane
+    // has the keyboard -- which is what the key handler above always meant --
+    // and that declares its key to the menu, so the label beside "Rename…" is
+    // read from the binding rather than typed a second time. A text field that
+    // takes Delete or Ctrl+A for itself still gets them first, as it did. See
+    // MOLE-544 and ADR-0032.
+    readonly property bool takesPaneKeys: activeFocus && !!paneController && !editingPath
+
+    Shortcut {
+        sequence: "F2"
+        enabled: pane.takesPaneKeys
+        onActivated: App.triggerAction("mole.ops.rename")
+        Component.onCompleted: App.declareShortcut("mole.ops.rename", this)
+    }
+    Shortcut {
+        sequence: "F5"
+        enabled: pane.takesPaneKeys
+        onActivated: App.triggerAction("mole.ops.copy")
+        Component.onCompleted: App.declareShortcut("mole.ops.copy", this)
+    }
+    Shortcut {
+        sequence: "F6"
+        enabled: pane.takesPaneKeys
+        onActivated: App.triggerAction("mole.ops.move")
+        Component.onCompleted: App.declareShortcut("mole.ops.move", this)
+    }
+    Shortcut {
+        sequences: ["F8", "Del"]
+        enabled: pane.takesPaneKeys
+        onActivated: App.triggerAction("mole.ops.delete")
+        Component.onCompleted: App.declareShortcut("mole.ops.delete", this)
+    }
+    Shortcut {
+        sequences: [StandardKey.SelectAll]
+        enabled: pane.takesPaneKeys
+        onActivated: App.triggerAction("mole.ops.selectAll")
+        Component.onCompleted: App.declareShortcut("mole.ops.selectAll", this)
+    }
+    // "*" stays with Keys.onAsteriskPressed above, which takes it from the
+    // keypad as well as from the main keys -- a Shortcut matches only the one.
+    // This one only tells the menu what the key is.
+    Shortcut {
+        sequence: "*"
+        enabled: false
+        Component.onCompleted: App.declareShortcut("mole.ops.invertSelection", this)
+    }
+
+    Connections {
+        target: App
+        function onPaneOperationRequested(target, operation) {
+            if (target !== pane.paneController)
+                return
+            switch (operation) {
+            case "rename":
+                renameDialog.open()
+                break
+            case "copy":
+                pane.transferRequested(false)
+                break
+            case "move":
+                pane.transferRequested(true)
+                break
+            case "delete":
+                if (paneController.targetCount() > 0)
+                    deleteDialog.open()
+                break
+            case "selectAll":
                 paneController.files.selectAll()
-                event.accepted = true
+                break
+            case "invertSelection":
+                paneController.files.invertSelection()
+                break
             }
-            break
-        // --- commander function keys ---
-        //
-        // No F3 here. It is a window shortcut, which is matched before the key
-        // reaches this item, so a handler for it could never run -- and two
-        // mechanisms for one key is how ADR-0019's fault happened the first
-        // time. The window resolves it through this pane. See MOLE-204.
-        case Qt.Key_F2:
-            renameDialog.open()
-            event.accepted = true
-            break
-        case Qt.Key_F5:
-            pane.transferRequested(false)
-            event.accepted = true
-            break
-        case Qt.Key_F6:
-            pane.transferRequested(true)
-            event.accepted = true
-            break
-        case Qt.Key_F8:
-            if (paneController.targetCount() > 0)
-                deleteDialog.open()
-            event.accepted = true
-            break
         }
     }
 

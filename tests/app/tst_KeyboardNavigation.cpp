@@ -66,6 +66,10 @@ private slots:
     void deleteAsksWithTheFilesNamed();
     void f7MakesAFolderAndGivesTheKeyboardBack();
     void thePaletteMakesAFolderThroughTheSameDialog();
+    void thePaletteRenamesThroughTheSameDialog();
+    void thePaletteDeletesThroughTheSameDialog();
+    void thePaletteCopiesAndMovesTheWayTheKeysDo();
+    void theOperationsAreGreyedOutWhereTheyCannotRun();
     void typingStartsFilteringWithoutAShortcut();
     void modifiedKeysDoNotStartFiltering();
     void f3OpensAPreviewAndReusesTheTab();
@@ -1504,6 +1508,141 @@ int main(int argc, char** argv)
     TestKeyboardNavigation testObject;
     QTEST_SET_MAIN_SOURCE_PATH
     return QTest::qExec(&testObject, argc, argv);
+}
+
+namespace {
+
+/// Opens the palette, types `query`, and runs the entry at the top -- after
+/// checking that it is the one called `title`, so a near miss like "Bulk
+/// rename…" cannot pass for "Rename…".
+bool runFromThePalette(QQuickWindow* window, QQuickItem* root, const QString& query, const QString& title)
+{
+    QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
+    QQuickItem* list = nullptr;
+    const auto findList = [&] {
+        QList<QQuickItem*> pending { root };
+        while (!pending.isEmpty()) {
+            QQuickItem* item = pending.takeFirst();
+            if (item->objectName() == QLatin1String("commandPaletteList")) {
+                list = item;
+                return true;
+            }
+            pending.append(item->childItems());
+        }
+        return false;
+    };
+    if (!waitFor(findList, 10000))
+        return false;
+    for (const QChar c : query)
+        QTest::keyClick(window, c.toLatin1());
+    auto* model = list->property("model").value<QAbstractItemModel*>();
+    if (!model)
+        return false;
+    const int titleRole = model->roleNames().key("title", -1);
+    if (!waitFor(
+            [&] { return model->rowCount() > 0 && model->index(0, 0).data(titleRole).toString() == title; },
+            10000)) {
+        qWarning() << "the palette's first entry for" << query << "is"
+                   << (model->rowCount() > 0 ? model->index(0, 0).data(titleRole).toString() : QString());
+        return false;
+    }
+    QTest::keyClick(window, Qt::Key_Return);
+    return true;
+}
+
+} // namespace
+
+/// Rename was F2 and nothing else. From the palette it reaches the same dialog,
+/// holding the same name, and renames the same way. See MOLE-544.
+void TestKeyboardNavigation::thePaletteRenamesThroughTheSameDialog()
+{
+    const QString was = pane()->currentName();
+    QVERIFY(!was.isEmpty());
+    QVERIFY(runFromThePalette(
+        m_window, m_window->contentItem(), QStringLiteral("rename"), QStringLiteral("Rename…")));
+    QVERIFY2(
+        waitFor([this] { return aNameIsBeingAskedFor(m_window); }, 10000), "the pane's rename dialog opened");
+    QCOMPARE(m_window->activeFocusItem()->property("text").toString(), was);
+
+    QTest::keyClick(m_window, Qt::Key_A, Qt::ControlModifier);
+    nameTheFolder(m_window, QStringLiteral("renamed.txt"));
+    QVERIFY(waitFor(
+        [this] { return QFileInfo::exists(m_tree->absolute(QStringLiteral("renamed.txt"))); }, 10000));
+    QVERIFY(!QFileInfo::exists(m_tree->absolute(was)));
+}
+
+/// Delete was F8 and the Delete key. From the palette it asks the same
+/// question, naming the same files. See MOLE-544.
+void TestKeyboardNavigation::thePaletteDeletesThroughTheSameDialog()
+{
+    pressKey(Qt::Key_Insert);
+    QVERIFY(waitFor([this] { return pane()->files()->selectionCount() == 1; }));
+    QVERIFY(runFromThePalette(
+        m_window, m_window->contentItem(), QStringLiteral("delete"), QStringLiteral("Delete…")));
+    QQuickItem* listed = nullptr;
+    QVERIFY2(
+        waitFor(
+            [this, &listed] { return (listed = findItem(QStringLiteral("deleteTargetList"))) != nullptr; },
+            10000),
+        "the palette opened the pane's own delete dialog");
+    settle();
+    QCOMPARE(listed->property("count").toInt(), 1);
+    pressKey(Qt::Key_Escape);
+}
+
+/// Copy and move were F5 and F6. In a tab with one pane the keys explain that a
+/// second pane is needed, and the palette's entries do exactly the same rather
+/// than a second behaviour of their own. See MOLE-544.
+void TestKeyboardNavigation::thePaletteCopiesAndMovesTheWayTheKeysDo()
+{
+    const auto hintShowing = [this] {
+        QQuickItem* hint = findItem(QStringLiteral("transferHintText"));
+        return hint && hint->isVisible();
+    };
+    pressKey(Qt::Key_Insert);
+    QVERIFY(waitFor([this] { return pane()->files()->selectionCount() == 1; }));
+
+    QVERIFY(pressKeyUntil(Qt::Key_F5, hintShowing));
+    pressKey(Qt::Key_Escape);
+    QVERIFY(waitFor([&] { return !hintShowing(); }, 10000));
+
+    QVERIFY(runFromThePalette(
+        m_window, m_window->contentItem(), QStringLiteral("copy"), QStringLiteral("Copy…")));
+    QVERIFY2(waitFor(hintShowing, 10000), "the palette's Copy… did not do what F5 does");
+    pressKey(Qt::Key_Escape);
+    QVERIFY(waitFor([&] { return !hintShowing(); }, 10000));
+
+    QVERIFY(runFromThePalette(
+        m_window, m_window->contentItem(), QStringLiteral("move"), QStringLiteral("Move…")));
+    QVERIFY2(waitFor(hintShowing, 10000), "the palette's Move… did not do what F6 does");
+    pressKey(Qt::Key_Escape);
+}
+
+/// Greyed out rather than failing after the fact: with nothing to act on, the
+/// four operations are not offered as things that would work. See MOLE-544.
+void TestKeyboardNavigation::theOperationsAreGreyedOutWhereTheyCannotRun()
+{
+    const auto enabled = [this](const QString& id) {
+        for (const QVariant& section : m_app->buildMenu()) {
+            for (const QVariant& entry : section.toMap().value(QStringLiteral("actions")).toList()) {
+                const QVariantMap action = entry.toMap();
+                if (action.value(QStringLiteral("id")).toString() == id)
+                    return action.value(QStringLiteral("enabled")).toBool();
+            }
+        }
+        return false;
+    };
+    for (const char* id : { "mole.ops.rename", "mole.ops.copy", "mole.ops.move", "mole.ops.delete",
+             "mole.ops.selectAll", "mole.ops.invertSelection" })
+        QVERIFY2(enabled(QString::fromLatin1(id)), id);
+
+    // An empty folder: nothing to rename, copy, move, delete or select.
+    pane()->navigateTo(m_tree->rootUri().child(QStringLiteral("gamma")).toString());
+    QVERIFY(waitFor(
+        [this] { return pane()->files()->rowCount() == 0 && !pane()->property("loading").toBool(); }, 10000));
+    for (const char* id : { "mole.ops.rename", "mole.ops.copy", "mole.ops.move", "mole.ops.delete",
+             "mole.ops.selectAll", "mole.ops.invertSelection" })
+        QVERIFY2(!enabled(QString::fromLatin1(id)), id);
 }
 
 #include "tst_KeyboardNavigation.moc"

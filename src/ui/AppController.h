@@ -724,6 +724,12 @@ signals:
     /// The pane `pane` -- a BrowserPaneController -- should ask for a new
     /// folder's name. Answered by the pane showing it, which owns the dialog.
     void newFolderRequested(QObject* pane);
+    /// The pane `pane` should carry out one of the operations its keys have
+    /// always done -- "rename", "copy", "move", "delete", "selectAll",
+    /// "invertSelection" -- the same way its key does it. The pane owns the
+    /// dialogs; this says which pane is meant and what was asked, so a key, the
+    /// menu and the palette all arrive at the one code path. See MOLE-544.
+    void paneOperationRequested(QObject* pane, const QString& operation);
     /// A menu entry whose body is a QML dialog was picked; the shell decides
     /// which one to show. Keeps dialog markup out of C++.
     void dialogRequested(const QString& actionId);

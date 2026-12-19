@@ -18,6 +18,13 @@ why there is no *New Preview tab* offering a preview of no file. See
 
 Everything in any of them is also reachable by typing — see [the palette](palette.md).
 
+Rename, copy, move, delete, new folder, select all and invert selection are at the top
+of **Operations**, with the key beside each — `F2`, `F5`, `F6`, `F8`, `F7`, `Ctrl+A`, `*`.
+The menu entry and the key open the same dialog in the pane you are working in, and an
+entry that cannot run there — nothing ticked, a read-only archive — is greyed out rather
+than failing after you have answered a question. They used to be keys and nothing else,
+which meant somebody using a pointer could not rename or delete a file at all.
+
 ## Compressing
 
 ![The compress dialog](images/13-compress.png)

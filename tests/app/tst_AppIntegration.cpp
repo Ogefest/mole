@@ -2461,8 +2461,9 @@ void TestAppIntegration::menuOffersANewTabOnlyForWhatOpensFromNothing()
         QStringList({ QStringLiteral("mole.browser"), QStringLiteral("mole.commander"),
             QStringLiteral("mole.livesearch") }));
 
-    // Plus Drives, Close tab and Quit.
-    QCOMPARE(menuSection(menu, QStringLiteral("File")).size(), offered.size() + 3);
+    // Plus Search everywhere indexed, which sits beside the search tab it opens
+    // (MOLE-544), Drives, Close tab and Quit.
+    QCOMPARE(menuSection(menu, QStringLiteral("File")).size(), offered.size() + 4);
     QVERIFY(!menuEntry(menu, QStringLiteral("mole.file.drives")).isEmpty());
 }
 

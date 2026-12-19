@@ -43,6 +43,7 @@
 #include "core/vfs/SystemVolumes.h"
 #include "core/vfs/VfsManager.h"
 
+#include <QAbstractItemModel>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -1865,6 +1866,19 @@ void AppController::registerShellActions()
         const QString featureId = feature->id();
         action.trigger = [this, featureId] { openFeatureTab(featureId); };
         m_actions->addAction(std::move(action));
+
+        // Beside the search tab it opens. Ctrl+Shift+I was the only way to it,
+        // short of opening a search and changing its scope by hand. See MOLE-544.
+        if (featureId == QLatin1String("mole.livesearch")) {
+            MenuAction everywhere;
+            everywhere.id = QStringLiteral("mole.file.searchEverywhere");
+            everywhere.section = MenuAction::Section::File;
+            everywhere.title = QStringLiteral("Search everywhere indexed");
+            everywhere.iconText = feature->iconText();
+            everywhere.sortOrder = order + 1;
+            everywhere.trigger = [this] { openSearchEverywhere(); };
+            m_actions->addAction(std::move(everywhere));
+        }
         order += 10;
     }
 
@@ -2292,6 +2306,79 @@ void AppController::registerShellActions()
                 emit newFolderRequested(pane);
         };
         m_actions->addAction(std::move(action));
+    }
+    // The four things a file manager is for, and the two selection commands.
+    // They were keys handled inside the file pane and nothing else -- F2, F5,
+    // F6, F8 and Delete, Ctrl+A, * -- so the menu and the palette could not
+    // reach them, and somebody working with a pointer could not rename or
+    // delete a file at all. Done the way New folder… is: the pane owns the
+    // dialog, the action only says which pane is meant and what was asked, and
+    // the pane's keys run these same actions. The keys are declared by the pane,
+    // where they are bound. See MOLE-544 and MOLE-509.
+    {
+        const auto activeTargets = [this]() -> int {
+            QObject* pane = currentTabProperty("activePane").value<QObject*>();
+            int count = 0;
+            if (pane && pane->metaObject()->indexOfMethod("targetCount()") >= 0)
+                QMetaObject::invokeMethod(pane, "targetCount", Q_RETURN_ARG(int, count));
+            return count;
+        };
+        const auto hereCan = [this](VfsCapability capability) {
+            const QString here = currentLocation();
+            if (here.isEmpty() || !m_vfs)
+                return false;
+            const FileSystemPtr fs = m_vfs->resolve(VfsUri::fromString(here));
+            return fs && fs->capabilities().testFlag(capability);
+        };
+        const auto hasRows = [this] {
+            QObject* pane = currentTabProperty("activePane").value<QObject*>();
+            auto* files = pane ? pane->property("files").value<QAbstractItemModel*>() : nullptr;
+            return files && files->rowCount() > 0;
+        };
+
+        struct Operation
+        {
+            QString id;
+            QString operation;
+            QString title;
+            int sortOrder;
+            std::function<bool()> enabled;
+        };
+        const Operation operations[] = {
+            // Rename renames the row under the cursor, as F2 always has.
+            { QStringLiteral("mole.ops.rename"), QStringLiteral("rename"), QStringLiteral("Rename…"), 1,
+                [this, activeTargets, hereCan] {
+                    QObject* pane = currentTabProperty("activePane").value<QObject*>();
+                    return activeTargets() > 0 && pane && !pane->property("currentName").toString().isEmpty()
+                        && hereCan(VfsCapability::Rename);
+                } },
+            { QStringLiteral("mole.ops.copy"), QStringLiteral("copy"), QStringLiteral("Copy…"), 2,
+                [activeTargets] { return activeTargets() > 0; } },
+            // A move takes the files away from here, so the drive has to be able
+            // to let go of them -- an archive cannot.
+            { QStringLiteral("mole.ops.move"), QStringLiteral("move"), QStringLiteral("Move…"), 3,
+                [activeTargets, hereCan] { return activeTargets() > 0 && hereCan(VfsCapability::Delete); } },
+            { QStringLiteral("mole.ops.delete"), QStringLiteral("delete"), QStringLiteral("Delete…"), 4,
+                [activeTargets, hereCan] { return activeTargets() > 0 && hereCan(VfsCapability::Delete); } },
+            { QStringLiteral("mole.ops.selectAll"), QStringLiteral("selectAll"), QStringLiteral("Select all"),
+                50, hasRows },
+            { QStringLiteral("mole.ops.invertSelection"), QStringLiteral("invertSelection"),
+                QStringLiteral("Invert selection"), 51, hasRows },
+        };
+        for (const Operation& operation : operations) {
+            MenuAction action;
+            action.id = operation.id;
+            action.section = MenuAction::Section::Operations;
+            action.title = operation.title;
+            action.sortOrder = operation.sortOrder;
+            action.enabled = operation.enabled;
+            const QString what = operation.operation;
+            action.trigger = [this, what] {
+                if (QObject* pane = currentTabProperty("activePane").value<QObject*>())
+                    emit paneOperationRequested(pane, what);
+            };
+            m_actions->addAction(std::move(action));
+        }
     }
     {
         MenuAction action;

@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-544 Rename, copy, move, delete and the selection commands are in the Operations menu and the palette, not only on their keys
 2026-12-19 #MOLE-540 A plugin that fails half way through loading no longer leaves Mole calling into code that was unloaded
 2026-12-19 #MOLE-539 The built-in terminal no longer swallows everything after a stray title sequence
 2026-12-19 #MOLE-538 An incremental scan that reads images goes through an unchanged folder one image at a time instead of loading every row
