@@ -158,6 +158,26 @@ public:
     virtual Result<std::unique_ptr<QIODevice>> openWrite(
         const VfsUri& target, qint64 expectedSize = -1, const CancelToken& cancel = {});
 
+    /// Whether reading `target` -- or anything under it, for a folder -- needs a
+    /// passphrase this drive has not been given yet.
+    ///
+    /// **Asked before a read the user started, never during one.** The window
+    /// asks for the password at the moment somebody opens a file, views it or
+    /// copies it, and asks once for all of them; a read that is already running
+    /// on a worker thread has nobody to ask, and simply fails with
+    /// VfsError::PassphraseRequired. A drive whose contents cannot be decrypted
+    /// at all answers false, because a passphrase would not help. False by
+    /// default, which is every drive but an encrypted archive. See ADR-0116.
+    virtual bool needsPassphrase(const VfsUri& target);
+    /// Offers a passphrase for this drive's encrypted contents.
+    ///
+    /// Checked before it is kept: VfsError::PassphraseWrong when it does not
+    /// decrypt what it is for, and nothing is remembered. A passphrase that is
+    /// accepted is held **in memory and nowhere else** for as long as the drive
+    /// exists -- never in a mount's config, the credential store or a log line.
+    /// NotSupported by default.
+    virtual Result<void> supplyPassphrase(const QString& passphrase);
+
     /// How much room this drive has. Only meaningful when ReportsSpace is
     /// advertised; everything else returns NotSupported and the interface
     /// simply says nothing about capacity.

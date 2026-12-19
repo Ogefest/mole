@@ -106,6 +106,19 @@ Result<QString> LoggingFileSystem::readLink(const VfsUri& link)
     return watch(m_name, "readlink", link.toString(), [&] { return m_inner->readLink(link); });
 }
 
+bool LoggingFileSystem::needsPassphrase(const VfsUri& target)
+{
+    return m_inner->needsPassphrase(target);
+}
+
+Result<void> LoggingFileSystem::supplyPassphrase(const QString& passphrase)
+{
+    // The subject is the drive and not the argument, which is the one thing here
+    // that must never reach a log.
+    return watch(m_name, "passphrase", QStringLiteral("(not shown)"),
+        [&] { return m_inner->supplyPassphrase(passphrase); });
+}
+
 Result<void> LoggingFileSystem::makeLink(const VfsUri& link, const QString& target)
 {
     const QString subject = link.toString() + QStringLiteral(" -> ") + target;

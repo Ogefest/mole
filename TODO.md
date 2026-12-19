@@ -29,6 +29,17 @@ project, and a contributor should never hit a wall of text they cannot read.
 
 ## Notes
 
+- **An encrypted 7z or RAR cannot be read, with or without its password.**
+  libarchive decrypts zip -- ZipCrypto and WinZip AES -- and nothing else: a 7z
+  answers "the file content is encrypted, but currently not supported" whatever
+  passphrase it is offered, and one made with `-mhe` cannot even be listed. Mole
+  says so as `NotSupported` rather than asking for a password that could not help,
+  and the dialog is never offered for one. Reading them would mean a second archive
+  library or a 7-Zip binary on the path, neither of which anyone has asked for.
+  Also accepted: **a password is checked against one member**, so a zip whose
+  members were encrypted with different passwords asks once and then fails the
+  others as *wrong password* when they are read. See MOLE-506 and ADR-0116.
+
 - **The text preview reads UTF-8 and UTF-16, and nothing else by name.** The
   decoder is chosen from the byte order mark at the front of the first window --
   `QStringConverter::encodingForData()`, which answers for UTF-8, UTF-16 and

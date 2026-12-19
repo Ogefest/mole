@@ -55,6 +55,10 @@ public:
         const VfsUri& target, qint64 expectedSize = -1, const CancelToken& cancel = {}) override;
     Result<std::unique_ptr<QIODevice>> openWrite(
         const VfsUri& target, qint64 expectedSize = -1, const CancelToken& cancel = {}) override;
+    /// Forwarded, and the password is **not** logged: the line says that one
+    /// was offered and what the drive answered, never what it was.
+    bool needsPassphrase(const VfsUri& target) override;
+    Result<void> supplyPassphrase(const QString& passphrase) override;
     Result<SpaceInfo> space(const VfsUri& target) override;
     Result<AccessInfo> access(const VfsUri& target) override;
     Result<QList<DriveLeftover>> leftovers(

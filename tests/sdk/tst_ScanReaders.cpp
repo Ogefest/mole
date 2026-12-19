@@ -59,6 +59,7 @@ private slots:
     void aContainerInsideAContainerIsARowAndIsNotFollowed();
     void aLargeContainerOnARemoteDriveIsLeftAlone();
     void withNothingThatMountsAnythingThereIsNoReaderAtAll();
+    void anEncryptedZipIsIndexedByItsNamesWithoutAskingForAnything();
 
 private:
     std::unique_ptr<QTemporaryDir> m_workspace;
@@ -215,6 +216,36 @@ void TestScanReaders::withNothingThatMountsAnythingThereIsNoReaderAtAll()
 
     // And no registry at all, which is what a headless context can be.
     QVERIFY(!containerReaderFor(PluginServices {}, localRoot()));
+}
+
+void TestScanReaders::anEncryptedZipIsIndexedByItsNamesWithoutAskingForAnything()
+{
+    // A scan has nobody to ask, so an encrypted archive gives it what it can see
+    // -- a zip's names are not encrypted -- and nothing else: no prompt, no
+    // error, and nothing that would stop the scan. See MOLE-506.
+    const QString tool = QStandardPaths::findExecutable(QStringLiteral("zip"));
+    if (tool.isEmpty())
+        QSKIP("zip is not available to build the fixture");
+
+    TempTree source;
+    QVERIFY(source.isValid());
+    QVERIFY(source.writeFile(QStringLiteral("ledger.txt"), QByteArray("figures")));
+    const QString zip = QDir(m_workspace->path()).filePath(QStringLiteral("locked.zip"));
+    QProcess process;
+    process.setWorkingDirectory(source.path());
+    process.start(tool,
+        { QStringLiteral("-q"), QStringLiteral("-P"), QStringLiteral("hush"), zip,
+            QStringLiteral("ledger.txt") });
+    QVERIFY(process.waitForFinished(30000));
+    QCOMPARE(process.exitCode(), 0);
+
+    auto reader = containerReaderFor(m_services, localRoot());
+    QVERIFY(reader);
+    bool truncated = true;
+    const QList<IndexedFile> rows = reader(entryFor(zip), &truncated);
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().name, QStringLiteral("ledger.txt"));
+    QVERIFY(!truncated);
 }
 
 MOLE_TEST_MAIN(TestScanReaders)

@@ -2488,10 +2488,81 @@ QString AppController::copyPathAndSay(const QString& uri, const QString& title)
     return text;
 }
 
+void AppController::whenReadable(const QStringList& uris, std::function<void()> then)
+{
+    for (const QString& uri : uris) {
+        const VfsUri target = VfsUri::fromString(uri);
+        const FileSystemPtr fs = m_vfs ? m_vfs->resolve(target) : nullptr;
+        if (!fs || !fs->needsPassphrase(target))
+            continue;
+        const Mount mount = m_vfs->mountForUri(target);
+        m_waitingOnPassphrase = WaitingOnPassphrase { uris, std::move(then), mount.root };
+        // The archive's own file name: which archive is the question, and a
+        // mount's display name already is that.
+        emit archivePassphraseRequested(mount.displayName);
+        return;
+    }
+    then();
+}
+
+void AppController::supplyArchivePassphrase(const QString& passphrase)
+{
+    if (!m_waitingOnPassphrase) {
+        emit archivePassphraseAttempted(false, QStringLiteral("Nothing is waiting for a password"));
+        return;
+    }
+    const FileSystemPtr fs = m_vfs ? m_vfs->resolve(m_waitingOnPassphrase->archive) : nullptr;
+    if (!fs) {
+        // The archive was closed while the dialog was open. Nothing to read.
+        m_waitingOnPassphrase.reset();
+        emit archivePassphraseAttempted(false, QStringLiteral("The archive is no longer open"));
+        return;
+    }
+    // The error says why and never what was typed: see ArchiveFileSystem.
+    const Result<void> accepted = fs->supplyPassphrase(passphrase);
+    if (!accepted.ok()) {
+        emit archivePassphraseAttempted(false, accepted.error().message);
+        return;
+    }
+    WaitingOnPassphrase waiting = std::move(*m_waitingOnPassphrase);
+    m_waitingOnPassphrase.reset();
+    emit archivePassphraseAttempted(true, {});
+    // Again from the top rather than straight to `then`: what was waiting may
+    // reach into a second encrypted archive, and that one asks next.
+    whenReadable(waiting.uris, std::move(waiting.then));
+}
+
+void AppController::abandonArchivePassphrase()
+{
+    m_waitingOnPassphrase.reset();
+}
+
+void AppController::transferWhenReadable(
+    QObject* controller, bool move, const QString& targetName, const QString& conflict)
+{
+    if (!controller)
+        return;
+    QVariantMap plan;
+    QMetaObject::invokeMethod(controller, "transferPlan", Q_RETURN_ARG(QVariantMap, plan));
+    const QPointer<QObject> tab(controller);
+    whenReadable(plan.value(QStringLiteral("sources")).toStringList(), [tab, move, targetName, conflict] {
+        // The tab may have been closed while the password was being typed.
+        if (tab) {
+            QMetaObject::invokeMethod(
+                tab, "runTransfer", Q_ARG(bool, move), Q_ARG(QString, targetName), Q_ARG(QString, conflict));
+        }
+    });
+}
+
 void AppController::previewFile(const QString& uri)
 {
     if (uri.isEmpty())
         return;
+    whenReadable({ uri }, [this, uri] { showInPreview(uri); });
+}
+
+void AppController::showInPreview(const QString& uri)
+{
 
     // One preview tab, reused. Pressing F3 on twenty files should not leave
     // twenty tabs behind. Not openStandingTab(): a preview is not a standing
@@ -3147,8 +3218,12 @@ QString AppController::defaultLocation() const
 
 void AppController::openExternally(const QString& uri)
 {
-    if (m_launcher)
-        m_launcher->open(VfsUri::fromString(uri));
+    // The launcher copies the file out before handing it over, so an encrypted
+    // member needs its password first, as a preview does.
+    whenReadable({ uri }, [this, uri] {
+        if (m_launcher)
+            m_launcher->open(VfsUri::fromString(uri));
+    });
 }
 
 void AppController::startDrag(const QStringList& uris)

@@ -77,6 +77,16 @@ Result<QString> VersionGuard::readLink(const VfsUri& link)
     return m_inner->readLink(link);
 }
 
+bool VersionGuard::needsPassphrase(const VfsUri& target)
+{
+    return passes(target) && m_inner->needsPassphrase(target);
+}
+
+Result<void> VersionGuard::supplyPassphrase(const QString& passphrase)
+{
+    return m_inner->supplyPassphrase(passphrase);
+}
+
 Result<void> VersionGuard::makeLink(const VfsUri& link, const QString& target)
 {
     if (!passes(link))

@@ -662,6 +662,16 @@ VfsCapabilities FaultyFileSystem::capabilities() const
     return capabilities;
 }
 
+bool FaultyFileSystem::needsPassphrase(const VfsUri& target)
+{
+    return m_inner->needsPassphrase(target);
+}
+
+Result<void> FaultyFileSystem::supplyPassphrase(const QString& passphrase)
+{
+    return m_inner->supplyPassphrase(passphrase);
+}
+
 Result<QString> FaultyFileSystem::readLink(const VfsUri& link)
 {
     return m_inner->readLink(link);

@@ -6,6 +6,7 @@
 #include <QBuffer>
 #include <QFileInfo>
 #include <QMutexLocker>
+#include <QScopeGuard>
 #include <QUrl>
 
 #include <algorithm>
@@ -17,6 +18,10 @@ namespace mole {
 namespace {
 
     constexpr int kReadBlockSize = 64 * 1024;
+
+    /// What libarchive is offered for encrypted members. Bytes, because that is
+    /// what it takes, and UTF-8, because that is what the zip writer used.
+    using Passphrases = QList<QByteArray>;
 
     /// A UTF-8 LC_CTYPE for as long as libarchive is being called, on this
     /// thread and no other.
@@ -107,11 +112,17 @@ namespace {
             SingleStreamOnly,
         };
 
-        ArchiveReader(const QString& path, Formats formats)
+        /// `passphrases` are offered to libarchive before anything is read, so an
+        /// encrypted member decrypts as it is read. Every one of them, because
+        /// libarchive tries each in turn -- which is how two members encrypted
+        /// with two passwords both open once both have been given.
+        ArchiveReader(const QString& path, Formats formats, const Passphrases& passphrases = {})
         {
             m_handle = archive_read_new();
             if (!m_handle)
                 return;
+            for (const QByteArray& passphrase : passphrases)
+                archive_read_add_passphrase(m_handle, passphrase.constData());
             archive_read_support_filter_all(m_handle);
             // libarchive keeps `raw` out of support_format_all() on purpose: it
             // bids lowest, so a real container still wins, but anything no format
@@ -209,6 +220,9 @@ namespace {
             return isOpen() && archive_filter_code(m_handle, 0) != ARCHIVE_FILTER_NONE;
         }
         struct archive* handle() const { return m_handle; }
+        /// Whether libarchive has seen anything encrypted in this archive so far
+        /// -- which, for a header it could not read, is the reason it could not.
+        bool sawEncryption() const { return isOpen() && archive_read_has_encrypted_entries(m_handle) > 0; }
         QString errorText() const
         {
             const char* message = m_handle ? archive_error_string(m_handle) : nullptr;
@@ -304,9 +318,10 @@ namespace {
     ///
     /// Container behaviour is untouched by construction: nothing here runs unless
     /// the ordinary open has already failed.
-    OpenArchive openArchive(const QString& path)
+    OpenArchive openArchive(const QString& path, const Passphrases& passphrases = {})
     {
-        auto containers = std::make_unique<ArchiveReader>(path, ArchiveReader::Formats::Containers);
+        auto containers
+            = std::make_unique<ArchiveReader>(path, ArchiveReader::Formats::Containers, passphrases);
         if (containers->hasEntries() || !FileType::namesSingleCompressedStream(QFileInfo(path).fileName()))
             return { std::move(containers), false };
 
@@ -395,11 +410,13 @@ namespace {
         /// first name that matched -- so the listing described one member and
         /// every read handed back another, with a size() that did not match the
         /// bytes. See MOLE-352.
-        ArchiveMemberDevice(QString archivePath, QString memberPath, qint64 knownSize, int ordinal)
+        ArchiveMemberDevice(
+            QString archivePath, QString memberPath, qint64 knownSize, int ordinal, Passphrases passphrases)
             : m_archivePath(std::move(archivePath))
             , m_memberPath(std::move(memberPath))
             , m_knownSize(knownSize)
             , m_ordinal(ordinal)
+            , m_passphrases(std::move(passphrases))
         {
         }
 
@@ -408,6 +425,8 @@ namespace {
             if (!mode.testFlag(QIODevice::ReadOnly))
                 return false;
             if (!startOfMember())
+                return false;
+            if (m_encrypted && !canDecrypt())
                 return false;
             return QIODevice::open(mode | QIODevice::Unbuffered);
         }
@@ -444,8 +463,15 @@ namespace {
                 const la_ssize_t read
                     = archive_read_data(m_reader->handle(), data + got, static_cast<size_t>(maxSize - got));
                 if (read < 0) {
-                    m_failure = VfsError::make(VfsError::IoError,
-                        QStringLiteral("Cannot read %1: %2").arg(m_memberPath, m_reader->errorText()));
+                    // An encrypted member that fails on its very first bytes has
+                    // been refused its key -- libarchive checks the password
+                    // before it hands over anything -- whereas one that fails
+                    // later was decrypting and met damage. open() has already
+                    // turned away a member nobody gave a passphrase for.
+                    m_failure = m_encrypted && m_offset + got == 0
+                        ? wrongPassphrase()
+                        : VfsError::make(VfsError::IoError,
+                              QStringLiteral("Cannot read %1: %2").arg(m_memberPath, m_reader->errorText()));
                     setErrorString(m_failure.message);
                     return -1;
                 }
@@ -464,7 +490,7 @@ namespace {
         /// go backwards, which is the only way a stream format can.
         bool startOfMember()
         {
-            m_open = openArchive(m_archivePath);
+            m_open = openArchive(m_archivePath, m_passphrases);
             m_reader = m_open.reader.get();
             m_offset = 0;
             if (!m_reader || !m_reader->isOpen()) {
@@ -481,8 +507,14 @@ namespace {
                     ? at == m_ordinal
                     : pathOfEntry(entry, m_archivePath, m_open.singleStream, m_reader->isZip())
                         == m_memberPath;
-                if (isTheOne)
+                if (isTheOne) {
+                    // The data and not the metadata: a zip encrypts what is in
+                    // a member and leaves its name readable, which is why the
+                    // listing worked and this is the first place it matters.
+                    m_encrypted = archive_entry_is_data_encrypted(entry) != 0;
+                    m_decryptable = m_reader->isZip();
                     return true;
+                }
                 ++at;
                 archive_read_data_skip(m_reader->handle());
             }
@@ -492,6 +524,43 @@ namespace {
             setErrorString(m_failure.message);
             m_reader = nullptr;
             return false;
+        }
+
+        /// Whether this encrypted member can be read with what was given, found
+        /// out before the device claims to be open -- so that openRead() answers
+        /// with the reason, which a caller can act on, rather than a device whose
+        /// first read fails with a message it can only show.
+        ///
+        /// One byte is enough: libarchive checks the password before it hands
+        /// over any. The stream then starts again, because that byte is gone.
+        bool canDecrypt()
+        {
+            if (!m_decryptable) {
+                // libarchive decrypts zip and nothing else: a 7z or a RAR says
+                // "currently not supported" whatever password it is offered, so
+                // asking for one would be asking for nothing.
+                m_failure = VfsError::make(VfsError::NotSupported,
+                    QStringLiteral("%1 is encrypted, and Mole can only decrypt zip archives")
+                        .arg(m_memberPath));
+            } else if (m_passphrases.isEmpty()) {
+                m_failure = VfsError::make(VfsError::PassphraseRequired,
+                    QStringLiteral("%1 is encrypted and needs the archive's password").arg(m_memberPath));
+            } else {
+                char first = 0;
+                if (archive_read_data(m_reader->handle(), &first, 1) >= 0)
+                    return startOfMember();
+                m_failure = wrongPassphrase();
+            }
+            setErrorString(m_failure.message);
+            m_reader = nullptr;
+            return false;
+        }
+
+        /// The password text is never part of it, here or anywhere.
+        VfsError wrongPassphrase() const
+        {
+            return VfsError::make(VfsError::PassphraseWrong,
+                QStringLiteral("The password is not the one %1 was encrypted with").arg(m_memberPath));
         }
 
         /// Decompresses and throws away, which is what a forward seek costs.
@@ -517,6 +586,10 @@ namespace {
         /// Which header the member is, or -1 when the caller does not know and
         /// the name is all there is to go on.
         int m_ordinal = -1;
+        Passphrases m_passphrases;
+        /// What the member's header said, once startOfMember() has found it.
+        bool m_encrypted = false;
+        bool m_decryptable = false;
         OpenArchive m_open;
         /// Owned by m_open; held separately because it is what every read touches.
         ArchiveReader* m_reader = nullptr;
@@ -532,6 +605,15 @@ namespace {
 ArchiveFileSystem::ArchiveFileSystem(QString archivePath)
     : m_archivePath(std::move(archivePath))
 {
+}
+
+ArchiveFileSystem::~ArchiveFileSystem()
+{
+    // Overwritten rather than only freed. It does not make memory secret -- a
+    // copy may have been made on the way in -- but it does not leave the one
+    // this drive held lying in a freed block for whatever allocates there next.
+    for (QByteArray& passphrase : m_passphrases)
+        passphrase.fill('\0');
 }
 
 QString ArchiveFileSystem::authorityFor(const QString& archivePath)
@@ -596,6 +678,7 @@ Result<void> ArchiveFileSystem::ensureIndexed()
         // links; each one used to arrive as a file whose bytes were empty, and a
         // copy out of the archive wrote empty files under the link names and
         // reported success. See MOLE-352.
+        node.encrypted = archive_entry_is_data_encrypted(entry) != 0;
         node.isSymlink = filetype == AE_IFLNK;
         if (node.isSymlink) {
             node.linkTarget = nameFromHeader(archive_entry_symlink_utf8(entry), archive_entry_symlink(entry));
@@ -662,6 +745,17 @@ Result<void> ArchiveFileSystem::ensureIndexed()
     // read. A short listing is what a mirror deletes against. See MOLE-352.
     if (!reader.endedAtTheEnd()) {
         m_nodes.clear();
+        // A 7z made with `-mhe`, or a RAR with encrypted names, encrypts the
+        // listing itself, and libarchive reads neither whatever it is offered:
+        // "the archive header is encrypted, but currently not supported". Not
+        // damage, and not something a password would fix, so it is said as
+        // what it is. See MOLE-506.
+        if (reader.sawEncryption()) {
+            return Result<void>::failure(VfsError::NotSupported,
+                QStringLiteral("%1 is encrypted, its list of files included, and Mole can only decrypt "
+                               "zip archives")
+                    .arg(QFileInfo(m_archivePath).fileName()));
+        }
         return Result<void>::failure(VfsError::IoError,
             QStringLiteral("Cannot read archive %1: %2").arg(m_archivePath, reader.errorText()));
     }
@@ -679,7 +773,79 @@ Result<void> ArchiveFileSystem::ensureIndexed()
         m_children[parent].append(path);
     }
 
+    // Only zip: libarchive decrypts nothing else, so an encrypted 7z member is
+    // one no password would open and nobody should be asked for one.
+    m_decryptable = reader.isZip();
     m_indexed = true;
+    return {};
+}
+
+bool ArchiveFileSystem::needsPassphrase(const VfsUri& target)
+{
+    // Asked from the thread that draws, so it never waits and never reads: an
+    // archive nobody has listed yet -- or one a worker is listing right now --
+    // answers no, and a read of it that does need a password fails with
+    // PassphraseRequired instead. Anything somebody is looking inside has been
+    // listed, which is the case this is for.
+    if (!m_mutex.tryLock())
+        return false;
+    const auto unlock = qScopeGuard([this] { m_mutex.unlock(); });
+    if (!m_indexed || !m_decryptable || !m_passphrases.isEmpty())
+        return false;
+
+    // The member itself, or anything under it when it is a folder: copying a
+    // folder out of an encrypted zip is the case that has to ask once for all
+    // of it rather than fail once per file.
+    const QString path = target.path();
+    const QString under = path == QLatin1String("/") ? path : path + QLatin1Char('/');
+    for (auto it = m_nodes.constBegin(); it != m_nodes.constEnd(); ++it) {
+        if (it->encrypted && (it.key() == path || it.key().startsWith(under)))
+            return true;
+    }
+    return false;
+}
+
+Result<void> ArchiveFileSystem::supplyPassphrase(const QString& passphrase)
+{
+    QMutexLocker lock(&m_mutex);
+    if (Result<void> indexed = ensureIndexed(); !indexed.ok())
+        return indexed.error();
+    if (passphrase.isEmpty()) {
+        return Result<void>::failure(VfsError::PassphraseRequired, QStringLiteral("No password was given"));
+    }
+
+    // Checked against a member it is meant to open, and the smallest one, since
+    // checking costs a seek to it. libarchive answers on the first byte, so a
+    // wrong password is refused here, while the dialog is still open to say so,
+    // rather than by a preview that has already given up.
+    const Node* probe = nullptr;
+    QString probePath;
+    for (auto it = m_nodes.constBegin(); it != m_nodes.constEnd(); ++it) {
+        if (!it->encrypted || it->isDir || !it->hardLinkTo.isEmpty())
+            continue;
+        if (!probe || it->size < probe->size) {
+            probe = &*it;
+            probePath = it.key();
+        }
+    }
+
+    const QByteArray bytes = passphrase.toUtf8();
+    if (probe) {
+        ArchiveMemberDevice device(m_archivePath, probePath, probe->size, probe->ordinal, { bytes });
+        if (!device.open(QIODevice::ReadOnly)) {
+            const VfsError why = device.failure();
+            if (why.code == VfsError::PassphraseWrong) {
+                return Result<void>::failure(VfsError::PassphraseWrong,
+                    QStringLiteral("That is not the password %1 was encrypted with")
+                        .arg(QFileInfo(m_archivePath).fileName()));
+            }
+            return why.isError()
+                ? why
+                : VfsError::make(VfsError::IoError, QStringLiteral("Cannot read %1").arg(m_archivePath));
+        }
+    }
+    if (!m_passphrases.contains(bytes))
+        m_passphrases.append(bytes);
     return {};
 }
 
@@ -809,6 +975,7 @@ Result<std::unique_ptr<QIODevice>> ArchiveFileSystem::openRead(
     // window without being told how big to make it.
     qint64 known = -1;
     int ordinal = -1;
+    Passphrases passphrases;
     QString member = target.path();
     {
         QMutexLocker lock(&m_mutex);
@@ -839,6 +1006,7 @@ Result<std::unique_ptr<QIODevice>> ArchiveFileSystem::openRead(
         }
         known = node->size;
         ordinal = node->ordinal;
+        passphrases = m_passphrases;
     }
 
     // Stream formats have no random access, so reaching a byte means decompressing
@@ -847,7 +1015,7 @@ Result<std::unique_ptr<QIODevice>> ArchiveFileSystem::openRead(
     // decompresses as it is read and holds only the chunk it is handing over, so a
     // preview costs its window and an extraction that reads to the end still gets
     // every byte. See MOLE-218.
-    auto device = std::make_unique<ArchiveMemberDevice>(m_archivePath, member, known, ordinal);
+    auto device = std::make_unique<ArchiveMemberDevice>(m_archivePath, member, known, ordinal, passphrases);
     if (!device->open(QIODevice::ReadOnly)) {
         // Every refusal inside the device records why. A Result built from an
         // error that is not one would be a success carrying no device at all,

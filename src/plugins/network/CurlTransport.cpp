@@ -1097,6 +1097,9 @@ bool isWorthRetrying(const VfsError& error)
     // validator is refused again. It used to share IoError with a dropped body
     // and sat out the whole budget. See MOLE-443.
     case VfsError::Changed:
+    // A password that is missing or wrong is missing or wrong next time too.
+    case VfsError::PassphraseRequired:
+    case VfsError::PassphraseWrong:
         // Every one of these is the same answer next time. Waiting two minutes
         // to say it again is two minutes per file.
         return false;

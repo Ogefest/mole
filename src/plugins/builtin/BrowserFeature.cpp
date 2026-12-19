@@ -398,6 +398,12 @@ QVariantMap BrowserController::transferPlan() const
 
     const QList<VfsUri> sources = activePane()->targets();
     plan.insert(QStringLiteral("count"), static_cast<int>(sources.size()));
+    // What will be read, so the window can ask for an encrypted archive's
+    // password once before the copy rather than have it fail once per file.
+    QStringList sourceUris;
+    for (const VfsUri& source : sources)
+        sourceUris.append(source.toString());
+    plan.insert(QStringLiteral("sources"), sourceUris);
     plan.insert(QStringLiteral("targetPath"), otherPane()->displayPath());
     plan.insert(QStringLiteral("sourcePath"), activePane()->displayPath());
 

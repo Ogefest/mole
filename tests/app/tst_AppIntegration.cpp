@@ -83,6 +83,7 @@ private slots:
     void anArchiveMountGoesWhenTheLastTabInsideItDoes();
     void openingAnArchiveMovesTheTabTheRowWasActivatedIn();
     void aUriIntoAnArchiveWithNoMountRebuildsIt();
+    void anEncryptedArchiveAsksForItsPasswordOnceBeforeItIsRead();
     void thePreviewsOwnMountIsInternalAndNotAnUnlistedOne();
     void aScanIndexesWhatIsInsideAnArchive();
     void dualPaneIsItsOwnFeature();
@@ -1375,6 +1376,75 @@ void TestAppIntegration::anArchiveMountGoesWhenTheLastTabInsideItDoes()
                  5000),
         "the archive mount outlived the last tab inside it");
     QCOMPARE(m_app->drives()->rowCount(), m_app->drives()->rowCount());
+}
+
+void TestAppIntegration::anEncryptedArchiveAsksForItsPasswordOnceBeforeItIsRead()
+{
+    // F3, opening a file and a copy out of the archive all come through
+    // whenReadable(): it asks once, a wrong answer is refused in the dialog, and
+    // the right one carries out what was waiting -- and is not asked for again.
+    // See MOLE-506.
+    if (!QDir(QStringLiteral(MOLE_TEST_PLUGIN_DIR)).exists())
+        QSKIP("archive plugin was not built");
+    const QString zip = QStandardPaths::findExecutable(QStringLiteral("zip"));
+    if (zip.isEmpty())
+        QSKIP("zip is not available to build a fixture");
+
+    const QString archivePath = m_tree->absolute(QStringLiteral("locked.zip"));
+    QProcess pack;
+    pack.setWorkingDirectory(m_tree->path());
+    pack.start(zip,
+        { QStringLiteral("-q"), QStringLiteral("-P"), QStringLiteral("hush"), archivePath,
+            QStringLiteral("notes.txt") });
+    QVERIFY(pack.waitForFinished(30000));
+    QCOMPARE(pack.exitCode(), 0);
+
+    const QString root = m_app->openArchive(VfsUri::fromLocalPath(archivePath).toString());
+    QVERIFY(!root.isEmpty());
+    const VfsUri rootUri = VfsUri::fromString(root);
+    // Listed, as anything somebody presses F3 inside has been.
+    FileSystemPtr fs = m_app->services().vfs->resolve(rootUri);
+    QVERIFY(fs);
+    QVERIFY(fs->list(rootUri, CancelToken()).ok());
+    const QString member = rootUri.child(QStringLiteral("notes.txt")).toString();
+
+    QSignalSpy asked(m_app.get(), &AppController::archivePassphraseRequested);
+    QSignalSpy answered(m_app.get(), &AppController::archivePassphraseAttempted);
+    int ran = 0;
+
+    // Asked, and backed out of: nothing runs and nothing is left waiting.
+    m_app->whenReadable({ member }, [&ran] { ++ran; });
+    QCOMPARE(asked.size(), 1);
+    QCOMPARE(asked.first().first().toString(), QStringLiteral("locked.zip"));
+    QCOMPARE(ran, 0);
+    m_app->abandonArchivePassphrase();
+    m_app->supplyArchivePassphrase(QStringLiteral("hush"));
+    QCOMPARE(answered.size(), 1);
+    QCOMPARE(answered.last().first().toBool(), false);
+    QCOMPARE(ran, 0);
+
+    // Asked again; a wrong password is refused with a reason that does not
+    // repeat it, and what was waiting is still waiting.
+    m_app->whenReadable({ member }, [&ran] { ++ran; });
+    QCOMPARE(asked.size(), 2);
+    m_app->supplyArchivePassphrase(QStringLiteral("loud"));
+    QCOMPARE(answered.last().first().toBool(), false);
+    const QString why = answered.last().at(1).toString();
+    QVERIFY2(why.contains(QStringLiteral("password")), qPrintable(why));
+    QVERIFY(!why.contains(QStringLiteral("loud")));
+    QCOMPARE(ran, 0);
+
+    // The right one, and what was waiting happens.
+    m_app->supplyArchivePassphrase(QStringLiteral("hush"));
+    QCOMPARE(answered.last().first().toBool(), true);
+    QCOMPARE(ran, 1);
+
+    // A second file in the same archive is not asked about.
+    m_app->whenReadable({ member }, [&ran] { ++ran; });
+    QCOMPARE(asked.size(), 2);
+    QCOMPARE(ran, 2);
+    Result<std::unique_ptr<QIODevice>> read = fs->openRead(VfsUri::fromString(member));
+    QVERIFY2(read.ok(), qPrintable(read.error().message));
 }
 
 void TestAppIntegration::aUriIntoAnArchiveWithNoMountRebuildsIt()

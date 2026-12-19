@@ -467,8 +467,10 @@ Item {
                 if (dropTargetPane)
                     dropTargetPane.dropHere(droppedUrls, conflictBox.currentValue)
             } else {
-                controller.runTransfer(isMove, nameRow.visible ? nameField.text : "",
-                                       conflictBox.currentValue)
+                // Through the window rather than straight to the tab, so a copy
+                // out of an encrypted zip asks for its password once, first.
+                App.transferWhenReadable(controller, isMove, nameRow.visible ? nameField.text : "",
+                                         conflictBox.currentValue)
             }
             view.focusActivePane()
         }

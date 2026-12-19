@@ -44,6 +44,16 @@ only for zip: a tar has no notion of a password, gzip and xz encrypt nothing, an
 7z writer here cannot encrypt either. Rather than accepting a password and quietly
 ignoring it, those formats say why they cannot take one.
 
+Mole opens such a zip again, and one protected by most other tools. The list of files
+is never encrypted in a zip, so the archive opens and can be walked around in as
+usual; the password is asked for the first time something inside is read — `F3`,
+opening a file, or a copy out of it — and only once for the whole archive, however many
+files the copy takes. It is kept in memory until the archive is closed and never saved,
+so after a restart it is asked for again. A wrong one is refused in the same dialog,
+with the reason. A 7z or a RAR that is encrypted cannot be read at all: the library Mole
+reads archives with does not decrypt them, so it says so rather than asking for a
+password that could not help.
+
 **Delete the originals when finished** does the second half of "archive this and get
 it off my disk". It happens after the archive is written and closed, so there is never
 a moment with the files gone and no archive; if anything could not be read the

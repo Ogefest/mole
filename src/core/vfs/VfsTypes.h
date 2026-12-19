@@ -32,7 +32,14 @@ struct VfsError
         /// The file is no longer the one the operation began on: replaced or
         /// rewritten part way through a read. Not a fault in the transfer, and
         /// the same answer however often it is asked. See MOLE-443.
-        Changed
+        Changed,
+        /// The contents are encrypted and no passphrase has been given for them.
+        /// Not damage and not an unreachable drive: the same read succeeds once
+        /// somebody types the password. See MOLE-506 and ADR-0116.
+        PassphraseRequired,
+        /// A passphrase was given and it is not the one the contents were
+        /// encrypted with.
+        PassphraseWrong
     };
 
     Code code = None;

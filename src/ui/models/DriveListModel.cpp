@@ -289,6 +289,8 @@ bool DriveListModel::saysTheDriveIsUnreachable(const VfsError& error)
     case VfsError::Cancelled:
     case VfsError::Unknown:
     case VfsError::Changed:
+    case VfsError::PassphraseRequired:
+    case VfsError::PassphraseWrong:
         return false;
     }
     return false;

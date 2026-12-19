@@ -1,8 +1,12 @@
 #include "plugins/archive/ArchiveFileSystem.h"
+#include "plugins/archive/CompressTask.h"
 #include "support/FileSystemConformance.h"
 #include "support/MoleTestMain.h"
 #include "support/PackageFixtures.h"
 #include "support/TestSupport.h"
+
+#include "core/tasks/TaskManager.h"
+#include "core/vfs/backends/LocalFileSystem.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -10,9 +14,12 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <archive.h>
+#include <archive_entry.h>
 #include <locale.h>
 
 #ifdef Q_OS_UNIX
@@ -162,6 +169,79 @@ qint64 residentBytes()
 #endif
 }
 
+/// A 7z whose list of files is encrypted as well as their contents: `7z a
+/// -pfixture -mhe=on`, holding one file called note.txt. Committed rather than
+/// built, because nothing on a test machine is guaranteed to write one -- and
+/// small enough to sit here as text rather than as a binary file beside it.
+QByteArray headerEncryptedSevenZip()
+{
+    return QByteArray::fromHex(
+        "377abcaf271c0004a0f3eb9f80000000000000002e0000000000000020a1eaa0b696012ffd52791094f7273b6844da22"
+        "06956ea29a69698fc723b4fa437b8cd5e86371acdd8a6f4f37881a40837d7e09ce14b0f8e817ed2a14aaae2ea0a20818"
+        "ac41c2a921a085513239c3e55e8a7259c65bf2b12c1f241baf69fa037410fa1d1c3b14e2923f61eaacbac0eb72be238b"
+        "f1fde196ca0b38fa9b541b07d948c2e917061001097000070b0100012406f1070112530f24054e1633eb8102cbe5f77c"
+        "0f1bf7fa0c6a0a013e7d51330000");
+}
+
+/// Everything Qt logged while it was alive, so a case can say what was not in it.
+class LogCapture
+{
+public:
+    LogCapture()
+    {
+        s_lines.clear();
+        m_previous = qInstallMessageHandler(
+            [](QtMsgType, const QMessageLogContext&, const QString& line) { s_lines.append(line); });
+    }
+    ~LogCapture() { qInstallMessageHandler(m_previous); }
+    LogCapture(const LogCapture&) = delete;
+    LogCapture& operator=(const LogCapture&) = delete;
+
+    static bool anyLineContains(const QString& text)
+    {
+        return std::any_of(
+            s_lines.cbegin(), s_lines.cend(), [&text](const QString& line) { return line.contains(text); });
+    }
+
+private:
+    static inline QStringList s_lines;
+    QtMessageHandler m_previous = nullptr;
+};
+
+/// A zip whose members are encrypted with ZipCrypto, the old scheme nearly every
+/// tool still writes by default, through libarchive's own writer. Empty when this
+/// libarchive will not write one.
+QString zipCryptoArchive(
+    const QString& path, const QByteArray& passphrase, const QList<QPair<QString, QByteArray>>& files)
+{
+    struct archive* writer = archive_write_new();
+    if (!writer)
+        return {};
+    const auto done = qScopeGuard([writer] { archive_write_free(writer); });
+    if (archive_write_set_format_zip(writer) != ARCHIVE_OK
+        || archive_write_set_options(writer, "zip:encryption=zipcrypt") != ARCHIVE_OK
+        || archive_write_set_passphrase(writer, passphrase.constData()) != ARCHIVE_OK
+        || archive_write_open_filename(writer, QFile::encodeName(path).constData()) != ARCHIVE_OK) {
+        return {};
+    }
+    for (const auto& [name, contents] : files) {
+        struct archive_entry* entry = archive_entry_new();
+        archive_entry_set_pathname_utf8(entry, name.toUtf8().constData());
+        archive_entry_set_filetype(entry, AE_IFREG);
+        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_size(entry, contents.size());
+        const bool written = archive_write_header(writer, entry) == ARCHIVE_OK
+            && archive_write_data(writer, contents.constData(), static_cast<size_t>(contents.size()))
+                == contents.size();
+        archive_entry_free(entry);
+        if (!written)
+            return {};
+    }
+    if (archive_write_close(writer) != ARCHIVE_OK)
+        return {};
+    return path;
+}
+
 } // namespace
 
 class TestArchiveFileSystem : public QObject
@@ -218,6 +298,10 @@ private slots:
     void openingAMemberDoesNotAllocateItsUncompressedSize();
     void aMemberIsReadableAtAnyOffsetAndNotOnlyFromTheStart();
     void aWholeMemberStillArrivesForAnExtraction();
+
+    void anEncryptedZipIsReadWithItsPasswordAndOnlyWithIt_data();
+    void anEncryptedZipIsReadWithItsPasswordAndOnlyWithIt();
+    void anArchiveWhoseListingIsEncryptedSaysSoRatherThanThatItIsDamaged();
 
 private:
     QString m_tarGz;
@@ -1542,6 +1626,140 @@ void TestArchiveFileSystem::anArchiveInsideAnArchiveCannotBeOpenedInPlace()
     QVERIFY2(member.toLocalPath().isEmpty(),
         "a member of an archive has no local path, which is what a mount is named by");
     QVERIFY(ArchiveFileSystemFactory::looksLikeArchive(member.fileName()));
+}
+
+void TestArchiveFileSystem::anEncryptedZipIsReadWithItsPasswordAndOnlyWithIt_data()
+{
+    QTest::addColumn<QString>("scheme");
+    QTest::newRow("AES-256, as Compress... writes it") << QStringLiteral("aes");
+    QTest::newRow("ZipCrypto, as most other tools do") << QStringLiteral("zipcrypto");
+}
+
+void TestArchiveFileSystem::anEncryptedZipIsReadWithItsPasswordAndOnlyWithIt()
+{
+    // The fault was that Mole wrote password-protected zips and could not open
+    // one: there was nowhere to give the password, so every member failed as
+    // "Cannot read", which is what a damaged file says. See MOLE-506.
+    QFETCH(QString, scheme);
+    const QString password = QStringLiteral("tr0ub4dor&3-%1").arg(scheme);
+    const QByteArray note("a note nobody else should read\n");
+    // Big enough to span several of the reader's blocks, so a seek backwards
+    // really does reopen and decrypt from the start again.
+    QByteArray big(300 * 1024, Qt::Uninitialized);
+    for (int i = 0; i < big.size(); ++i)
+        big[i] = static_cast<char>('a' + (i * 7) % 26);
+
+    const QString path = QDir(m_workspace->path()).filePath(QStringLiteral("secret-%1.zip").arg(scheme));
+    if (scheme == QLatin1String("aes")) {
+        // The project's own writer, with a password, exactly as the dialog asks it.
+        TempTree source;
+        QVERIFY(source.isValid());
+        QVERIFY(source.writeFile(QStringLiteral("note.txt"), note));
+        QVERIFY(source.writeFile(QStringLiteral("big.bin"), big));
+        auto local = std::make_shared<LocalFileSystem>();
+        CompressTask::Request request;
+        request.sourceFileSystem = local;
+        request.targetFileSystem = local;
+        request.sources = { source.rootUri().child(QStringLiteral("note.txt")),
+            source.rootUri().child(QStringLiteral("big.bin")) };
+        request.target = VfsUri::fromLocalPath(path);
+        request.passphrase = password;
+        TaskManager tasks;
+        auto* task = new CompressTask(request);
+        tasks.submit(task);
+        QVERIFY(waitForTask(task, 30000));
+        QCOMPARE(task->state(), Task::State::Succeeded);
+    } else if (zipCryptoArchive(path, password.toUtf8(),
+                   { { QStringLiteral("note.txt"), note }, { QStringLiteral("big.bin"), big } })
+                   .isEmpty()) {
+        QSKIP("this libarchive will not write a ZipCrypto zip");
+    }
+
+    const LogCapture log;
+    auto fs = std::make_shared<ArchiveFileSystem>(path);
+    const VfsUri root = rootOf(path);
+    const VfsUri notePath = root.child(QStringLiteral("note.txt"));
+    const VfsUri bigPath = root.child(QStringLiteral("big.bin"));
+
+    // A zip encrypts what is in its members and not their names, so the archive
+    // lists as it always did -- and the drive is fine, it is the reads that wait.
+    const Result<FileEntryList> listing = fs->list(root, CancelToken());
+    QVERIFY2(listing.ok(), qPrintable(listing.error().message));
+    QCOMPARE(listing.value().size(), 2);
+    QVERIFY(fs->needsPassphrase(root));
+    QVERIFY(fs->needsPassphrase(notePath));
+
+    // With none: the reason, which the window can act on, and not IoError.
+    {
+        const Result<std::unique_ptr<QIODevice>> refused = fs->openRead(notePath);
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.error().code, VfsError::PassphraseRequired);
+    }
+
+    // With the wrong one: refused, said as that, and not kept.
+    {
+        const Result<void> wrong = fs->supplyPassphrase(QStringLiteral("not-it"));
+        QVERIFY(!wrong.ok());
+        QCOMPARE(wrong.error().code, VfsError::PassphraseWrong);
+        QVERIFY2(fs->needsPassphrase(notePath), "a refused password must not count as given");
+        const Result<std::unique_ptr<QIODevice>> stillRefused = fs->openRead(notePath);
+        QVERIFY(!stillRefused.ok());
+        QCOMPARE(stillRefused.error().code, VfsError::PassphraseRequired);
+    }
+
+    // With the right one: the bytes that went in.
+    const Result<void> right = fs->supplyPassphrase(password);
+    QVERIFY2(right.ok(), qPrintable(right.error().message));
+    QVERIFY(!fs->needsPassphrase(root));
+    {
+        Result<std::unique_ptr<QIODevice>> opened = fs->openRead(notePath);
+        QVERIFY2(opened.ok(), qPrintable(opened.error().message));
+        QCOMPARE(opened.value()->readAll(), note);
+    }
+
+    // And a seek backwards, which is the member reader opening the archive again
+    // from the start: the password has to be offered every time, not once.
+    {
+        Result<std::unique_ptr<QIODevice>> opened = fs->openRead(bigPath);
+        QVERIFY2(opened.ok(), qPrintable(opened.error().message));
+        QIODevice& device = *opened.value();
+        QVERIFY(device.seek(200 * 1024));
+        QCOMPARE(device.read(1000), big.mid(200 * 1024, 1000));
+        QVERIFY(device.seek(10));
+        QCOMPARE(device.read(1000), big.mid(10, 1000));
+        QVERIFY(device.seek(0));
+        QCOMPARE(device.readAll(), big);
+    }
+
+    // Nothing above, refused or accepted, said the password anywhere.
+    QVERIFY(!LogCapture::anyLineContains(password));
+    QVERIFY(!listing.error().message.contains(password));
+}
+
+void TestArchiveFileSystem::anArchiveWhoseListingIsEncryptedSaysSoRatherThanThatItIsDamaged()
+{
+    // A 7z made with -mhe encrypts its list of files, so it cannot even be
+    // listed. libarchive cannot decrypt 7z at all -- "the archive header is
+    // encrypted, but currently not supported", whatever it is offered -- so
+    // asking for a password would be asking for nothing. What it must not do is
+    // call the archive damaged, or ask.
+    const QString path = QDir(m_workspace->path()).filePath(QStringLiteral("locked-names.7z"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(file.write(headerEncryptedSevenZip()) > 0);
+    file.close();
+
+    auto fs = std::make_shared<ArchiveFileSystem>(path);
+    const Result<FileEntryList> listing = fs->list(rootOf(path), CancelToken());
+    QVERIFY(!listing.ok());
+    QCOMPARE(listing.error().code, VfsError::NotSupported);
+    QVERIFY2(
+        listing.error().message.contains(QStringLiteral("encrypted")), qPrintable(listing.error().message));
+    QVERIFY2(!fs->needsPassphrase(rootOf(path)), "a password this build cannot use is not asked for");
+
+    const Result<void> offered = fs->supplyPassphrase(QStringLiteral("fixture"));
+    QVERIFY(!offered.ok());
+    QCOMPARE(offered.error().code, VfsError::NotSupported);
 }
 
 MOLE_TEST_MAIN(TestArchiveFileSystem)

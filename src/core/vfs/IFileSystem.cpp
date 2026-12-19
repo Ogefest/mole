@@ -50,6 +50,16 @@ Result<QString> IFileSystem::readLink(const VfsUri&)
     return VfsError::make(VfsError::NotSupported, QStringLiteral("readLink is not supported here"));
 }
 
+bool IFileSystem::needsPassphrase(const VfsUri&)
+{
+    return false;
+}
+
+Result<void> IFileSystem::supplyPassphrase(const QString&)
+{
+    return notSupported("supplyPassphrase");
+}
+
 Result<void> IFileSystem::makeLink(const VfsUri&, const QString&)
 {
     return notSupported("makeLink");

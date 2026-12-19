@@ -240,6 +240,8 @@ public:
     QString scheme() const override;
     VfsCapabilities capabilities() const override;
     Result<QString> readLink(const VfsUri& link) override;
+    bool needsPassphrase(const VfsUri& target) override;
+    Result<void> supplyPassphrase(const QString& passphrase) override;
     Result<void> makeLink(const VfsUri& link, const QString& target) override;
     /// The volume underneath decides this, not the wrapper. A decorator that
     /// answered for itself would quietly turn a case-insensitive volume back

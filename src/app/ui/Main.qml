@@ -340,11 +340,21 @@ ApplicationWindow {
         id: unlockDialog
     }
 
+    // An encrypted archive's password, asked for when somebody views, opens or
+    // copies something inside one. Here for the same reason as the unlock.
+    ArchivePassphraseDialog {
+        id: archivePassphraseDialog
+    }
+
     Connections {
         target: App
         function onDrivesRequested() { drivesDialog.open() }
         function onCompressionRequested() { compressDialog.open() }
         function onCredentialsRequested() { unlockDialog.open() }
+        function onArchivePassphraseRequested(archiveName) {
+            archivePassphraseDialog.archiveName = archiveName
+            archivePassphraseDialog.open()
+        }
     }
 
     Shortcut {

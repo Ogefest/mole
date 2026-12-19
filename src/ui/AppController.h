@@ -24,6 +24,7 @@ class QSortFilterProxyModel;
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mole {
@@ -442,8 +443,33 @@ public:
     Q_INVOKABLE bool relayWindowKey(int key, int modifiers);
 
     /// Opens a preview tab for `uri`, reusing one that is already open rather
-    /// than piling up a tab per file.
+    /// than piling up a tab per file. Asks for an archive's password first when
+    /// the file is encrypted inside one -- see whenReadable().
     Q_INVOKABLE void previewFile(const QString& uri);
+
+    /// Runs `then` once everything in `uris` can be read, asking for an
+    /// encrypted archive's password first when that is what stands in the way.
+    ///
+    /// **Asked before the read, once, and only for what somebody started**: F3,
+    /// opening a file, a copy out of the archive. Asking here rather than when a
+    /// read fails is what makes a copy of two hundred files out of an encrypted
+    /// zip one question rather than two hundred failures -- and a read already
+    /// on a worker has nobody to ask. A scan never comes through here. The same
+    /// shape as goTo() waiting on the credential store: a request, a dialog,
+    /// and whatever was waiting carried out when the answer is accepted.
+    /// Backing out drops it. See ADR-0116.
+    void whenReadable(const QStringList& uris, std::function<void()> then);
+    /// Offers the password whenReadable() asked for. Answers on
+    /// archivePassphraseAttempted(), and on success carries out what was
+    /// waiting. The text goes to the archive's drive and nowhere else.
+    Q_INVOKABLE void supplyArchivePassphrase(const QString& passphrase);
+    /// Somebody backed out of the password dialog: what was waiting is dropped,
+    /// and the archive stays browsable as far as it goes without one.
+    Q_INVOKABLE void abandonArchivePassphrase();
+    /// F5's copy, through whenReadable(): `controller` is the browser tab, and
+    /// what it copies is what its transferPlan() says.
+    Q_INVOKABLE void transferWhenReadable(
+        QObject* controller, bool move, const QString& targetName, const QString& conflict);
 
     /// Opens the report a folder already has, loading the saved one rather than
     /// walking the tree again. Reuses a tab already showing it.
@@ -650,6 +676,11 @@ signals:
     /// not know there is a dialog, only that somebody asked to do something that
     /// needs the store open.
     void credentialsRequested();
+    /// Something somebody asked for is inside an encrypted archive and needs
+    /// its password. `archiveName` is the file's name, for the dialog to say.
+    void archivePassphraseRequested(const QString& archiveName);
+    /// The answer to supplyArchivePassphrase(). `error` is ready to show.
+    void archivePassphraseAttempted(bool ok, const QString& error);
     void notification(int severity, const QString& title, const QString& detail);
     /// A newer Mole exists, and this is the only place the window is told.
     ///
@@ -687,6 +718,8 @@ private slots:
     void watchActivePane();
 
 private:
+    /// previewFile() once nothing stands in the way of reading the file.
+    void showInPreview(const QString& uri);
     /// Turns a store's "that did not reach the disk" into something the user
     /// sees, and its "I could not read this and kept it" into the same.
     ///
@@ -799,6 +832,16 @@ private:
     /// Where goTo() was heading when it found the store shut, so unlocking can
     /// finish the journey rather than leaving the user to ask twice.
     QString m_pendingNavigation;
+    /// What whenReadable() is holding while the window asks for a password:
+    /// everything it was given, so the check runs again once one is accepted --
+    /// a copy out of two encrypted archives asks for each in turn.
+    struct WaitingOnPassphrase
+    {
+        QStringList uris;
+        std::function<void()> then;
+        VfsUri archive;
+    };
+    std::optional<WaitingOnPassphrase> m_waitingOnPassphrase;
     /// Drives something in the window is waiting for and could not have, because
     /// their secrets are in a store that was still shut. Connected once it opens.
     QStringList m_drivesWanted;

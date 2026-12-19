@@ -221,6 +221,8 @@ Result<FileEntryList> SftpFileSystem::list(const VfsUri& dir, const CancelToken&
     case VfsError::NetworkError:
     case VfsError::Unknown:
     case VfsError::Changed:
+    case VfsError::PassphraseRequired:
+    case VfsError::PassphraseWrong:
         break;
     }
 

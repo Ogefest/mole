@@ -42,6 +42,11 @@ public:
         const VfsUri& target, qint64 expectedSize = -1, const CancelToken& cancel = {}) override;
     Result<std::unique_ptr<QIODevice>> openWrite(
         const VfsUri& target, qint64 expectedSize = -1, const CancelToken& cancel = {}) override;
+    /// Forwarded: the password belongs to the drive underneath, and a wrapper
+    /// that answered for itself would make every encrypted archive one that can
+    /// never be opened. See ADR-0116.
+    bool needsPassphrase(const VfsUri& target) override;
+    Result<void> supplyPassphrase(const QString& passphrase) override;
     Result<SpaceInfo> space(const VfsUri& target) override;
     Result<AccessInfo> access(const VfsUri& target) override;
     Result<QList<DriveLeftover>> leftovers(

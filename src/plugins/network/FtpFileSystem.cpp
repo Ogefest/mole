@@ -236,6 +236,8 @@ Result<FileEntryList> FtpFileSystem::list(const VfsUri& dir, const CancelToken& 
         case VfsError::NetworkError:
         case VfsError::Unknown:
         case VfsError::Changed:
+        case VfsError::PassphraseRequired:
+        case VfsError::PassphraseWrong:
             break;
         }
         const Result<FileEntry> what = stat(dir);

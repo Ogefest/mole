@@ -48,6 +48,7 @@ set(MOLE_QML_FILES
     ui/SingleFieldDialog.qml
     ui/Sidebar.qml
     ui/UnlockDialog.qml
+    ui/ArchivePassphraseDialog.qml
     ui/TaskStrip.qml
     ui/FilePane.qml
     ui/RepositoryBand.qml

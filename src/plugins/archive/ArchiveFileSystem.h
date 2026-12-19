@@ -21,6 +21,7 @@ class ArchiveFileSystem final : public IFileSystem
 {
 public:
     explicit ArchiveFileSystem(QString archivePath);
+    ~ArchiveFileSystem() override;
 
     /// The uri authority that addresses this archive. Percent-encoded so the
     /// host path cannot be confused with the path inside the archive.
@@ -38,6 +39,15 @@ public:
     Result<QString> readLink(const VfsUri& link) override;
     Result<std::unique_ptr<QIODevice>> openRead(
         const VfsUri& target, qint64 expectedSize = -1, const CancelToken& cancel = {}) override;
+
+    /// True for an encrypted zip member, or a folder holding one, until a
+    /// password has been accepted. Never for a format libarchive cannot decrypt.
+    bool needsPassphrase(const VfsUri& target) override;
+    /// Checked against the smallest encrypted member, then held in memory for
+    /// the life of this mount and offered on every reopen of the archive --
+    /// which a member reader does each time it seeks backwards. Never written
+    /// anywhere. See ADR-0116.
+    Result<void> supplyPassphrase(const QString& passphrase) override;
 
     QString archivePath() const { return m_archivePath; }
 
@@ -66,6 +76,9 @@ private:
         /// hold all of them, and each one copied as an empty file is a copy that
         /// silently did not happen. See SpecialKind and MOLE-333.
         SpecialKind special = SpecialKind::None;
+        /// Whether the member's contents are encrypted. Its name never is, in
+        /// anything that can be listed at all.
+        bool encrypted = false;
     };
 
     /// Reads the central directory once and caches it. Cheap for zip, a full
@@ -89,6 +102,12 @@ private:
     /// millions of string comparisons, all under the mutex. See MOLE-352.
     QHash<QString, QStringList> m_children;
     bool m_indexed = false;
+    /// Whether libarchive can decrypt this format at all, which is zip and
+    /// nothing else.
+    bool m_decryptable = false;
+    /// Every password accepted for this archive, in memory only. See
+    /// supplyPassphrase().
+    QList<QByteArray> m_passphrases;
 };
 
 class ArchiveFileSystemFactory final : public IFileSystemFactory
