@@ -304,11 +304,19 @@ packages: deb rpm appimage
 ##      the family with Arrow, and is added to the package after cpack with Arrow
 ##      as Recommends -- see scripts/package-parquet-module.sh and MOLE-459.
 ##      Without docker it is skipped, said, and the .deb has no Parquet grid.
+##      PARQUET_MODULE_PREBUILT names a directory the module was already built
+##      into, for a build that has no docker of its own: the release gate builds
+##      the .deb inside the baseline Qt's container. See MOLE-550.
 deb: onnxruntime
 	@command -v dpkg-deb >/dev/null || { echo "  skipped: no dpkg-deb on this machine"; exit 0; }
 	@scripts/libgit2-static.sh $(LIBGIT2_PREFIX)
-	@scripts/package-parquet-module.sh $(PARQUET_MODULE_DIR); status=$$?; \
-		[ $$status = 0 ] || [ $$status = $(SKIPPED) ] || exit $$status
+	@if [ -n "$(PARQUET_MODULE_PREBUILT)" ]; then \
+		mkdir -p $(PARQUET_MODULE_DIR) && cp $(PARQUET_MODULE_PREBUILT)/mole-parquet.* $(PARQUET_MODULE_DIR)/ \
+			&& echo "  the Parquet module, built beforehand in $(PARQUET_MODULE_PREBUILT)"; \
+	else \
+		scripts/package-parquet-module.sh $(PARQUET_MODULE_DIR); status=$$?; \
+		[ $$status = 0 ] || [ $$status = $(SKIPPED) ] || exit $$status; \
+	fi
 	@module=$(abspath $(PARQUET_MODULE_DIR))/mole-parquet.so; [ -f "$$module" ] || module=; \
 		cmake -S . -B $(PACKAGE_DIR) -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DMOLE_BUILD_TESTS=OFF $(PACKAGE_FLAGS) -DCMAKE_PREFIX_PATH=$(abspath $(LIBGIT2_PREFIX)) \

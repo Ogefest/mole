@@ -148,6 +148,13 @@ fi
 # second copy of the rule here would be wrong the first time somebody cuts a
 # release under another preset. Read the way the version is read below, for the
 # same reason: a recursive make prints directory lines. See MOLE-328 and MOLE-321.
+# **The environment, before anything long.** The testbed answering on every
+# service, docker, and room in $TMPDIR for the heavy tier -- each of which
+# stopped a gate hours in on 2026-12-19. Seconds here. See MOLE-550.
+step "the environment"
+bash scripts/release-preflight.sh 2>&1 | redact | sed 's/^/   /'
+[ "${PIPESTATUS[0]}" = 0 ] || die "this machine is not ready to cut a release; nothing has been touched"
+
 step "the build"
 BUILD=$("$MAKE" --no-print-directory build-dir 2>/dev/null | grep -E '^[^ ]+/[^ ]+$' | tail -1)
 [ -n "$BUILD" ] || die "the project does not say where it builds ($MAKE build-dir said nothing)"
@@ -170,13 +177,21 @@ note "green"
 # docker is a refusal rather than a skip, for the reason the tiers give below. See
 # MOLE-504 and ADR-0115.
 step "the baseline Qt"
-note "scripts/baseline-qt.sh"
-bash scripts/baseline-qt.sh
+note "scripts/baseline-qt.sh, which also builds the .deb there, as the workflow does"
+bash scripts/baseline-qt.sh --deb "$SCRATCH/deb"
 case $? in
     0) note "green, on the Qt the release is built with" ;;
     3) die "the baseline Qt could not be run: docker is not available on this machine" ;;
     *) die "the suite is not green on the baseline Qt" ;;
 esac
+
+# **Every artefact, built and checked, before the tag exists.** What the release
+# workflow finds it finds after the tag, which burns the version; four of the
+# first nine went that way. So the same builds and the same checks run here,
+# before the long tiers. See MOLE-550 and ADR-0119.
+step "the artefacts"
+bash scripts/release-artefacts.sh "$SCRATCH/deb" "$SCRATCH/artefacts" 2>&1 | sed 's/^/   /'
+[ "${PIPESTATUS[0]}" = 0 ] || die "the artefacts are not what the release workflow would publish"
 
 # The tiers that need the live environment. This is the only place they will ever
 # be a precondition of anything: they can only run from a machine that can reach

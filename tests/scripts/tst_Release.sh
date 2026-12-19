@@ -130,6 +130,23 @@ echo "the suite is green on Qt 6.4.2"
 EOF
     chmod +x "$repo/scripts/baseline-qt.sh"
 
+    # **What the machine needs, and the artefacts, before the tag.** Both answer
+    # the way the real ones do: 1 and one line when something is wrong. The
+    # artefacts stub says which directory it was handed the .deb in, which the
+    # baseline Qt's container fills. See MOLE-550.
+    cat > "$repo/scripts/release-preflight.sh" <<'EOF'
+#!/usr/bin/env bash
+test ! -f testbed-off || { echo "the testbed does not answer on every service" >&2; exit 1; }
+echo "every service on the testbed answers"
+EOF
+    cat > "$repo/scripts/release-artefacts.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "artefacts from: [$(basename "$1")]"
+test ! -f artefacts-fail || { echo "error: no matching function for call to 'reset'" >&2; exit 1; }
+echo "built, installed, started and licence-checked"
+EOF
+    chmod +x "$repo/scripts/release-preflight.sh" "$repo/scripts/release-artefacts.sh"
+
     git -C "$repo" config user.name "Test"
     git -C "$repo" config user.email "test@example.invalid"
     git -C "$repo" remote add origin "$SHELLTEST_TMP/remote.git"
@@ -283,6 +300,43 @@ cut_release "$repo" IGNORE=1
 [ "$SCRIPT_STATUS" != 0 ] || fail "a release was cut over two failures"
 said "the suite is not green on the baseline Qt"
 grep -q "test-live tier" "$SCRIPT_OUTPUT" && fail "the live tier ran before the baseline Qt was asked"
+
+begin "a machine that is not ready is refused in seconds, before anything long"
+# **Three gates stopped on 2026-12-19 an hour or more in** -- the testbed's
+# machine was off, then on another address, then $TMPDIR was too small -- each
+# after the build, the suite and the baseline Qt had run. Asked first, now.
+# See MOLE-550.
+repo=$(fixture)
+touch "$repo/testbed-off" "$repo/fail-the-suite"
+git -C "$repo" add -A && git -C "$repo" commit -q -m "The testbed is switched off"
+before=$(git -C "$repo" rev-parse HEAD)
+cut_release "$repo" IGNORE=1
+[ "$SCRIPT_STATUS" != 0 ] || fail "a release was cut on a machine whose testbed is off"
+said "the testbed does not answer on every service"
+said "this machine is not ready to cut a release"
+grep -q "a case failed" "$SCRIPT_OUTPUT" && fail "the suite ran before the machine was asked"
+[ "$(git -C "$repo" rev-parse HEAD)" = "$before" ] || fail "it committed something"
+[ -z "$(git -C "$repo" tag --list)" ] || fail "a tag was made anyway"
+
+begin "an artefact the workflow would refuse is refused before the tag, and before the long tiers"
+# **0.1.8 was burned this way**: the AppImage's GCC 11 would not compile one file,
+# and only the workflow, after the tag, built with it. See MOLE-549 and MOLE-550.
+repo=$(fixture)
+touch "$repo/artefacts-fail" "$repo/live-fails"
+git -C "$repo" add -A && git -C "$repo" commit -q -m "Something GCC 11 refuses"
+before=$(git -C "$repo" rev-parse HEAD)
+cut_release "$repo" IGNORE=1
+[ "$SCRIPT_STATUS" != 0 ] || fail "a release was cut over an artefact that does not build"
+said "no matching function for call to 'reset'"
+said "the artefacts are not what the release workflow would publish"
+grep -q "test-live tier" "$SCRIPT_OUTPUT" && fail "the live tier ran before the artefacts were built"
+[ "$(git -C "$repo" rev-parse HEAD)" = "$before" ] || fail "it committed something"
+[ -z "$(git -C "$repo" tag --list)" ] || fail "a tag was made anyway"
+
+begin "the artefacts are built from the .deb the baseline Qt's container made"
+repo=$(fixture)
+cut_release "$repo" IGNORE=1 DRY=1
+said "artefacts from: [deb]"
 
 begin "an environment that is not configured is a refusal, not a pass"
 repo=$(fixture)

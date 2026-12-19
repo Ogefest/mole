@@ -225,7 +225,7 @@ Check a packaged build without a display:
 | `make guide-images` | the same, copied into the user guide |
 | `make optimised` | optimised build with debug info |
 | `make test-baseline` | the whole suite on the Qt the release is built with, in an Ubuntu container (needs docker) |
-| `make release` | cut a release: all three test tiers and the suite on the baseline Qt, version, changelog marker, commit, tag, push |
+| `make release` | cut a release: checks docker, the testbed and the room for the heavy tier first; the suite and the suite on the baseline Qt; every artefact built, installed and started as the release workflow will; all three test tiers; then version, changelog marker, commit, tag, push |
 | `make format` | apply `.clang-format` across the tree |
 | `make tidy` | run `clang-tidy` over the compilation database |
 | `make help` | list all targets |

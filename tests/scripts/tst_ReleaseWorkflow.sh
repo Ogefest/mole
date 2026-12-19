@@ -210,7 +210,12 @@ begin "the plugins it compares are the ones the artefact was built from"
 bundleDir=$(sed -n '/^bundle:/,/^[a-z]/p' Makefile \
     | sed -n 's/.*cmake --build \([^ ]*\).*/\1/p' | head -1)
 [ -n "$bundleDir" ] || fail "cannot tell what directory the bundle target builds"
-checked=$(grep -oE "find [^ ]*/plugins" "$WORKFLOW" | head -1 | sed 's/^find //; s|/plugins$||')
+# The comparison lives in scripts/check-artefacts.sh since MOLE-550, which the
+# workflow and the release gate both run; the workflow's step has to call it.
+ARTEFACTS=scripts/check-artefacts.sh
+awk '/Every plugin that was built is in the artefact/,/^      - name: [^E]/' "$WORKFLOW" \
+    | grep -q "$ARTEFACTS plugins" || fail "the workflow's plugin step does not run $ARTEFACTS plugins"
+checked=$(grep -oE "find [^ ]*/plugins" "$ARTEFACTS" | head -1 | sed 's/^find //; s|/plugins$||')
 [ -n "$checked" ] || fail "the workflow no longer looks for built plugins at all"
 [ "$checked" = "$bundleDir" ] \
     || fail "the workflow compares $checked/plugins against the artefact, but make bundle builds $bundleDir"
@@ -219,8 +224,7 @@ begin "an artefact with no plugins in it is a failure and not a match"
 # Both sides empty compare equal, which is the failure class the commit that
 # added this step was written to remove -- reproduced inside it. A release whose
 # plugins all failed to build would have gone out green.
-awk '/Every plugin that was built is in the artefact/,/^      - name: [^E]/' "$WORKFLOW" \
-    > "$SHELLTEST_TMP/plugin-step"
+awk '/^check_plugins\(\)/,/^}/' scripts/check-artefacts.sh > "$SHELLTEST_TMP/plugin-step"
 grep -q 'built' "$SHELLTEST_TMP/plugin-step" || fail "cannot find the plugin comparison step"
 # Bracket expressions rather than backslashes: a backslash next to a dollar in a
 # tracked file is a finding of its own, and this line runs here. `[$]` is a

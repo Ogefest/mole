@@ -160,7 +160,9 @@ build_image=$(sed -n 's/^IMAGE="${MOLE_RPM_IMAGE:-\(.*\)}"$/\1/p' scripts/packag
 # The images actually handed to docker, rather than every one the file mentions --
 # rule three, skip the file's own account of itself: the comment beside the check
 # names the retired image it used to use, and that is prose about the fault.
-grep -A2 -E '\bdocker run\b' .github/workflows/release.yml \
+# Since MOLE-550 the install checks are scripts/check-artefacts.sh, which the
+# workflow and the release gate both run.
+grep -A2 -E '\bdocker run\b' scripts/check-artefacts.sh \
     | grep -oE '(registry\.fedoraproject\.org/)?fedora[a-z-]*:[a-z0-9.]+' \
     | sort -u > "$SHELLTEST_TMP/install-images"
 [ -s "$SHELLTEST_TMP/install-images" ] \

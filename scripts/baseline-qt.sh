@@ -39,7 +39,7 @@ set -uo pipefail
 SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="${MOLE_BASELINE_WORKFLOW:-$SOURCE/.github/workflows/release.yml}"
 STEP="Install what the artefact is built from"
-RUNNER_HAS="cmake git ca-certificates curl sudo python3 python3-yaml"
+RUNNER_HAS="cmake git ca-certificates curl sudo python3 python3-yaml file"
 
 [ -f "$WORKFLOW" ] || { echo "no workflow at $WORKFLOW" >&2; exit 1; }
 
@@ -68,6 +68,19 @@ PACKAGES=$(awk -v step="$STEP" '
 PACKAGES="${PACKAGES% }"
 [ -n "$PACKAGES" ] || { echo "the step \"$STEP\" in $WORKFLOW installs nothing" >&2; exit 1; }
 
+# `--deb DIR` also builds the .deb in the same container and leaves it in DIR:
+# the .deb is built on this Ubuntu in a release, and one built on the machine
+# that cuts the release names that machine's libraries, so it says nothing about
+# the one users get. With Apache's Arrow repository, as the workflow has it. See
+# MOLE-550.
+DEB_OUT=""
+if [ "${1:-}" = "--deb" ]; then
+    DEB_OUT="${2:-}"
+    [ -n "$DEB_OUT" ] || { echo "--deb needs a directory to leave the .deb in" >&2; exit 1; }
+    mkdir -p "$DEB_OUT" && DEB_OUT="$(cd "$DEB_OUT" && pwd)"
+    chmod 777 "$DEB_OUT"
+fi
+
 if [ "${1:-}" = "--print" ]; then
     echo "image: $IMAGE"
     echo "packages: $PACKAGES"
@@ -80,23 +93,41 @@ command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || {
     exit 3
 }
 
-TAG="mole-baseline-qt:$(printf '%s\n%s\n%s\n' "$IMAGE" "$PACKAGES" "$RUNNER_HAS" | sha256sum | cut -c1-12)"
+TAG="mole-baseline-qt:$(printf '%s\n%s\n%s\n%s\n' "$IMAGE" "$PACKAGES" "$RUNNER_HAS" \
+    "$(sha256sum "$SOURCE/scripts/arrow-apt-source.sh" | cut -c1-64)" | sha256sum | cut -c1-12)"
 echo "The fast tier on $IMAGE, as the release workflow builds it"
 echo "  image: $TAG"
 
-docker build -q -t "$TAG" - > /dev/null <<EOF || { echo "the image could not be built" >&2; exit 1; }
+# Built from the scripts directory, for arrow-apt-source.sh: Arrow comes from
+# Apache's repository in the workflow, and the .deb carries a Parquet module only
+# when it is there.
+docker build -q -t "$TAG" -f - "$SOURCE/scripts" > /dev/null <<EOF || { echo "the image could not be built" >&2; exit 1; }
 FROM $IMAGE
 ENV DEBIAN_FRONTEND=noninteractive
+COPY arrow-apt-source.sh /tmp/arrow-apt-source.sh
 RUN apt-get update -qq \\
- && apt-get install -y -qq --no-install-recommends $PACKAGES $RUNNER_HAS > /dev/null \\
+ && apt-get install -y -qq --no-install-recommends $PACKAGES $RUNNER_HAS gnupg lsb-release > /dev/null \\
+ && bash /tmp/arrow-apt-source.sh > /dev/null \\
  && rm -rf /var/lib/apt/lists/* \\
  && useradd -m builder
 EOF
 
+mounts=()
+if [ -n "$DEB_OUT" ]; then
+    # The Parquet module is built in its own ubuntu:26.04 container, which this
+    # one cannot start, so it is built first, from here, as the workflow does.
+    bash "$SOURCE/scripts/package-parquet-module.sh" "$DEB_OUT/parquet" \
+        || { echo "the Parquet module could not be built" >&2; exit 1; }
+    mounts=(-v "$DEB_OUT:/out")
+fi
 (cd "$SOURCE" && git ls-files -z -co --exclude-standard | tar --null -cf - -T -) \
-    | docker run -i --rm --user builder -w /home/builder "$TAG" bash -c '
+    | docker run -i --rm --user builder -w /home/builder "${mounts[@]}" -e DEB_OUT="${DEB_OUT:+/out}" "$TAG" bash -c '
 set -eo pipefail
 echo "  Qt: $(dpkg-query -W qt6-base-dev | cut -f2)"
 mkdir mole && cd mole && tar -xf -
 make onnxruntime
-make test'
+make test
+if [ -n "$DEB_OUT" ]; then
+    make deb PARQUET_MODULE_PREBUILT="$DEB_OUT/parquet"
+    cp build/packages/*.deb "$DEB_OUT"/
+fi'
