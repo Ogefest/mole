@@ -45,6 +45,7 @@ private slots:
     void theOriginalsGoOnlyWhenAskedAndOnlyAfterTheArchiveIsWritten();
     void theOriginalsAreKeptWhenAnythingCouldNotBeRead();
     void theOriginalsAreKeptWhenAFolderCouldNotBeListed();
+    void aTargetThatCouldNotBeAskedAboutIsNotReplaced();
     void aReadThatStopsShortRefusesTheArchiveRatherThanPaddingIt();
     void aSourceLongerThanTheListingSaidIsRefusedRatherThanTruncated();
     void aReadThatFailsMidEntryRefusesTheArchive();
@@ -884,6 +885,34 @@ void TestCompressTask::theOriginalsAreKeptWhenAFolderCouldNotBeListed()
         "a file that never went into the archive was deleted");
     QVERIFY2(QFile::exists(QDir(m_tree->path()).filePath(QStringLiteral("partial.zip"))),
         "what could be read is still packed and kept");
+}
+
+/// An archive name the drive could not answer about.
+///
+/// Only a stat that succeeded was a refusal, so one that failed for any other
+/// reason -- a dropped request -- went on to write, and every failure after that
+/// removed the final name, which still held the archive somebody already had.
+/// See MOLE-518.
+void TestCompressTask::aTargetThatCouldNotBeAskedAboutIsNotReplaced()
+{
+    QVERIFY(m_tree->writeFile(QStringLiteral("kept.zip"), QByteArray("an archive somebody already has")));
+    auto target = std::make_shared<FaultyFileSystem>(m_fs);
+    target->statFails(m_tree->rootUri().child(QStringLiteral("kept.zip")).path());
+
+    CompressTask::Request request;
+    request.sourceFileSystem = m_fs;
+    request.targetFileSystem = target;
+    request.sources.append(m_tree->rootUri().child(QStringLiteral("notes.txt")));
+    request.target = m_tree->rootUri().child(QStringLiteral("kept.zip"));
+
+    auto* task = new CompressTask(request);
+    m_tasks->submit(task);
+    QVERIFY(waitForTask(task, 30000));
+
+    QCOMPARE(task->state(), Task::State::Failed);
+    QFile kept(QDir(m_tree->path()).filePath(QStringLiteral("kept.zip")));
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), QByteArray("an archive somebody already has"));
 }
 
 MOLE_TEST_MAIN(TestCompressTask)

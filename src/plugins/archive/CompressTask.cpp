@@ -245,9 +245,20 @@ void CompressTask::run()
 
     // Refusing rather than overwriting: an archive somebody already has is not this
     // operation's to replace.
-    if (m_request.targetFileSystem->stat(m_request.target).ok()) {
+    //
+    // **And only a name the drive says is free is free.** A stat that failed for
+    // any other reason -- a dropped request -- used to read as free: the task
+    // wrote, and every failure after that removed the final name, which on a
+    // drive that stages its writes still held the archive somebody already had.
+    // See MOLE-518.
+    const Result<FileEntry> standing = m_request.targetFileSystem->stat(m_request.target);
+    if (standing.ok()) {
         fail(VfsError::make(
             VfsError::AlreadyExists, QStringLiteral("%1 already exists").arg(m_request.target.fileName())));
+        return;
+    }
+    if (standing.error().code != VfsError::NotFound) {
+        fail(standing.error());
         return;
     }
 

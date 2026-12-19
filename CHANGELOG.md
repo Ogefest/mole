@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-518 Compress no longer treats an archive name it could not check as free, so an existing archive is not lost
 2026-12-19 #MOLE-517 A rename on S3, FTP or SFTP whose destination could not be checked is refused instead of going ahead
 2026-12-19 #MOLE-516 Compressing a tree with a folder that could not be listed reports it, and keeps the originals
 2026-12-19 #MOLE-515 A sync no longer plans a destination folder it could not list as empty, so its files are not overwritten
