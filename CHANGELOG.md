@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-530 A bulk rename that is cancelled or part-fails puts a file it had moved out of the way back under its own name
 2026-12-19 #MOLE-529 A file open on an NFS drive keeps that drive alive until it is closed
 2026-12-19 #MOLE-525 Deleting a folder on NFS removes a symbolic link inside it instead of emptying what it points at
 2026-12-19 #MOLE-527 Cancelling a delete or a rename of a large tree on S3, SMB or NFS stops it at the next item

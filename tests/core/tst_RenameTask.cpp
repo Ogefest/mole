@@ -6,13 +6,74 @@
 #include "core/tasks/TaskManager.h"
 #include "core/vfs/VfsManager.h"
 #include "core/vfs/backends/LocalFileSystem.h"
+#include "core/vfs/backends/MemoryFileSystem.h"
 
 #include <QDir>
 #include <QFile>
 #include <QTest>
 
+#include <functional>
+
 using namespace mole;
 using namespace mole::test;
+
+namespace {
+
+/// A memory drive whose renames are first put to a test's question: an error
+/// to answer with, or nothing to let the rename through.
+class DriveThatJudgesRenames final : public IFileSystem
+{
+public:
+    using Judge = std::function<std::optional<VfsError>(const VfsUri& from, const VfsUri& to)>;
+    /// Told about a rename once it has happened.
+    using Witness = std::function<void(const VfsUri& from, const VfsUri& to)>;
+
+    DriveThatJudgesRenames(std::shared_ptr<MemoryFileSystem> inner, Judge judge, Witness witness = {})
+        : m_inner(std::move(inner))
+        , m_judge(std::move(judge))
+        , m_witness(std::move(witness))
+    {
+    }
+
+    QString scheme() const override { return m_inner->scheme(); }
+    VfsCapabilities capabilities() const override { return m_inner->capabilities(); }
+    Result<FileEntryList> list(const VfsUri& dir, const CancelToken& cancel) override
+    {
+        return m_inner->list(dir, cancel);
+    }
+    Result<FileEntry> stat(const VfsUri& target) override { return m_inner->stat(target); }
+    Result<void> makeDirectory(const VfsUri& target) override { return m_inner->makeDirectory(target); }
+    Result<void> remove(const VfsUri& target, bool recursive, const CancelToken& cancel) override
+    {
+        return m_inner->remove(target, recursive, cancel);
+    }
+    Result<void> rename(const VfsUri& from, const VfsUri& to, const CancelToken& cancel) override
+    {
+        if (const std::optional<VfsError> refused = m_judge(from, to))
+            return Result<void>(*refused);
+        Result<void> renamed = m_inner->rename(from, to, cancel);
+        if (renamed.ok() && m_witness)
+            m_witness(from, to);
+        return renamed;
+    }
+    Result<std::unique_ptr<QIODevice>> openRead(
+        const VfsUri& target, qint64 expectedSize, const CancelToken& cancel) override
+    {
+        return m_inner->openRead(target, expectedSize, cancel);
+    }
+    Result<std::unique_ptr<QIODevice>> openWrite(
+        const VfsUri& target, qint64 expectedSize, const CancelToken& cancel) override
+    {
+        return m_inner->openWrite(target, expectedSize, cancel);
+    }
+
+private:
+    std::shared_ptr<MemoryFileSystem> m_inner;
+    Judge m_judge;
+    Witness m_witness;
+};
+
+} // namespace
 
 /// Carrying out a batch of renames, where the order is the whole problem.
 ///
@@ -34,6 +95,8 @@ private slots:
     void aLongerCycleUnwindsToo();
     void aRowThatFailsIsNamedAndTheRestStillGo();
     void nothingIsLeftUnderAWorkingName();
+    void aSwapWhoseSecondHalfIsRefusedPutsTheFirstBack();
+    void aSwapCancelledOnceTheFirstIsParkedPutsItBack();
 
 private:
     /// Renames every `from -> to` pair in one batch, over the temp tree.
@@ -197,6 +260,97 @@ void TestRenameTask::nothingIsLeftUnderAWorkingName()
 
     const QStringList entries = QDir(m_tree->path()).entryList(QDir::Files | QDir::Hidden, QDir::Name);
     QCOMPARE(entries, QStringList({ QStringLiteral("a.txt"), QStringLiteral("b.txt") }));
+}
+
+namespace {
+
+/// Runs a swap of /a.txt and /b.txt on a memory drive whose renames `judge`
+/// decides, and answers what the folder holds afterwards with each file's
+/// contents.
+QMap<QString, QByteArray> swapOnAJudgedDrive(const DriveThatJudgesRenames::Judge& judge, TaskManager& tasks,
+    RenameTask** taskOut, const DriveThatJudgesRenames::Witness& witness = {},
+    const std::function<void(RenameTask*)>& onCreated = {})
+{
+    auto memory = std::make_shared<MemoryFileSystem>();
+    memory->addFile(QStringLiteral("/a.txt"), QByteArray("was a"));
+    memory->addFile(QStringLiteral("/b.txt"), QByteArray("was b"));
+
+    VfsManager vfs;
+    Mount mount;
+    mount.id = QStringLiteral("memory");
+    mount.root = VfsUri(QStringLiteral("mem"), QString(), QStringLiteral("/"));
+    mount.fileSystem = std::make_shared<DriveThatJudgesRenames>(memory, judge, witness);
+    vfs.addMount(mount);
+
+    QList<RenamePlan::Entry> entries;
+    for (const auto& [from, to] : { std::pair { QStringLiteral("a.txt"), QStringLiteral("b.txt") },
+             std::pair { QStringLiteral("b.txt"), QStringLiteral("a.txt") } }) {
+        RenamePlan::Entry entry;
+        entry.source = VfsUri(QStringLiteral("mem"), QString(), QLatin1Char('/') + from);
+        entry.originalName = from;
+        entry.newName = to;
+        entries.append(entry);
+    }
+    auto* task = new RenameTask(&vfs, entries);
+    if (onCreated)
+        onCreated(task);
+    tasks.submit(task);
+    *taskOut = waitForTask(task, 30000) ? task : nullptr;
+
+    QMap<QString, QByteArray> found;
+    const Result<FileEntryList> listed
+        = memory->list(VfsUri(QStringLiteral("mem"), QString(), QStringLiteral("/")), CancelToken {});
+    for (const FileEntry& entry : listed.value()) {
+        Result<std::unique_ptr<QIODevice>> open = memory->openRead(entry.uri);
+        found.insert(entry.name, open.ok() ? open.value()->readAll() : QByteArray());
+    }
+    return found;
+}
+
+} // namespace
+
+/// A swap whose second rename is refused.
+///
+/// The first file was parked under its new name plus .mole-renaming to break
+/// the cycle; the second could not move, so the first could not take its name
+/// either -- and stayed under the parking name, with nothing saying where it had
+/// gone. It goes back to the name it started with. See MOLE-530.
+void TestRenameTask::aSwapWhoseSecondHalfIsRefusedPutsTheFirstBack()
+{
+    RenameTask* task = nullptr;
+    const QMap<QString, QByteArray> found = swapOnAJudgedDrive(
+        [](const VfsUri& from, const VfsUri&) -> std::optional<VfsError> {
+            if (from.fileName() == QLatin1String("b.txt"))
+                return VfsError::make(VfsError::AccessDenied, QStringLiteral("refused"));
+            return std::nullopt;
+        },
+        *m_tasks, &task);
+    QVERIFY(task);
+
+    QCOMPARE(found.value(QStringLiteral("a.txt")), QByteArray("was a"));
+    QCOMPARE(found.value(QStringLiteral("b.txt")), QByteArray("was b"));
+    QCOMPARE(found.size(), 2);
+    QVERIFY(!task->failures().isEmpty());
+}
+
+/// The same swap, cancelled as the first file is parked. The task returned
+/// with the file under the parking name. See MOLE-530.
+void TestRenameTask::aSwapCancelledOnceTheFirstIsParkedPutsItBack()
+{
+    RenameTask* task = nullptr;
+    RenameTask* running = nullptr;
+    const QMap<QString, QByteArray> found = swapOnAJudgedDrive(
+        [](const VfsUri&, const VfsUri&) -> std::optional<VfsError> { return std::nullopt; }, *m_tasks, &task,
+        [&running](const VfsUri&, const VfsUri& to) {
+            if (to.fileName().endsWith(QLatin1String(".mole-renaming")))
+                running->requestCancel();
+        },
+        [&running](RenameTask* created) { running = created; });
+    QVERIFY(task);
+
+    QCOMPARE(found.value(QStringLiteral("a.txt")), QByteArray("was a"));
+    QCOMPARE(found.value(QStringLiteral("b.txt")), QByteArray("was b"));
+    QCOMPARE(found.size(), 2);
 }
 
 MOLE_TEST_MAIN(TestRenameTask)

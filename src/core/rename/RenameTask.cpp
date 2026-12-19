@@ -58,16 +58,37 @@ void RenameTask::run()
         return false;
     };
 
+    // A row parked to break a cycle that is not going to take its new name --
+    // the batch was cancelled, or its own rename failed -- goes back to the name
+    // it started with. It used to stay under the parking name, with neither the
+    // failure line nor renamedSources() saying where it had gone: nothing lost,
+    // and a file under a name nobody chose. With no token, because this is the
+    // tidying up after a cancel and has to happen whatever it says. What could
+    // not even be put back is named by where it is. See MOLE-530.
+    const auto putBack = [this](int index) -> QString {
+        RenamePlan::Entry& entry = m_entries[index];
+        const VfsUri& original = m_startedAt.at(index);
+        if (entry.source == original)
+            return {};
+        FileSystemPtr fs = m_vfs->resolve(entry.source);
+        if (fs && fs->rename(entry.source, original, CancelToken()).ok()) {
+            entry.source = original;
+            return {};
+        }
+        return QStringLiteral(" -- it is now called %1").arg(entry.source.fileName());
+    };
+
     int done = 0;
     const int total = m_entries.size();
     const auto carryOut = [&](int index) {
         const RenamePlan::Entry& entry = m_entries.at(index);
         FileSystemPtr fs = m_vfs->resolve(entry.source);
         if (!fs) {
-            m_failures.append(QStringLiteral("%1: no drive").arg(entry.originalName));
+            m_failures.append(QStringLiteral("%1: no drive").arg(entry.originalName) + putBack(index));
         } else if (Result<void> renamed = fs->rename(entry.source, targetOf(index), cancelToken());
                    !renamed.ok()) {
-            m_failures.append(QStringLiteral("%1: %2").arg(entry.originalName, renamed.error().message));
+            m_failures.append(
+                QStringLiteral("%1: %2").arg(entry.originalName, renamed.error().message) + putBack(index));
         } else {
             ++m_renamed;
             m_renamedSources.append(m_startedAt.at(index).toString());
@@ -83,8 +104,14 @@ void RenameTask::run()
     };
 
     while (!waiting.isEmpty()) {
-        if (isCancelRequested())
+        if (isCancelRequested()) {
+            for (int index : std::as_const(waiting)) {
+                if (const QString where = putBack(index); !where.isEmpty())
+                    m_failures.append(
+                        QStringLiteral("%1: cancelled").arg(m_entries.at(index).originalName) + where);
+            }
             return;
+        }
 
         QList<int> stillWaiting;
         bool movedSomething = false;
