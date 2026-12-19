@@ -80,6 +80,7 @@ public:
         return QStringLiteral("Jobs that run on their own, and how they went");
     }
     QString iconText() const override { return QStringLiteral("⟳"); }
+    QString icon() const override { return QStringLiteral("calendar-clock"); }
     QUrl viewSource() const override;
     FeatureController* createController(QObject* parent) override;
 

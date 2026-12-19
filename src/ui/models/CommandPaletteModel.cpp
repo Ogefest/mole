@@ -40,6 +40,8 @@ QVariant CommandPaletteModel::data(const QModelIndex& index, int role) const
         return command.shortcut;
     case IconTextRole:
         return command.iconText;
+    case IconRole:
+        return command.icon;
     default:
         return {};
     }
@@ -53,6 +55,7 @@ QHash<int, QByteArray> CommandPaletteModel::roleNames() const
         { PathRole, "path" },
         { ShortcutRole, "shortcut" },
         { IconTextRole, "iconText" },
+        { IconRole, "iconName" },
     };
 }
 
@@ -84,10 +87,12 @@ void CommandPaletteModel::refresh()
                 // things you can do is worse than the entry being absent.
                 if (!action.value(QStringLiteral("enabled"), true).toBool())
                     continue;
-                m_all.append(Command { action.value(QStringLiteral("title")).toString(), group,
+                Command command { action.value(QStringLiteral("title")).toString(), group,
                     action.value(QStringLiteral("shortcut")).toString(),
                     action.value(QStringLiteral("iconText")).toString(),
-                    action.value(QStringLiteral("id")).toString(), QString(), QString() });
+                    action.value(QStringLiteral("id")).toString(), QString(), QString() };
+                command.icon = action.value(QStringLiteral("icon")).toString();
+                m_all.append(std::move(command));
             }
         }
     }
@@ -99,6 +104,8 @@ void CommandPaletteModel::refresh()
                 QStringLiteral("Bookmarks"), QString(), QStringLiteral("☆"), QString(),
                 m_bookmarks->data(index, BookmarkModel::TargetRole).toString(), QString() };
             command.bookmarkKind = m_bookmarks->data(index, BookmarkModel::KindRole).toString();
+            command.icon = command.bookmarkKind == QLatin1String("set") ? QStringLiteral("layers")
+                                                                        : QStringLiteral("bookmark");
             m_all.append(std::move(command));
         }
     }

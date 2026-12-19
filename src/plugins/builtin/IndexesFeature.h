@@ -144,6 +144,7 @@ public:
         return QStringLiteral("Every indexed tree: how old it is and what is in it");
     }
     QString iconText() const override { return QStringLiteral("⛁"); }
+    QString icon() const override { return QStringLiteral("database"); }
     /// Beside Reports, which is the same idea for the other thing Mole keeps.
     int sortOrder() const override { return 43; }
     QUrl viewSource() const override;

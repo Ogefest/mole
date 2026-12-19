@@ -152,6 +152,11 @@ QVariantList ActionRegistry::buildModel() const
                 key = m_declaredShortcuts.value(action->opensFeature);
             entry[QStringLiteral("shortcut")] = key.isEmpty() ? action->shortcut : key;
             entry[QStringLiteral("iconText")] = action->iconText;
+            // A name in the bundled set; whoever draws the entry asks the shell for
+            // its path and falls back to the glyph above when there is none. See
+            // ADR-0118.
+            entry[QStringLiteral("icon")] = action->icon;
+            entry[QStringLiteral("group")] = action->group;
             // A divider at the very top of a menu is just a stray line.
             entry[QStringLiteral("separatorBefore")] = action->separatorBefore && !first;
             entry[QStringLiteral("checkable")] = static_cast<bool>(action->checked);

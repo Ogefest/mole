@@ -121,6 +121,7 @@ public:
         return QStringLiteral("A named list of files to work on as one thing");
     }
     QString iconText() const override { return QStringLiteral("☷"); }
+    QString icon() const override { return QStringLiteral("layers"); }
     int sortOrder() const override { return 48; }
     QUrl viewSource() const override;
     FeatureController* createController(QObject* parent) override;

@@ -507,6 +507,7 @@ mole_add_test(tst_FileLauncher         SOURCES ui/tst_FileLauncher.cpp         L
 mole_add_test(tst_DragSource           SOURCES ui/tst_DragSource.cpp           LIBS mole_ui)
 mole_add_test(tst_Bookmarks            SOURCES ui/tst_Bookmarks.cpp            LIBS mole_ui)
 mole_add_test(tst_CommandPalette       SOURCES ui/tst_CommandPalette.cpp       LIBS mole_ui)
+mole_add_test(tst_IconSet             SOURCES ui/tst_IconSet.cpp             LIBS mole_ui)
 
 # The one request Mole makes on its own account, and everything it must not do
 # while making it. Against a scripted local server: an offline machine, a 500, a

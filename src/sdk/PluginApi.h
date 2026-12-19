@@ -27,7 +27,7 @@
 /// so `qobject_cast<IPlugin*>` accepted every one of them and the only check left
 /// was one that had to speak to the plugin to find out whether it could be spoken
 /// to. See ADR-0098.
-#define MOLE_PLUGIN_API_VERSION 13
+#define MOLE_PLUGIN_API_VERSION 14
 
 #define MOLE_STRINGIFY_INNER(number) #number
 #define MOLE_STRINGIFY(number) MOLE_STRINGIFY_INNER(number)

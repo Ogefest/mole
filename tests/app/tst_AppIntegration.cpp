@@ -47,6 +47,7 @@ class TestAppIntegration : public QObject
     Q_OBJECT
 
 private slots:
+    void everyMenuEntryHasAnIconFromTheSetAndAGroup();
     void initTestCase();
     void init();
     void cleanup();
@@ -3104,6 +3105,52 @@ void TestAppIntegration::reportsWhoMayDoWhatHere()
     // to be decoded -- which is also what a drive with no mode bits will show.
     QVERIFY(browser->accessDetail().contains(QStringLiteral("can read")));
     QVERIFY(browser->accessDetail().contains(QStringLiteral("can write")));
+}
+
+/// A ribbon is built from icons and groups, and the menu and the palette draw
+/// the same icons. An entry with neither would be a gap in all three. The
+/// groups are the list ADR-0118 chose, so one entry cannot quietly start a
+/// group of its own. See MOLE-545.
+void TestAppIntegration::everyMenuEntryHasAnIconFromTheSetAndAGroup()
+{
+    static const QHash<QString, QStringList> groups {
+        { QStringLiteral("File"),
+            { QStringLiteral("New"), QStringLiteral("Drives"), QStringLiteral("Close") } },
+        { QStringLiteral("View"),
+            { QStringLiteral("Layout"), QStringLiteral("Show"), QStringLiteral("Theme") } },
+        { QStringLiteral("Operations"),
+            { QStringLiteral("Organise"), QStringLiteral("Open"), QStringLiteral("Archive"),
+                QStringLiteral("Select"), QStringLiteral("Measure"), QStringLiteral("Clipboard"),
+                QStringLiteral("Drive") } },
+        { QStringLiteral("Workflows"),
+            { QStringLiteral("Analyse"), QStringLiteral("Change"), QStringLiteral("Watch") } },
+        { QStringLiteral("Bookmarks"), { QStringLiteral("Manage"), QStringLiteral("Places") } },
+        { QStringLiteral("Help"), { QStringLiteral("Help"), QStringLiteral("About") } },
+    };
+    // A bookmark, when there is a folder in front of it to bookmark, so the
+    // entries made per bookmark are held to it too.
+    m_app->triggerAction(QStringLiteral("mole.bookmarks.add"));
+
+    int seen = 0;
+    for (const QVariant& sectionEntry : m_app->buildMenu()) {
+        const QVariantMap section = sectionEntry.toMap();
+        const QString title = section.value(QStringLiteral("title")).toString();
+        for (const QVariant& entry : section.value(QStringLiteral("actions")).toList()) {
+            const QVariantMap action = entry.toMap();
+            const QString id = action.value(QStringLiteral("id")).toString();
+            const QString icon = action.value(QStringLiteral("icon")).toString();
+            const QString group = action.value(QStringLiteral("group")).toString();
+            QVERIFY2(!icon.isEmpty(), qPrintable(id + QStringLiteral(" has no icon")));
+            QVERIFY2(!m_app->iconPath(icon).isEmpty(),
+                qPrintable(id + QStringLiteral(" names \"") + icon
+                    + QStringLiteral("\", which the set does not hold")));
+            QVERIFY2(groups.value(title).contains(group),
+                qPrintable(
+                    id + QStringLiteral(" is in group \"") + group + QStringLiteral("\" under ") + title));
+            ++seen;
+        }
+    }
+    QVERIFY2(seen >= 45, qPrintable(QStringLiteral("only %1 entries were looked at").arg(seen)));
 }
 
 MOLE_TEST_MAIN(TestAppIntegration)

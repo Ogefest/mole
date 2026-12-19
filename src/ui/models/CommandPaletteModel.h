@@ -46,6 +46,8 @@ public:
         /// The keys that already do this, when there are any.
         ShortcutRole,
         IconTextRole,
+        /// The bundled icon's name, empty for a row that has none. See ADR-0118.
+        IconRole,
     };
 
     /// Any of these may be null; the palette then simply has less in it, which is
@@ -100,6 +102,9 @@ private:
         /// the target the same way `verb` travels beside a drive id, because a set
         /// bookmark's target is not somewhere goTo() can go.
         QString bookmarkKind;
+        /// The bundled icon, by name. Last, so the rows built positionally above
+        /// leave it empty unless they say otherwise.
+        QString icon;
 
         QString path() const { return group + QStringLiteral(" → ") + title; }
     };

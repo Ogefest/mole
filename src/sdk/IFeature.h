@@ -36,6 +36,10 @@ public:
     virtual QString description() const = 0;
     /// A glyph for the tab strip and menu.
     virtual QString iconText() const = 0;
+    /// The name of an icon in the bundled set, drawn in place of iconText()
+    /// wherever the shell can -- the "New … tab" entry first of all. Empty, the
+    /// default, keeps the glyph. See MenuAction::icon and ADR-0118.
+    virtual QString icon() const { return {}; }
 
     /// Ordering hint for the new-tab menu; lower comes first.
     virtual int sortOrder() const { return 100; }

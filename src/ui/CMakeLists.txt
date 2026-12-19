@@ -5,6 +5,8 @@ add_library(mole_ui STATIC
     AppController.cpp
     Palette.h
     Palette.cpp
+    IconSet.h
+    IconSet.cpp
     DragSource.h
     DragSource.cpp
     FileLauncher.h
@@ -68,3 +70,61 @@ target_link_libraries(mole_ui
     # Concurrent for the one thing here that must not run on the thread that
     # draws and is not a Task: deriving the credential key. See ADR-0090.
     PRIVATE mole_flags Qt6::Network Qt6::Concurrent)
+
+# The bundled icons: Lucide, ISC, exactly as the set publishes them -- only the
+# ones an action uses. Listed, so a file added here is a decision rather than
+# whatever a glob picked up. Read by IconSet. See ADR-0118.
+qt_add_resources(mole_ui "mole_icons"
+    PREFIX "/mole"
+    FILES
+    icons/arrow-left-right.svg
+    icons/bell.svg
+    icons/bookmark-minus.svg
+    icons/bookmark-plus.svg
+    icons/bookmark.svg
+    icons/calendar-clock.svg
+    icons/chart-pie.svg
+    icons/check-check.svg
+    icons/clipboard-copy.svg
+    icons/clipboard-list.svg
+    icons/cloud.svg
+    icons/columns-2.svg
+    icons/copy.svg
+    icons/database.svg
+    icons/download.svg
+    icons/eye-off.svg
+    icons/eye.svg
+    icons/file-archive.svg
+    icons/file-text.svg
+    icons/files.svg
+    icons/folder-input.svg
+    icons/folder-plus.svg
+    icons/folder-sync.svg
+    icons/folder.svg
+    icons/funnel.svg
+    icons/hard-drive.svg
+    icons/images.svg
+    icons/info.svg
+    icons/keyboard.svg
+    icons/layers.svg
+    icons/layout-grid.svg
+    icons/list-plus.svg
+    icons/list.svg
+    icons/log-out.svg
+    icons/monitor.svg
+    icons/moon.svg
+    icons/package-open.svg
+    icons/pencil.svg
+    icons/puzzle.svg
+    icons/refresh-cw.svg
+    icons/ruler.svg
+    icons/scan-search.svg
+    icons/scan.svg
+    icons/search.svg
+    icons/square-terminal.svg
+    icons/square.svg
+    icons/sun.svg
+    icons/text-cursor-input.svg
+    icons/text-search.svg
+    icons/trash-2.svg
+    icons/x.svg)

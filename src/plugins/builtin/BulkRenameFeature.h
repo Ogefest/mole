@@ -115,6 +115,7 @@ public:
         return QStringLiteral("Rename many files at once, with a preview first");
     }
     QString iconText() const override { return QStringLiteral("Aa"); }
+    QString icon() const override { return QStringLiteral("text-cursor-input"); }
     int sortOrder() const override { return 50; }
     /// Meaningless without files to rename.
     bool needsContext() const override { return true; }

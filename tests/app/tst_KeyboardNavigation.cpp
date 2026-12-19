@@ -70,6 +70,7 @@ private slots:
     void thePaletteDeletesThroughTheSameDialog();
     void thePaletteCopiesAndMovesTheWayTheKeysDo();
     void theOperationsAreGreyedOutWhereTheyCannotRun();
+    void thePalettesIconsAreDrawnInTheThemesColour();
     void typingStartsFilteringWithoutAShortcut();
     void modifiedKeysDoNotStartFiltering();
     void f3OpensAPreviewAndReusesTheTab();
@@ -1643,6 +1644,36 @@ void TestKeyboardNavigation::theOperationsAreGreyedOutWhereTheyCannotRun()
     for (const char* id : { "mole.ops.rename", "mole.ops.copy", "mole.ops.move", "mole.ops.delete",
              "mole.ops.selectAll", "mole.ops.invertSelection" })
         QVERIFY2(!enabled(QString::fromLatin1(id)), id);
+}
+
+/// The icons are stroked in a token, not shipped in a colour: one dark theme
+/// and one light, and the same icon follows each. See MOLE-545 and ADR-0118.
+void TestKeyboardNavigation::thePalettesIconsAreDrawnInTheThemesColour()
+{
+    QObject* colour = m_app->property("colour").value<QObject*>();
+    QVERIFY(colour);
+
+    const auto firstIcon = [this]() -> QQuickItem* {
+        QList<QQuickItem*> pending { m_window->contentItem() };
+        while (!pending.isEmpty()) {
+            QQuickItem* item = pending.takeFirst();
+            if (item->objectName() == QLatin1String("icon") && item->property("available").toBool()
+                && item->isVisible())
+                return item;
+            pending.append(item->childItems());
+        }
+        return nullptr;
+    };
+
+    for (const QString& theme : { QStringLiteral("midnight"), QStringLiteral("paper") }) {
+        m_app->setTheme(theme);
+        pressKey(Qt::Key_R, Qt::ControlModifier);
+        QQuickItem* icon = nullptr;
+        QVERIFY2(waitFor([&] { return (icon = firstIcon()) != nullptr; }, 10000), "the palette drew no icon");
+        QCOMPARE(icon->property("color").value<QColor>(), colour->property("accent").value<QColor>());
+        pressKey(Qt::Key_Escape);
+        QVERIFY(waitFor([&] { return firstIcon() == nullptr; }, 10000));
+    }
 }
 
 #include "tst_KeyboardNavigation.moc"

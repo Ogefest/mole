@@ -414,6 +414,10 @@ public:
     /// asked is a field on the one form now, and this is the key still landing
     /// on it -- a preset, not a second tool. Returns the row, or -1.
     Q_INVOKABLE int openSearchEverywhere();
+    /// The bundled icon `name` as one SVG path in a 24-unit box, for Icon.qml to
+    /// stroke in the theme's colour. Empty for a name the set does not have, so
+    /// the caller can fall back to a glyph. See IconSet and ADR-0118.
+    Q_INVOKABLE QString iconPath(const QString& name) const;
 
     /// The three standing tabs, by name rather than by id.
     ///

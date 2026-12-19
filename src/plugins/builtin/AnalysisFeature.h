@@ -178,6 +178,7 @@ public:
         return QStringLiteral("What a folder is made of, and how it changed since last time.");
     }
     QString iconText() const override { return QStringLiteral("\U0001F4CA"); }
+    QString icon() const override { return QStringLiteral("chart-pie"); }
     /// A report is a report *of* somewhere. With nothing open there is no
     /// folder to analyse, so offering it would open an empty tab.
     bool needsContext() const override { return true; }

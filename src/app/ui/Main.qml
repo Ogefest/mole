@@ -405,7 +405,10 @@ ApplicationWindow {
 
             // Everything that used to be a row of buttons up here now lives in
             // the menu. The buttons duplicated the sidebar and left nowhere to
-            // put the features still to come.
+            // put the features still to come. The ribbon (MOLE-546) is not
+            // their return: it is drawn from the action registry, as this menu
+            // is, so it duplicates nothing and has room for the next feature by
+            // construction -- and it is off unless asked for. See ADR-0118.
             ToolButton {
                 id: menuButton
                 objectName: "menuButton"

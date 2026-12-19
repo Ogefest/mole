@@ -224,6 +224,8 @@ public:
         QString title;
         QString description;
         QString iconText;
+        /// The bundled icon, by name. See IFeature::icon().
+        QString icon;
         int sortOrder = 100;
         BrowserController::ViewMode initialMode = BrowserController::ViewMode::Single;
     };
@@ -237,6 +239,7 @@ public:
     QString title() const override { return m_config.title; }
     QString description() const override { return m_config.description; }
     QString iconText() const override { return m_config.iconText; }
+    QString icon() const override { return m_config.icon; }
     int sortOrder() const override { return m_config.sortOrder; }
     /// Both browsers: a second one, on a second folder, is the whole point.
     bool opensFromNothing() const override { return true; }

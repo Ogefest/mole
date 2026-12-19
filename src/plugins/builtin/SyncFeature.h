@@ -132,6 +132,7 @@ public:
         return QStringLiteral("Make one folder resemble another, on any two drives");
     }
     QString iconText() const override { return QStringLiteral("⇉"); }
+    QString icon() const override { return QStringLiteral("folder-sync"); }
     int sortOrder() const override { return 44; }
     /// Needs two endpoints. Opened from nothing it has neither.
     bool needsContext() const override { return true; }

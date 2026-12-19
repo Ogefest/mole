@@ -312,6 +312,7 @@ public:
         return QStringLiteral("Look inside one file, and step through the folder with the arrows.");
     }
     QString iconText() const override { return QStringLiteral("\U0001F441"); }
+    QString icon() const override { return QStringLiteral("eye"); }
     bool needsContext() const override { return true; }
     int sortOrder() const override { return 25; }
 

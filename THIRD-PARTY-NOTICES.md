@@ -53,6 +53,14 @@ answer differs depending on how the two travel together:
 See [ADR-0094](docs/adr/0094-smb-in-the-self-contained-artefacts.md) for the
 options that were weighed and which one was taken.
 
+## Bundled assets
+
+Files shipped inside the application that are neither linked nor loaded as code.
+
+| Component | Licence | Text | How it is used |
+|---|---|---|---|
+| **Lucide** icons, version 1.94.0 (`lucide-static`) | ISC, with the icons derived from Feather under MIT | `licenses/Lucide.txt` | The icons the menu, the palette and the ribbon draw beside an action. Only the icons an action uses are in the tree, in `src/ui/icons/`, exactly as the set publishes them, and compiled into the binary as resources. See ADR-0118 |
+
 ## Additionally present in `make bundle` output
 
 The self-contained artefacts, the tarball and the AppImage, carry the Qt modules

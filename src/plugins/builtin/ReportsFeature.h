@@ -90,6 +90,7 @@ public:
         return QStringLiteral("Every saved directory report, ready to open");
     }
     QString iconText() const override { return QStringLiteral("\U0001F5C2"); }
+    QString icon() const override { return QStringLiteral("clipboard-list"); }
     int sortOrder() const override { return 42; }
     QUrl viewSource() const override;
     FeatureController* createController(QObject* parent) override;

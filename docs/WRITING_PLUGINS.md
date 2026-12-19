@@ -398,7 +398,9 @@ void registerExtensions(mole::PluginRegistry& registry) override
     // decides it, and ADR-0003 works through the cases that sound like both.
     action.section = mole::MenuAction::Section::Workflows;
     action.title = QStringLiteral("Find duplicates here");
-    action.iconText = QStringLiteral("⧉");
+    action.icon = QStringLiteral("files");     // a name in the bundled Lucide set
+    action.group = QStringLiteral("Analyse");  // the group it sits in on the ribbon
+    action.iconText = QStringLiteral("⧉");     // the fallback, if `icon` names nothing
     action.sortOrder = 50;               // built-ins leave gaps; 500 is the default
     action.trigger = [services = registry.services()] { /* queue a Task */ };
     action.enabled = [] { return true; };   // optional; greys out rather than hides
@@ -414,6 +416,15 @@ tick box.
 
 Set `opensFeature` to a feature id instead of a `trigger` to have the entry open
 that tab; that is the pairing `opensFromNothing()` requires above.
+
+**`icon` and `group`** are what the menu, the palette and the ribbon draw. `icon`
+is the file name of an icon in the bundled set — Lucide, in `src/ui/icons/` —
+and is stroked in the theme's colours; an icon your entry needs and the tree does
+not have yet is added there from the set as published, never drawn. `iconText`
+is shown only when `icon` is empty or names nothing the set holds. `group` is the
+named group within the section the ribbon lays the entry out in; use one of the
+groups ADR-0118 lists for your section rather than inventing one. A feature has
+the same pair: override `IFeature::icon()` beside `iconText()`.
 
 Menu action ids share a namespace with each other, and a clash is refused and
 logged with your plugin's name in the message. The same is true of plugin ids,

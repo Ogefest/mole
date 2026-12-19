@@ -555,6 +555,7 @@ BrowserFeature::Config BrowserFeature::singlePaneConfig()
     config.title = QStringLiteral("Browser");
     config.description = QStringLiteral("Navigate files in a single pane.");
     config.iconText = QStringLiteral("\U0001F4C1");
+    config.icon = QStringLiteral("folder");
     config.sortOrder = 10;
     config.initialMode = BrowserController::ViewMode::Single;
     return config;
@@ -568,6 +569,7 @@ BrowserFeature::Config BrowserFeature::dualPaneConfig()
     config.description
         = QStringLiteral("Two folders side by side: copy and move between them with F5 and F6.");
     config.iconText = QStringLiteral("◫");
+    config.icon = QStringLiteral("columns-2");
     config.sortOrder = 15;
     config.initialMode = BrowserController::ViewMode::Dual;
     return config;

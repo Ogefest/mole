@@ -52,7 +52,18 @@ struct MenuAction
     QString title;
     /// Shown right-aligned. Display only -- register the real Shortcut in QML.
     QString shortcut;
+    /// A glyph, drawn in whatever font the machine has. The fallback for `icon`:
+    /// shown only when `icon` is empty or names nothing the bundled set holds.
     QString iconText;
+    /// The name of an icon in the bundled set -- Lucide, by its own file name:
+    /// "pencil", "trash-2", "folder-plus". Drawn by the menu, the palette and the
+    /// ribbon in the theme's colours. See ADR-0118 for the set and the list.
+    QString icon;
+    /// The group this entry sits in within its section -- "Organise",
+    /// "Archive", "Clipboard". The ribbon lays a section out as its groups; the
+    /// menu and the palette ignore it. Chosen from the list in ADR-0118 rather
+    /// than invented per entry, so groups stay few enough to mean something.
+    QString group;
     /// Lower sorts first. Built-ins leave gaps so plugins can slot between.
     int sortOrder = 500;
     /// Draws a divider above this entry.

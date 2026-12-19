@@ -553,6 +553,7 @@ public:
         return QStringLiteral("Find files by name, in a folder or across everything indexed.");
     }
     QString iconText() const override { return QStringLiteral("\U0001F50D"); }
+    QString icon() const override { return QStringLiteral("search"); }
     int sortOrder() const override { return 20; }
     /// One search per question, and people ask several at once.
     bool opensFromNothing() const override { return true; }

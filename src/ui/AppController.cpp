@@ -11,6 +11,7 @@
 #include "sdk/ScanReaders.h"
 #include "ui/DragSource.h"
 #include "ui/FileLauncher.h"
+#include "ui/IconSet.h"
 #include "ui/SessionStore.h"
 #include "ui/UpdateCheck.h"
 #include "ui/models/CommandPaletteModel.h"
@@ -1858,6 +1859,8 @@ void AppController::registerShellActions()
     for (IFeature* feature : openable) {
         MenuAction action;
         action.id = QStringLiteral("mole.file.newTab.%1").arg(feature->id());
+        action.icon = feature->icon();
+        action.group = QStringLiteral("New");
         action.section = MenuAction::Section::File;
         action.title = QStringLiteral("New %1 tab").arg(feature->title());
         action.iconText = feature->iconText();
@@ -1872,6 +1875,8 @@ void AppController::registerShellActions()
         if (featureId == QLatin1String("mole.livesearch")) {
             MenuAction everywhere;
             everywhere.id = QStringLiteral("mole.file.searchEverywhere");
+            everywhere.icon = QStringLiteral("scan-search");
+            everywhere.group = QStringLiteral("New");
             everywhere.section = MenuAction::Section::File;
             everywhere.title = QStringLiteral("Search everywhere indexed");
             everywhere.iconText = feature->iconText();
@@ -1885,6 +1890,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.file.closeTab");
+        action.icon = QStringLiteral("x");
+        action.group = QStringLiteral("Close");
         action.section = MenuAction::Section::File;
         action.title = QStringLiteral("Close tab");
         action.sortOrder = 200;
@@ -1896,6 +1903,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.file.quit");
+        action.icon = QStringLiteral("log-out");
+        action.group = QStringLiteral("Close");
         action.section = MenuAction::Section::File;
         action.title = QStringLiteral("Quit");
         action.sortOrder = 900;
@@ -1915,14 +1924,17 @@ void AppController::registerShellActions()
         const char* id;
         const char* title;
         int mode;
+        const char* icon;
     };
     int layoutOrder = 10;
-    for (const LayoutEntry& layout : { LayoutEntry { "mole.view.singlePane", "Single pane", 0 },
-             LayoutEntry { "mole.view.dualPane", "Dual pane", 1 },
-             LayoutEntry { "mole.view.gridView", "Grid of icons", 2 },
-             LayoutEntry { "mole.view.gallery", "Gallery", 3 } }) {
+    for (const LayoutEntry& layout : { LayoutEntry { "mole.view.singlePane", "Single pane", 0, "square" },
+             LayoutEntry { "mole.view.dualPane", "Dual pane", 1, "columns-2" },
+             LayoutEntry { "mole.view.gridView", "Grid of icons", 2, "layout-grid" },
+             LayoutEntry { "mole.view.gallery", "Gallery", 3, "images" } }) {
         MenuAction action;
         action.id = QString::fromLatin1(layout.id);
+        action.icon = QString::fromLatin1(layout.icon);
+        action.group = QStringLiteral("Layout");
         action.section = MenuAction::Section::View;
         action.title = QString::fromLatin1(layout.title);
         action.sortOrder = layoutOrder;
@@ -1936,6 +1948,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.view.hiddenFiles");
+        action.icon = QStringLiteral("eye-off");
+        action.group = QStringLiteral("Show");
         action.section = MenuAction::Section::View;
         action.title = QStringLiteral("Show hidden files");
         action.sortOrder = 20;
@@ -1959,6 +1973,8 @@ void AppController::registerShellActions()
         // tab and is a more valuable meaning for that key. See MOLE-308.
         MenuAction action;
         action.id = QStringLiteral("mole.view.findInPreview");
+        action.icon = QStringLiteral("text-search");
+        action.group = QStringLiteral("Show");
         action.section = MenuAction::Section::View;
         action.title = QStringLiteral("Find in this file");
         action.shortcut = QStringLiteral("type to find, or /");
@@ -1973,6 +1989,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.view.filter");
+        action.icon = QStringLiteral("funnel");
+        action.group = QStringLiteral("Show");
         action.section = MenuAction::Section::View;
         action.title = QStringLiteral("Filter this folder");
         action.shortcut = QStringLiteral("type to filter");
@@ -1994,6 +2012,14 @@ void AppController::registerShellActions()
     for (const QString& theme : Palette::themeNames()) {
         MenuAction action;
         action.id = QStringLiteral("mole.view.theme.%1").arg(theme.toLower());
+        // One icon per theme, by what it looks like rather than by its name.
+        static const QHash<QString, QString> themeIcons { { QStringLiteral("midnight"),
+                                                              QStringLiteral("moon") },
+            { QStringLiteral("slate"), QStringLiteral("cloud") },
+            { QStringLiteral("paper"), QStringLiteral("sun") },
+            { QStringLiteral("workbench"), QStringLiteral("monitor") } };
+        action.icon = themeIcons.value(theme.toLower(), QStringLiteral("monitor"));
+        action.group = QStringLiteral("Theme");
         action.section = MenuAction::Section::View;
         action.title = theme;
         action.sortOrder = themeOrder;
@@ -2008,6 +2034,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.view.refresh");
+        action.icon = QStringLiteral("refresh-cw");
+        action.group = QStringLiteral("Show");
         action.section = MenuAction::Section::View;
         action.title = QStringLiteral("Refresh");
         // No shortcut of its own any more: Ctrl+R opens the command palette, where
@@ -2030,6 +2058,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.path.copyFolder");
+        action.icon = QStringLiteral("clipboard-copy");
+        action.group = QStringLiteral("Clipboard");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Copy path of this folder");
         action.sortOrder = 60;
@@ -2040,6 +2070,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.path.copyFile");
+        action.icon = QStringLiteral("file-text");
+        action.group = QStringLiteral("Clipboard");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Copy path of the selected file");
         // Ctrl+Shift+F rather than the Ctrl+Alt+C other file managers use: Ctrl+Alt
@@ -2055,6 +2087,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.path.copyDriveRoot");
+        action.icon = QStringLiteral("hard-drive");
+        action.group = QStringLiteral("Clipboard");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Copy path of the drive");
         action.sortOrder = 62;
@@ -2075,6 +2109,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.preview");
+        action.icon = QStringLiteral("eye");
+        action.group = QStringLiteral("Open");
         action.opensFeature = QStringLiteral("mole.preview");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Preview this file");
@@ -2086,6 +2122,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.analyse");
+        action.icon = QStringLiteral("chart-pie");
+        action.group = QStringLiteral("Analyse");
         action.opensFeature = QStringLiteral("mole.analysis");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Analyse folder");
@@ -2097,6 +2135,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.file.drives");
+        action.icon = QStringLiteral("hard-drive");
+        action.group = QStringLiteral("Drives");
         action.section = MenuAction::Section::File;
         action.title = QStringLiteral("Drives…");
         action.sortOrder = 30;
@@ -2107,6 +2147,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.terminal");
+        action.icon = QStringLiteral("square-terminal");
+        action.group = QStringLiteral("Open");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Terminal here");
         action.sortOrder = 20;
@@ -2129,6 +2171,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.sync");
+        action.icon = QStringLiteral("folder-sync");
+        action.group = QStringLiteral("Change");
         action.opensFeature = QStringLiteral("core.sync");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Sync folders");
@@ -2153,6 +2197,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.duplicates");
+        action.icon = QStringLiteral("files");
+        action.group = QStringLiteral("Analyse");
         action.opensFeature = QStringLiteral("core.duplicates");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Find duplicates");
@@ -2179,6 +2225,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.bulkRename");
+        action.icon = QStringLiteral("text-cursor-input");
+        action.group = QStringLiteral("Change");
         action.opensFeature = QStringLiteral("core.bulkrename");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Bulk rename");
@@ -2190,6 +2238,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.addToSet");
+        action.icon = QStringLiteral("list-plus");
+        action.group = QStringLiteral("Select");
         action.opensFeature = QStringLiteral("core.filesets");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Add to set");
@@ -2222,6 +2272,8 @@ void AppController::registerShellActions()
         // idea of what was current. MOLE-206 built openStandingTab() and gave it to
         // the sets; this is the rest of the list, four tickets later. See MOLE-259.
         action.id = QStringLiteral("mole.tools.reports");
+        action.icon = QStringLiteral("clipboard-list");
+        action.group = QStringLiteral("Analyse");
         action.opensFeature = QStringLiteral("core.reports");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Saved reports");
@@ -2233,6 +2285,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.indexes");
+        action.icon = QStringLiteral("database");
+        action.group = QStringLiteral("Watch");
         action.opensFeature = QStringLiteral("core.indexes");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Indexes");
@@ -2247,6 +2301,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.alerts");
+        action.icon = QStringLiteral("bell");
+        action.group = QStringLiteral("Watch");
         action.opensFeature = QStringLiteral("core.alerts");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Alerts");
@@ -2258,6 +2314,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.automation");
+        action.icon = QStringLiteral("calendar-clock");
+        action.group = QStringLiteral("Watch");
         action.opensFeature = QStringLiteral("core.automation");
         action.section = MenuAction::Section::Workflows;
         action.title = QStringLiteral("Scheduled jobs");
@@ -2271,6 +2329,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.compress");
+        action.icon = QStringLiteral("file-archive");
+        action.group = QStringLiteral("Archive");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Compress…");
         action.iconText = QStringLiteral("\U0001F5DC");
@@ -2288,6 +2348,8 @@ void AppController::registerShellActions()
         // one code path whichever way somebody came in. See MOLE-509.
         MenuAction action;
         action.id = QStringLiteral("mole.tools.newFolder");
+        action.icon = QStringLiteral("folder-plus");
+        action.group = QStringLiteral("Organise");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("New folder…");
         action.iconText = QStringLiteral("\U0001F4C1");
@@ -2343,6 +2405,8 @@ void AppController::registerShellActions()
             QString title;
             int sortOrder;
             std::function<bool()> enabled;
+            QString icon;
+            QString group;
         };
         const Operation operations[] = {
             // Rename renames the row under the cursor, as F2 always has.
@@ -2351,23 +2415,30 @@ void AppController::registerShellActions()
                     QObject* pane = currentTabProperty("activePane").value<QObject*>();
                     return activeTargets() > 0 && pane && !pane->property("currentName").toString().isEmpty()
                         && hereCan(VfsCapability::Rename);
-                } },
+                },
+                QStringLiteral("pencil"), QStringLiteral("Organise") },
             { QStringLiteral("mole.ops.copy"), QStringLiteral("copy"), QStringLiteral("Copy…"), 2,
-                [activeTargets] { return activeTargets() > 0; } },
+                [activeTargets] { return activeTargets() > 0; }, QStringLiteral("copy"),
+                QStringLiteral("Organise") },
             // A move takes the files away from here, so the drive has to be able
             // to let go of them -- an archive cannot.
             { QStringLiteral("mole.ops.move"), QStringLiteral("move"), QStringLiteral("Move…"), 3,
-                [activeTargets, hereCan] { return activeTargets() > 0 && hereCan(VfsCapability::Delete); } },
+                [activeTargets, hereCan] { return activeTargets() > 0 && hereCan(VfsCapability::Delete); },
+                QStringLiteral("folder-input"), QStringLiteral("Organise") },
             { QStringLiteral("mole.ops.delete"), QStringLiteral("delete"), QStringLiteral("Delete…"), 4,
-                [activeTargets, hereCan] { return activeTargets() > 0 && hereCan(VfsCapability::Delete); } },
+                [activeTargets, hereCan] { return activeTargets() > 0 && hereCan(VfsCapability::Delete); },
+                QStringLiteral("trash-2"), QStringLiteral("Organise") },
             { QStringLiteral("mole.ops.selectAll"), QStringLiteral("selectAll"), QStringLiteral("Select all"),
-                50, hasRows },
+                50, hasRows, QStringLiteral("check-check"), QStringLiteral("Select") },
             { QStringLiteral("mole.ops.invertSelection"), QStringLiteral("invertSelection"),
-                QStringLiteral("Invert selection"), 51, hasRows },
+                QStringLiteral("Invert selection"), 51, hasRows, QStringLiteral("arrow-left-right"),
+                QStringLiteral("Select") },
         };
         for (const Operation& operation : operations) {
             MenuAction action;
             action.id = operation.id;
+            action.icon = operation.icon;
+            action.group = operation.group;
             action.section = MenuAction::Section::Operations;
             action.title = operation.title;
             action.sortOrder = operation.sortOrder;
@@ -2383,6 +2454,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.extract");
+        action.icon = QStringLiteral("package-open");
+        action.group = QStringLiteral("Archive");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Extract…");
         action.iconText = QStringLiteral("\U0001F4E4");
@@ -2396,6 +2469,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.folderSizes");
+        action.icon = QStringLiteral("ruler");
+        action.group = QStringLiteral("Measure");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Folder sizes");
         action.iconText = QStringLiteral("\u2211");
@@ -2407,6 +2482,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.indexFolder");
+        action.icon = QStringLiteral("scan");
+        action.group = QStringLiteral("Measure");
         action.section = MenuAction::Section::Operations;
         action.title = QStringLiteral("Index this folder");
         action.iconText = QStringLiteral("\u26C1");
@@ -2444,6 +2521,11 @@ void AppController::registerShellActions()
         MenuAction action;
         action.id = id;
         action.section = MenuAction::Section::Help;
+        action.icon = id == QLatin1String("mole.help.shortcuts") ? QStringLiteral("keyboard")
+            : id == QLatin1String("mole.help.plugins")           ? QStringLiteral("puzzle")
+                                                                 : QStringLiteral("info");
+        action.group
+            = id == QLatin1String("mole.help.shortcuts") ? QStringLiteral("Help") : QStringLiteral("About");
         action.title = title;
         action.sortOrder = sortOrder;
         const QString actionId = id;
@@ -2467,6 +2549,8 @@ void AppController::registerShellActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.help.updates");
+        action.icon = QStringLiteral("download");
+        action.group = QStringLiteral("About");
         action.section = MenuAction::Section::Help;
         action.title = QStringLiteral("Check for new versions");
         action.sortOrder = 40;
@@ -3408,6 +3492,8 @@ void AppController::refreshDriveActions()
 
         MenuAction action;
         action.id = prefix + id;
+        action.icon = QStringLiteral("hard-drive");
+        action.group = QStringLiteral("Drive");
         // Something done to the file in front of you, which leaves you where you
         // were. See MenuAction::Section and docs/adr/0003-menu-sections.md -- a
         // drive's action is not a different question from a plugin's.
@@ -3446,6 +3532,8 @@ void AppController::refreshBookmarkActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.bookmarks.add");
+        action.icon = QStringLiteral("bookmark-plus");
+        action.group = QStringLiteral("Manage");
         action.section = MenuAction::Section::Bookmarks;
         action.title = aboutASet ? QStringLiteral("Add this set") : QStringLiteral("Add current folder");
         action.sortOrder = 10;
@@ -3471,6 +3559,8 @@ void AppController::refreshBookmarkActions()
     {
         MenuAction action;
         action.id = QStringLiteral("mole.bookmarks.remove");
+        action.icon = QStringLiteral("bookmark-minus");
+        action.group = QStringLiteral("Manage");
         action.section = MenuAction::Section::Bookmarks;
         action.title
             = aboutASet ? QStringLiteral("Remove this set") : QStringLiteral("Remove current folder");
@@ -3505,6 +3595,8 @@ void AppController::refreshBookmarkActions()
         action.id
             = kind == QLatin1String("set") ? goPrefix + QStringLiteral("set.") + target : goPrefix + target;
         action.section = MenuAction::Section::Bookmarks;
+        action.icon = kind == QLatin1String("set") ? QStringLiteral("layers") : QStringLiteral("bookmark");
+        action.group = QStringLiteral("Places");
         // The set's current name, read from the store by the model.
         action.title = at.data(BookmarkModel::NameRole).toString();
         action.sortOrder = order;
@@ -3578,6 +3670,11 @@ void AppController::declareShortcut(const QString& target, QObject* shortcut)
             text = keyTextOf(sequences.first());
     }
     m_actions->declareShortcut(target, text);
+}
+
+QString AppController::iconPath(const QString& name) const
+{
+    return IconSet::pathFor(name);
 }
 
 bool AppController::triggerAction(const QString& id)

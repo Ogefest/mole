@@ -107,6 +107,7 @@ Popup {
                 required property string group
                 required property string shortcut
                 required property string iconText
+                required property string iconName
 
                 width: ListView.view.width
                 height: App.listRowHeight
@@ -127,16 +128,32 @@ Popup {
                     // there used to run straight across the title beside it. A
                     // glyph that is wide in some font is cut rather than laid
                     // over the name. See MOLE-457.
-                    Label {
-                        objectName: "paletteGlyph"
+                    //
+                    // The bundled icon when the row has one, drawn in the same
+                    // column; the glyph otherwise. See ADR-0118.
+                    Item {
                         Layout.preferredWidth: 20
                         Layout.minimumWidth: 20
                         Layout.maximumWidth: 20
-                        clip: true
-                        horizontalAlignment: Text.AlignHCenter
-                        text: iconText
-                        color: App.colour.accent
-                        font.pixelSize: App.secondaryTextSize
+                        Layout.preferredHeight: 16
+                        Icon {
+                            id: rowIcon
+                            anchors.centerIn: parent
+                            name: iconName
+                            size: 16
+                            color: App.colour.accent
+                        }
+                        Label {
+                            objectName: "paletteGlyph"
+                            anchors.fill: parent
+                            visible: !rowIcon.available
+                            clip: true
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: iconText
+                            color: App.colour.accent
+                            font.pixelSize: App.secondaryTextSize
+                        }
                     }
                     Label {
                         text: title

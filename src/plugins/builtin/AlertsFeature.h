@@ -104,6 +104,7 @@ public:
         return QStringLiteral("Watch a metric on a file, folder, drive or report");
     }
     QString iconText() const override { return QStringLiteral("!"); }
+    QString icon() const override { return QStringLiteral("bell"); }
     int sortOrder() const override { return 45; }
     QUrl viewSource() const override;
     FeatureController* createController(QObject* parent) override;

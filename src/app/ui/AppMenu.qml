@@ -99,13 +99,28 @@ Menu {
             // it sitting on top of the first three letters of the title -- which
             // nothing had noticed, because until MOLE-281 no picture in the guide
             // had the menu open in it.
-            Label {
+            // The bundled icon when the entry names one the set has, the
+            // entry's glyph otherwise -- a plugin built before icons existed,
+            // or one naming an icon the set does not hold. See ADR-0118.
+            Item {
                 Layout.preferredWidth: 24
+                Layout.preferredHeight: 16
                 // Empty rather than hidden: a RowLayout gives an invisible item no
                 // width at all, which is how the column came to collapse.
-                text: modelData.checkable || !modelData.iconText ? "" : modelData.iconText
-                color: App.colour.accent
-                font.pixelSize: 12
+                Icon {
+                    id: entryIcon
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: modelData.checkable ? "" : (modelData.icon || "")
+                    size: 16
+                    color: modelData.enabled ? App.colour.accent : App.colour.textFaint
+                }
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: !entryIcon.available
+                    text: modelData.checkable || !modelData.iconText ? "" : modelData.iconText
+                    color: App.colour.accent
+                    font.pixelSize: 12
+                }
             }
 
             Label {

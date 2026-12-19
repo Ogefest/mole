@@ -181,6 +181,7 @@ public:
         return QStringLiteral("Find files that are the same, several ways");
     }
     QString iconText() const override { return QStringLiteral("⧉"); }
+    QString icon() const override { return QStringLiteral("files"); }
     int sortOrder() const override { return 46; }
     /// Needs roots to compare, and says so on screen when it has none: "Open
     /// this from a folder to search it." A tab that tells the user they arrived
