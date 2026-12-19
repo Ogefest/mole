@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-526 A paged read that fails is reported as a failure instead of shown as an empty window
 2026-12-19 #MOLE-524 A write to the local disk whose close fails is no longer put in place as a finished file
 2026-12-19 #MOLE-521 A file opened or previewed from a remote drive or an archive is no longer held whole in memory, and a read that died is not handed on as the file
 2026-12-19 #MOLE-523 Compress packs a symbolic link as a link, and names one it cannot read instead of packing what it points at

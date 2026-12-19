@@ -81,7 +81,28 @@ void ReadRangeTask::run()
 
     // One byte more than asked for, purely to learn whether anything follows
     // when the backend could not tell us the size.
-    QByteArray window = device->read(wanted + 1);
+    //
+    // Through read(char*, n), because read(qint64) answers a failed read with
+    // an empty array: the task succeeded, and the viewer showed a file that
+    // stops -- a log paged on a remote drive when the link dropped, a hex view
+    // of a damaged archive member. See MOLE-526.
+    QByteArray window(wanted + 1, Qt::Uninitialized);
+    qint64 have = 0;
+    while (have < window.size()) {
+        const qint64 got = device->read(window.data() + have, window.size() - have);
+        if (got < 0) {
+            fail(VfsError::make(VfsError::IoError,
+                QStringLiteral("Could not read %1 at %2: %3")
+                    .arg(m_target.fileName())
+                    .arg(m_actualOffset + have)
+                    .arg(device->errorString())));
+            return;
+        }
+        if (got == 0)
+            break;
+        have += got;
+    }
+    window.truncate(have);
     if (isCancelRequested())
         return;
 

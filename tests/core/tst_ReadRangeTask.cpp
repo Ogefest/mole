@@ -32,6 +32,7 @@ private slots:
     void neverReadsMoreThanAskedFor();
     void refusesToSeekOnAStreamOnlyDrive();
     void failsOnAFileThatIsNotThere();
+    void aReadThatFailsIsAFailureAndNotAnEmptyWindow();
 
 private:
     /// Runs a task to completion on the pool, the way the application does.
@@ -203,6 +204,23 @@ void TestReadRangeTask::failsOnAFileThatIsNotThere()
     m_tasks->submit(task);
     QVERIFY(waitFor([task] { return task->isFinished(); }, 10000));
     QCOMPARE(task->state(), Task::State::Failed);
+}
+
+/// A window whose read failed was shown as an empty one: "no bytes, more to
+/// come" with a known size, the end of the file with an unknown one. See
+/// MOLE-526.
+void TestReadRangeTask::aReadThatFailsIsAFailureAndNotAnEmptyWindow()
+{
+    auto drive = std::make_shared<FaultyFileSystem>(m_fs);
+    drive->readFailsAt(0);
+
+    auto* task = new ReadRangeTask(drive, m_file, 0, 120);
+    m_tasks->submit(task);
+    QVERIFY(waitFor([task] { return task->isFinished(); }, 10000));
+
+    QCOMPARE(task->state(), Task::State::Failed);
+    QVERIFY2(task->error().message.contains(QStringLiteral("the connection went away")),
+        qPrintable(task->error().message));
 }
 
 MOLE_TEST_MAIN(TestReadRangeTask)
