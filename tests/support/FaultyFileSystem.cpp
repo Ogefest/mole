@@ -125,6 +125,7 @@ struct FaultyFileSystem::Policy
     std::atomic_bool noRandomAccess { false };
     std::atomic_bool cannotWrite { false };
     std::atomic_bool holdsNoLinks { false };
+    std::atomic_bool readLinkFails { false };
     bool failOnClose = false;
     QString closeMessage;
 };
@@ -585,6 +586,12 @@ FaultyFileSystem& FaultyFileSystem::readOnly()
     return *this;
 }
 
+FaultyFileSystem& FaultyFileSystem::readLinkFails()
+{
+    m_policy->readLinkFails.store(true);
+    return *this;
+}
+
 FaultyFileSystem& FaultyFileSystem::holdsNoLinks()
 {
     m_policy->holdsNoLinks.store(true);
@@ -674,6 +681,10 @@ Result<void> FaultyFileSystem::supplyPassphrase(const QString& passphrase)
 
 Result<QString> FaultyFileSystem::readLink(const VfsUri& link)
 {
+    if (m_policy->readLinkFails.load()) {
+        return Result<QString>::failure(
+            VfsError::NotSupported, QStringLiteral("this drive cannot say where a link points"));
+    }
     return m_inner->readLink(link);
 }
 

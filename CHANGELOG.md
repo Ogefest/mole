@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-523 Compress packs a symbolic link as a link, and names one it cannot read instead of packing what it points at
 2026-12-19 #MOLE-520 A streamed upload that has to be sent again after a refusal fails instead of committing a file with its beginning missing
 2026-12-19 #MOLE-519 Comparing by contents no longer calls two files identical when reading both of them failed at the same point
 2026-12-19 #MOLE-522 S3 reads an object whose size the store did not give instead of reading it as empty

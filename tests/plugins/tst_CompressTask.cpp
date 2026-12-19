@@ -11,6 +11,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -46,6 +47,8 @@ private slots:
     void theOriginalsAreKeptWhenAnythingCouldNotBeRead();
     void theOriginalsAreKeptWhenAFolderCouldNotBeListed();
     void aTargetThatCouldNotBeAskedAboutIsNotReplaced();
+    void aLinkIsPackedAsALink();
+    void aLinkWhoseTargetCannotBeReadKeepsTheOriginals();
     void aReadThatStopsShortRefusesTheArchiveRatherThanPaddingIt();
     void aSourceLongerThanTheListingSaidIsRefusedRatherThanTruncated();
     void aReadThatFailsMidEntryRefusesTheArchive();
@@ -913,6 +916,78 @@ void TestCompressTask::aTargetThatCouldNotBeAskedAboutIsNotReplaced()
     QFile kept(QDir(m_tree->path()).filePath(QStringLiteral("kept.zip")));
     QVERIFY(kept.open(QIODevice::ReadOnly));
     QCOMPARE(kept.readAll(), QByteArray("an archive somebody already has"));
+}
+
+/// A symbolic link inside a packed tree.
+///
+/// The header was only ever a folder or a file, so a link to a folder went in
+/// as an empty folder and a link to a file was read through and stored as a
+/// copy of it -- and with "delete the originals" the link was then gone, and
+/// where it pointed with it. A link goes in as a link, carrying its text, which
+/// the archive drive already reads back. See MOLE-523.
+void TestCompressTask::aLinkIsPackedAsALink()
+{
+    auto memory = std::make_shared<MemoryFileSystem>();
+    memory->addFile(QStringLiteral("/pack/folder/inside.txt"), QByteArray("inside"));
+    memory->addFile(QStringLiteral("/pack/file.txt"), QByteArray("a file"));
+    memory->addSymlink(QStringLiteral("/pack/to-folder"), QStringLiteral("folder"));
+    memory->addSymlink(QStringLiteral("/pack/to-file"), QStringLiteral("file.txt"));
+
+    CompressTask::Request request;
+    request.sourceFileSystem = memory;
+    request.targetFileSystem = m_fs;
+    request.sources.append(VfsUri(QStringLiteral("mem"), QString(), QStringLiteral("/pack")));
+    request.target = m_tree->rootUri().child(QStringLiteral("links.zip"));
+
+    auto* task = new CompressTask(request);
+    m_tasks->submit(task);
+    QVERIFY(waitForTask(task, 30000));
+    QCOMPARE(task->state(), Task::State::Succeeded);
+    QVERIFY2(task->failures().isEmpty(), qPrintable(task->failures().join(QStringLiteral("; "))));
+
+    auto archive
+        = std::make_shared<ArchiveFileSystem>(QDir(m_tree->path()).filePath(QStringLiteral("links.zip")));
+    for (const auto& [name, target] :
+        { std::pair { QStringLiteral("/pack/to-folder"), QStringLiteral("folder") },
+            std::pair { QStringLiteral("/pack/to-file"), QStringLiteral("file.txt") } }) {
+        const VfsUri member(QStringLiteral("archive"), QString(), name);
+        const Result<FileEntry> stat = archive->stat(member);
+        QVERIFY2(stat.ok(), qPrintable(name));
+        QVERIFY2(stat.value().isSymlink, qPrintable(name + QStringLiteral(" went in as something else")));
+        const Result<QString> pointsAt = archive->readLink(member);
+        QVERIFY2(pointsAt.ok(), qPrintable(name));
+        QCOMPARE(pointsAt.value(), target);
+    }
+}
+
+/// A link the source drive cannot say anything about is named as a failure,
+/// and the originals are kept. See MOLE-523 and ADR-0009.
+void TestCompressTask::aLinkWhoseTargetCannotBeReadKeepsTheOriginals()
+{
+    // On the local disk, which reads through a link -- so before links were
+    // packed as links, this one went in as a copy of the file, nothing was
+    // recorded, and the originals were removed.
+    QVERIFY(m_tree->writeFile(QStringLiteral("pack/file.txt"), QByteArray("a file")));
+    QVERIFY(QFile::link(
+        QStringLiteral("file.txt"), QDir(m_tree->path()).filePath(QStringLiteral("pack/to-file"))));
+    auto source = std::make_shared<FaultyFileSystem>(m_fs);
+    source->readLinkFails();
+
+    CompressTask::Request request;
+    request.sourceFileSystem = source;
+    request.targetFileSystem = m_fs;
+    request.sources.append(m_tree->rootUri().child(QStringLiteral("pack")));
+    request.target = m_tree->rootUri().child(QStringLiteral("links.zip"));
+    request.removeSourcesWhenDone = true;
+
+    auto* task = new CompressTask(request);
+    m_tasks->submit(task);
+    QVERIFY(waitForTask(task, 30000));
+
+    QVERIFY2(task->failures().join(QLatin1Char(' ')).contains(QStringLiteral("to-file")),
+        qPrintable(task->failures().join(QStringLiteral("; "))));
+    QVERIFY(task->removedSources().isEmpty());
+    QVERIFY(QFileInfo(QDir(m_tree->path()).filePath(QStringLiteral("pack/to-file"))).isSymLink());
 }
 
 MOLE_TEST_MAIN(TestCompressTask)

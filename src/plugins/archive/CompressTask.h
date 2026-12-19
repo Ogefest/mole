@@ -91,6 +91,10 @@ private:
         VfsUri source;
         QString archivePath;
         bool isDirectory = false;
+        /// A symbolic link, stored as one: its text, and nothing read through
+        /// it. See MOLE-523.
+        bool isLink = false;
+        QString linkTarget;
         qint64 size = 0;
         /// What goes into the entry's header, taken from the listing that found
         /// the item. Invalid or empty where the drive does not say -- run() has an
@@ -104,6 +108,10 @@ private:
     static int modeFromPermissions(const QString& permissions);
 
     bool plan(QList<Item>& items);
+    /// Adds what was found to the plan: a file or a folder as itself, a link
+    /// as a link, and a pipe, socket or device -- or a link nobody can read --
+    /// as a failure by name. See MOLE-523.
+    void admit(const FileEntry& entry, const VfsUri& source, const QString& archivePath, QList<Item>& items);
     /// Deletes the sources after a successful write. Declines -- and says so in the
     /// status -- when anything failed to be read, and never touches a source that
     /// contains the archive itself.

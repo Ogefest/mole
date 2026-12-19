@@ -172,6 +172,39 @@ int CompressTask::modeFromPermissions(const QString& permissions)
     return mode;
 }
 
+void CompressTask::admit(
+    const FileEntry& entry, const VfsUri& source, const QString& archivePath, QList<Item>& items)
+{
+    // A link went in as whatever it pointed at: the header was only ever a
+    // folder or a file, so a link to a folder became an empty folder and a link
+    // to a file was read through and stored as a copy -- and "delete the
+    // originals" then removed the link, and where it pointed was gone from
+    // both places. It goes in as a link now, carrying its text, which the
+    // archive drive already reads back. See MOLE-523 and ADR-0092.
+    if (entry.isSymlink) {
+        const Result<QString> pointsAt = m_request.sourceFileSystem->readLink(source);
+        if (!pointsAt.ok()) {
+            m_failures.append(QStringLiteral("%1: %2").arg(archivePath, pointsAt.error().message));
+            return;
+        }
+        Item item = itemFor(entry, source, archivePath);
+        item.isDirectory = false;
+        item.isLink = true;
+        item.linkTarget = pointsAt.value();
+        item.size = 0;
+        items.append(item);
+        return;
+    }
+    // Neither a file nor a folder, and nothing an archive should hold. Named,
+    // which also keeps the originals (ADR-0009).
+    if (entry.special != SpecialKind::None) {
+        m_failures.append(
+            QStringLiteral("%1: %2, so it was not packed").arg(archivePath, describe(entry.special)));
+        return;
+    }
+    items.append(itemFor(entry, source, archivePath));
+}
+
 bool CompressTask::plan(QList<Item>& items)
 {
     for (const VfsUri& source : m_request.sources) {
@@ -185,8 +218,8 @@ bool CompressTask::plan(QList<Item>& items)
         }
 
         const FileEntry entry = stat.value();
-        if (!entry.isDir) {
-            items.append(itemFor(entry, source, entry.name));
+        if (!entry.isDir || entry.isSymlink) {
+            admit(entry, source, entry.name, items);
             continue;
         }
 
@@ -209,7 +242,8 @@ bool CompressTask::plan(QList<Item>& items)
             if (relative.startsWith(QLatin1Char('/')))
                 relative.remove(0, 1);
             const QString inArchive = entry.name + QLatin1Char('/') + relative;
-            items.append(itemFor(found, found.uri, found.isDir ? inArchive + QLatin1Char('/') : inArchive));
+            admit(found, found.uri,
+                found.isDir && !found.isSymlink ? inArchive + QLatin1Char('/') : inArchive, items);
             return DirectoryWalker::Action::Continue;
         });
 
@@ -282,8 +316,8 @@ void CompressTask::run()
     // Refused before a byte is written rather than failing on the second entry with
     // "Raw format only supports one entry per archive", which is true and useless.
     if (takesOneFileOnly(m_request.format)) {
-        const int files = static_cast<int>(
-            std::count_if(items.cbegin(), items.cend(), [](const Item& item) { return !item.isDirectory; }));
+        const int files = static_cast<int>(std::count_if(items.cbegin(), items.cend(),
+            [](const Item& item) { return !item.isDirectory && !item.isLink; }));
         if (items.size() != 1 || files != 1) {
             fail(VfsError::make(VfsError::NotSupported,
                 QStringLiteral("A bare %1 holds one file and no folders; pack %2 as tar.xz instead")
@@ -387,7 +421,7 @@ void CompressTask::run()
         // three, depending on whether the walker happened to reach the unreadable
         // file before or after a good one.
         std::unique_ptr<QIODevice> in;
-        if (!item.isDirectory) {
+        if (!item.isDirectory && !item.isLink) {
             Result<std::unique_ptr<QIODevice>> source = m_request.sourceFileSystem->openRead(item.source);
             if (!source.ok()) {
                 // One unreadable file is recorded and skipped, the way the walker
@@ -401,14 +435,32 @@ void CompressTask::run()
 
         archive_entry* entry = archive_entry_new();
         archive_entry_set_pathname(entry, item.archivePath.toUtf8().constData());
-        archive_entry_set_size(entry, item.isDirectory ? 0 : item.size);
-        archive_entry_set_filetype(entry, item.isDirectory ? AE_IFDIR : AE_IFREG);
+        archive_entry_set_size(entry, item.isDirectory || item.isLink ? 0 : item.size);
+        if (item.isLink) {
+            archive_entry_set_filetype(entry, AE_IFLNK);
+            archive_entry_set_symlink_utf8(entry, item.linkTarget.toUtf8().constData());
+        } else {
+            archive_entry_set_filetype(entry, item.isDirectory ? AE_IFDIR : AE_IFREG);
+        }
         const int mode = modeFromPermissions(item.permissions);
-        archive_entry_set_perm(entry, mode >= 0 ? mode : (item.isDirectory ? 0755 : 0644));
+        archive_entry_set_perm(entry,
+            mode >= 0 ? mode
+                      : (item.isLink               ? 0777
+                                : item.isDirectory ? 0755
+                                                   : 0644));
         const QDateTime when = item.modified.isValid() ? item.modified : packedAt;
         archive_entry_set_mtime(entry, static_cast<time_t>(when.toSecsSinceEpoch()), 0);
 
-        if (archive_write_header(writer, entry) != ARCHIVE_OK) {
+        const int written = archive_write_header(writer, entry);
+        // A format whose writer will not take a link refuses that one entry and
+        // carries on, and the link is named rather than the archive given up.
+        if (item.isLink && written == ARCHIVE_FAILED) {
+            m_failures.append(QStringLiteral("%1: %2").arg(
+                item.archivePath, QString::fromLocal8Bit(archive_error_string(writer))));
+            archive_entry_free(entry);
+            continue;
+        }
+        if (written != ARCHIVE_OK) {
             const QString reason = QString::fromLocal8Bit(archive_error_string(writer));
             archive_entry_free(entry);
             abandon(VfsError::make(VfsError::IoError, reason));
@@ -416,7 +468,7 @@ void CompressTask::run()
         }
         archive_entry_free(entry);
 
-        if (item.isDirectory) {
+        if (item.isDirectory || item.isLink) {
             ++m_packed;
             continue;
         }

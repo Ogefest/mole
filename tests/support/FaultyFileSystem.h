@@ -198,6 +198,11 @@ public:
     /// really are, and the answer a copy carrying a link has to have ready.
     FaultyFileSystem& holdsNoLinks();
 
+    /// Answers readLink() with a refusal, for every link. A drive that lists a
+    /// link and cannot say where it points -- the case a copy or a packer has
+    /// to record by name rather than pass over.
+    FaultyFileSystem& readLinkFails();
+
     // ---- what went through it ---------------------------------------------
     //
     // The wrapper already counts every byte through every stream to fire its
