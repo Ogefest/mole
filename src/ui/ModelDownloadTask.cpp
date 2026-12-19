@@ -172,7 +172,15 @@ QString ModelDownloadTask::fetch(const ModelFile& file, const QUrl& source, cons
         loop.exec();
     if (reply->bytesAvailable() > 0 && why.isEmpty())
         take();
+    // The last buffer reaches the disk here, and nothing used to read whether it
+    // did: a volume that filled as the final kilobytes arrived left the file
+    // short while the hash in memory matched, and the model was recorded as
+    // installed. A failure is the same "could not be written" as any other,
+    // and keeps the partial for the next attempt. See MOLE-537.
+    const bool flushed = out.flush();
     out.close();
+    if (why.isEmpty() && (!flushed || out.error() != QFileDevice::NoError))
+        why = QStringLiteral("%1 could not be written: %2").arg(path, out.errorString());
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError error = reply->error();
     const QString errorText = reply->errorString();
