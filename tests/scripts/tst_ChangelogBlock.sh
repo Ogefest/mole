@@ -174,7 +174,7 @@ begin "the line points at the table at this tag, not at whatever is on the branc
 # The table a reader follows has to describe the files they are looking at. A link to
 # the default branch describes whatever it says months later.
 body 0.2.0 v0.2.0 "$file"
-said "blob/v0.2.0/README.md#getting-a-binary"
+said "blob/v0.2.0/docs/install.md#getting-a-binary"
 grep -qF "blob/main" "$SCRIPT_OUTPUT" && fail "the link points at a branch rather than the tag"
 
 begin "an empty block still stops everything, and the line does not paper over it"
@@ -196,6 +196,6 @@ EOF
 body 0.3.0 v0.3.0 "$SHELLTEST_TMP/nothing.md"
 [ "$SCRIPT_STATUS" != 0 ] || fail "an empty block produced a body"
 said "is empty"
-grep -qF "README.md#getting-a-binary" "$SCRIPT_OUTPUT" && fail "it printed the line for an empty block"
+grep -qF "docs/install.md#getting-a-binary" "$SCRIPT_OUTPUT" && fail "it printed the line for an empty block"
 
 done_testing

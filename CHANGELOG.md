@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-510 The README says what Mole is for, with pictures; installing, building and the rest moved to docs/
 2026-12-19 #MOLE-509 Making a new folder is now in the Operations menu and the command palette, not only on F7
 2026-12-19 #MOLE-508 Starting Mole while it is already open brings the open window to the front instead of starting a second copy
 2026-12-19 #MOLE-507 Operations → Extract… unpacks an archive into a folder beside it, or into the folder open in the other pane

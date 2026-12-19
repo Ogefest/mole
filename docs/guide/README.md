@@ -54,7 +54,7 @@ other is the **list of models** for reading text in images and describing them. 
 fetched only when the scan dialog that offers them is open, and a model is downloaded
 only when you press its *Download* button. See [The models](searching.md#the-models).
 
-[README.md](../../README.md#checking-for-new-versions) has the exact URL and the
+[What Mole asks the network for](../network.md#checking-for-new-versions) has the exact URL and the
 exact headers, which is what to read if the question is what leaves the machine.
 
 ## The shortest possible tour

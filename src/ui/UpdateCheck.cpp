@@ -56,7 +56,7 @@ QUrl UpdateCheck::defaultManifestUrl()
     // found, and a version can only be found by asking a server that says one
     // exists. Without this the only way to see any of it is to edit the URL below,
     // which is a change nobody should have to make and remember to undo. Read the
-    // way every other MOLE_* parameter is -- see README.md -- and never a
+    // way every other MOLE_* parameter is -- see docs/development.md -- and never a
     // constant.
     const QByteArray elsewhere = qgetenv("MOLE_UPDATE_MANIFEST");
     if (!elsewhere.isEmpty())
@@ -122,7 +122,7 @@ bool UpdateCheck::start()
         return false;
 
     // The switch, which MOLE-325 puts in the Help menu. Default on, which is the
-    // author's decision of 2026-09-01 and the reason README.md has to say that this
+    // author's decision of 2026-09-01 and the reason docs/network.md has to say that this
     // request happens at all.
     if (!m_preferences->value(enabledKey(), true).toBool()) {
         qCDebug(updateLog) << "not looking: the check is switched off";

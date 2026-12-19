@@ -619,25 +619,26 @@ void TestUpdateCheck::nothingIdentifyingLeavesTheMachine()
 
 void TestUpdateCheck::readmeStatesWhatLeavesTheMachine()
 {
-    // **A README that is wrong about this is worse than one that says nothing.** It
+    // **A page that is wrong about this is worse than one that says nothing.** It
     // is where somebody decides whether they are comfortable with an application
     // that makes a request on their behalf, so the URL and the headers it promises
-    // are held against the ones this file actually sends. See MOLE-326.
-    QFile readme(QStringLiteral(MOLE_SOURCE_ROOT "/README.md"));
+    // are held against the ones this file actually sends. See MOLE-326. The page
+    // was README.md until MOLE-510 moved it to docs/network.md.
+    QFile readme(QStringLiteral(MOLE_SOURCE_ROOT "/docs/network.md"));
     QVERIFY2(readme.open(QIODevice::ReadOnly), qPrintable(readme.fileName()));
     const QString said = QString::fromUtf8(readme.readAll()).simplified();
 
     const QString url = UpdateCheck::defaultManifestUrl().toString();
-    QVERIFY2(said.contains(url), qPrintable(QStringLiteral("README.md does not state %1").arg(url)));
+    QVERIFY2(said.contains(url), qPrintable(QStringLiteral("docs/network.md does not state %1").arg(url)));
 
     // The two headers Mole sets rather than leaving to Qt, both of them because of
     // what a default request would otherwise have said about the machine.
     QVERIFY2(said.contains(QLatin1String("User-Agent: Mole")),
-        "README.md does not say what user agent the request carries");
+        "docs/network.md does not say what user agent the request carries");
     QVERIFY2(said.contains(QLatin1String("Accept-Language: en")),
-        "README.md does not say that the request does not carry the machine's locale");
+        "docs/network.md does not say that the request does not carry the machine's locale");
     QVERIFY2(said.contains(QLatin1String("If-None-Match")),
-        "README.md does not say that the request is a conditional one");
+        "docs/network.md does not say that the request is a conditional one");
 }
 
 void TestUpdateCheck::theManifestCanBePointedSomewhereElseFromTheEnvironment()

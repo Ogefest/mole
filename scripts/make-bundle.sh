@@ -129,7 +129,7 @@ is_excluded() {
         # not, which is the arrangement the author asked for: a machine with the
         # codecs decodes video, a machine without gets the file-information view for
         # one and is told so by `mole --plugins`. MOLE-316 is what makes the second
-        # case survivable rather than an abort, and README.md says what to install.
+        # case survivable rather than an abort, and docs/install.md says what to install.
         libavcodec.so* | libavformat.so* | libavutil.so* | libavfilter.so* \
             | libavdevice.so* | libswscale.so* | libswresample.so* | libpostproc.so*)
             return 0 ;;

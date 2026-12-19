@@ -2342,7 +2342,7 @@ void AppController::registerShellActions()
     //
     // **A notice nobody can switch off is not a notice anybody should ship**, which
     // is why this is in the same ticket as the notice. Default on, which is the
-    // author's decision of 2026-09-01 and the reason README.md has to say the
+    // author's decision of 2026-09-01 and the reason docs/network.md has to say the
     // request happens at all.
     //
     // Unticking stops the check and does nothing else: it does not clear which

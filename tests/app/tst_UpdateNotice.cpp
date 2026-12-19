@@ -323,7 +323,7 @@ void TestUpdateNotice::theHelpEntryIsATickBoxOverTheStoredPreference()
     QVERIFY2(!entry.isEmpty(), "the Help menu has no entry for the update check");
     QCOMPARE(entry.value(QStringLiteral("section")).toString(), QStringLiteral("Help"));
     QVERIFY(entry.value(QStringLiteral("checkable")).toBool());
-    // Default on, which is the author's decision and the reason README has to say
+    // Default on, which is the author's decision and the reason docs/network.md has to say
     // that the request happens at all.
     QVERIFY(entry.value(QStringLiteral("checked")).toBool());
 
@@ -389,7 +389,7 @@ void TestUpdateNotice::theDocumentationNamesTheSwitchTheWayTheMenuDoes()
     const QString title = helpSwitch().value(QStringLiteral("title")).toString();
     QVERIFY(!title.isEmpty());
 
-    for (const QString& page : { QStringLiteral(MOLE_SOURCE_ROOT "/README.md"),
+    for (const QString& page : { QStringLiteral(MOLE_SOURCE_ROOT "/docs/network.md"),
              QStringLiteral(MOLE_SOURCE_ROOT "/docs/guide/README.md") }) {
         QFile file(page);
         QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(page));

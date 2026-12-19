@@ -613,7 +613,9 @@ void TestQmlConventions::theMenuHeadingsAreTheOnesTheDocumentsAndTheTooltipsName
 
     // Every document that names the set has to name all of it. Read as one line
     // each, because both write it as a table cell.
-    for (const QString& document : { QStringLiteral("README.md"), QStringLiteral("ARCHITECTURE.md") }) {
+    // docs/development.md holds the extension table README.md used to, since
+    // MOLE-510.
+    for (const QString& document : { QStringLiteral("docs/development.md"), QStringLiteral("ARCHITECTURE.md") }) {
         const QString text = readDocument(document);
         QVERIFY2(!text.isEmpty(), qPrintable(document));
         static const QRegularExpression names(QStringLiteral(R"(entry under ([^|\n]+))"));

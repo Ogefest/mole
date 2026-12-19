@@ -7,7 +7,7 @@
 # disagree with the changelog, and everything anybody has wanted in a release body
 # since has turned out to be a fact that lives somewhere already. Sizes are on the
 # page: GitHub prints one beside every attached file, so restating a hand-measured
-# number would be a second copy of it. Capabilities are in README.md's table.
+# number would be a second copy of it. Capabilities are in docs/install.md's table.
 #
 # **One line is the exception, and it is generated rather than written.** A release
 # page shows four filenames and nothing that helps anybody choose between them, and
@@ -52,5 +52,5 @@ block=$(bash "$HERE/changelog-block.sh" "$VERSION" "$CHANGELOG") || exit 1
 
 printf '%s\n' "$block"
 printf '\n'
-printf 'What each of these files is, and what it can and cannot do: [the table in README.md](https://github.com/%s/blob/%s/README.md#getting-a-binary)\n' \
+printf 'What each of these files is, and what it can and cannot do: [the table in docs/install.md](https://github.com/%s/blob/%s/docs/install.md#getting-a-binary)\n' \
     "$REPOSITORY" "$TAG"
