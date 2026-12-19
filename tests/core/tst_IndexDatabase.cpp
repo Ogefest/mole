@@ -79,6 +79,7 @@ private slots:
     void forgettingAVolumeTakesWhatWasReadFromItsImages();
     void aVolumeRecordsWhetherItsImagesWereRead();
     void withoutFullTextTheIndexOpensAndSaysTextSearchIsUnavailable();
+    void filesUnderAFolderComeOneAtATimeAndOnlyThoseThatMayBeImages();
 
 private:
     /// Rows of `table` in the file, asked on a connection of the test's own.
@@ -1936,6 +1937,46 @@ void TestIndexDatabase::operationsFailCleanlyWhenClosed()
     QVERIFY(!m_db->insertBatch(1, 1, { makeFile(QStringLiteral("/x/a")) }).ok());
     QVERIFY(!m_db->commitScan(1, 1, QDateTime::currentDateTime(), ScanOptions {}).ok());
     QVERIFY(!m_db->abandonScan(1, 1).ok());
+}
+
+/// What a scan asked to read images looks at in a folder it carried across.
+///
+/// It used to be every file under the folder, collected into one list -- a few
+/// million rows from an unchanged top-level folder, most thrown away as not
+/// images. The rows come one at a time now, and only those whose extension
+/// could be an image, or which have none, leave SQLite. See MOLE-538.
+void TestIndexDatabase::filesUnderAFolderComeOneAtATimeAndOnlyThoseThatMayBeImages()
+{
+    const Result<qint64> volume
+        = m_db->upsertVolume(VfsUri::fromString(QStringLiteral("file:///")), QStringLiteral("vol"));
+    QVERIFY(volume.ok());
+    const Result<qint64> scan = m_db->beginScan(volume.value());
+    QVERIFY(scan.ok());
+    QVERIFY(
+        m_db->insertBatch(volume.value(), scan.value(),
+                { makeFile(QStringLiteral("/photos"), 0, true),
+                    makeFile(QStringLiteral("/photos/beach.JPG"), 10),
+                    makeFile(QStringLiteral("/photos/notes.txt"), 10),
+                    makeFile(QStringLiteral("/photos/raw"), 10),
+                    makeFile(QStringLiteral("/photos/deeper/map.png"), 10),
+                    makeFile(QStringLiteral("/photos/deeper/film.mp4"), 10),
+                    makeFile(QStringLiteral("/elsewhere/other.png"), 10) })
+            .ok());
+
+    QStringList seen;
+    int calls = 0;
+    const Result<void> walked
+        = m_db->forEachFileUnder(volume.value(), scan.value(), QStringLiteral("/photos"),
+            { QStringLiteral("jpg"), QStringLiteral("png") }, [&](const IndexedFile& row) {
+                ++calls;
+                seen.append(row.path);
+            });
+    QVERIFY2(walked.ok(), qPrintable(walked.error().message));
+    seen.sort();
+    QCOMPARE(seen,
+        (QStringList { QStringLiteral("/photos/beach.JPG"), QStringLiteral("/photos/deeper/map.png"),
+            QStringLiteral("/photos/raw") }));
+    QCOMPARE(calls, 3);
 }
 
 MOLE_TEST_MAIN(TestIndexDatabase)

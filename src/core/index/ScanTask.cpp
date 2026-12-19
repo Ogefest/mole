@@ -3,9 +3,35 @@
 #include "core/index/DerivedPipeline.h"
 #include "core/vfs/DirectoryWalker.h"
 
+#include <QMimeDatabase>
 #include <QScopeGuard>
 
 namespace mole {
+namespace {
+
+    /// Every suffix a file named as an image can have, by the same reckoning
+    /// the image reader's mayBeImage() makes from a name: any type under
+    /// image/. Wider than IndexDatabase::imageSuffixes(), which counts the
+    /// common ones for a volume's summary -- narrowing a carried folder by that
+    /// would stop offering an .svg, an .ico or a camera's raw file the reader
+    /// would have taken. See MOLE-538.
+    const QStringList& imageSuffixes()
+    {
+        static const QStringList suffixes = [] {
+            QStringList all;
+            for (const QMimeType& type : QMimeDatabase().allMimeTypes()) {
+                if (!type.name().startsWith(QLatin1String("image/")))
+                    continue;
+                for (const QString& suffix : type.suffixes())
+                    all.append(suffix.toLower());
+            }
+            all.removeDuplicates();
+            return all;
+        }();
+        return suffixes;
+    }
+
+} // namespace
 
 ScanTask::ScanTask(
     FileSystemPtr fileSystem, VfsUri root, QString label, IndexDatabase* index, QObject* parent)
@@ -199,15 +225,17 @@ void ScanTask::run()
                 // by the model in use now: the scan that built them may not have
                 // been asked to. So what came across is looked at -- without a
                 // walk -- and the images with no current result are queued.
+                //
+                // One row at a time, and only rows whose name could be an image:
+                // a folder of a few million unchanged files used to come back
+                // whole, as one list, to be mostly thrown away. See MOLE-538.
                 if (images) {
-                    const Result<QList<IndexedFile>> under
-                        = m_index->filesUnder(volumeId, generation, entry.uri.path());
+                    const Result<void> under = m_index->forEachFileUnder(
+                        volumeId, generation, entry.uri.path(), imageSuffixes(), offerRow);
                     if (!under.ok()) {
                         writeError = under.error();
                         return DirectoryWalker::Action::Stop;
                     }
-                    for (const IndexedFile& one : under.value())
-                        offerRow(one);
                 }
                 return DirectoryWalker::Action::SkipSubtree;
             }

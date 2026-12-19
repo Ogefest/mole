@@ -405,7 +405,17 @@ public:
     /// those files without walking them: one asked to read images has to find
     /// the ones no current result describes, and an unchanged folder is no proof
     /// that its images were ever read. See MOLE-478.
-    [[nodiscard]] Result<QList<IndexedFile>> filesUnder(qint64 volumeId, qint64 generation, const QString& path) const;
+    ///
+    /// **One row at a time**, handed to `visit` as it is read, on a forward-only
+    /// query. It used to collect every row into a list -- and the driver kept its
+    /// own copy of each as well -- so a nightly re-index of a disk whose
+    /// top-level folder held a few million unchanged files materialised all of
+    /// them at once, and threw most away as not images. `suffixes` narrows it in
+    /// SQL: only rows whose extension, folded, is one of them -- or which have no
+    /// extension, since that is decided by content -- leave SQLite. Empty means
+    /// every file. See MOLE-538.
+    [[nodiscard]] Result<void> forEachFileUnder(qint64 volumeId, qint64 generation, const QString& path,
+        const QStringList& suffixes, const std::function<void(const IndexedFile&)>& visit) const;
 
     /// Throws away what a scan wrote without committing it. A cancelled or
     /// failed scan leaves the volume exactly as it was, `last_scan` included --

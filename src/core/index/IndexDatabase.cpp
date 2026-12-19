@@ -930,14 +930,15 @@ Result<void> IndexDatabase::commitScan(qint64 volumeId, qint64 generation, const
     return {};
 }
 
-Result<QList<IndexedFile>> IndexDatabase::filesUnder(qint64 volumeId, qint64 generation, const QString& path) const
+Result<void> IndexDatabase::forEachFileUnder(qint64 volumeId, qint64 generation, const QString& path,
+    const QStringList& suffixes, const std::function<void(const IndexedFile&)>& visit) const
 {
-    checkNotOnTheDrawingThread("filesUnder()");
+    checkNotOnTheDrawingThread("forEachFileUnder()");
     if (!m_open)
-        return VfsError::make(VfsError::IoError, QStringLiteral("Index is not open"));
+        return Result<void>::failure(VfsError::IoError, QStringLiteral("Index is not open"));
     QSqlDatabase db = connectionForCurrentThread();
     if (!db.isOpen())
-        return noConnection().error();
+        return noConnection();
 
     // A range rather than LIKE, so it is answered from idx_files_volume_path:
     // every path under `path` sorts between "path/" and "path0", '0' being the
@@ -947,19 +948,34 @@ Result<QList<IndexedFile>> IndexDatabase::filesUnder(qint64 volumeId, qint64 gen
         folder.chop(1);
     const QString from = folder == QLatin1String("/") ? folder : folder + QLatin1Char('/');
     const QString to = folder == QLatin1String("/") ? QStringLiteral("0") : folder + QLatin1Char('0');
+
+    QString sql
+        = QStringLiteral("SELECT name, path, parent_path, extension, size, mtime, uri FROM files "
+                         "WHERE volume_id = ? AND generation = ? AND is_dir = 0 AND path >= ? AND path < ?");
+    if (!suffixes.isEmpty()) {
+        QStringList marks;
+        marks.reserve(suffixes.size());
+        for (qsizetype i = 0; i < suffixes.size(); ++i)
+            marks.append(QStringLiteral("?"));
+        sql += QStringLiteral(" AND (coalesce(extension, '') = '' OR lower(extension) IN (%1))")
+                   .arg(marks.join(QLatin1Char(',')));
+    }
+
     QSqlQuery query(db);
-    query.prepare(QStringLiteral("SELECT name, path, parent_path, extension, size, mtime, uri FROM files "
-                                 "WHERE volume_id = ? AND generation = ? AND is_dir = 0 AND path >= ? AND path < ?"));
+    // Forward-only, or the driver keeps a copy of every row it has handed over.
+    query.setForwardOnly(true);
+    query.prepare(sql);
     query.addBindValue(volumeId);
     query.addBindValue(generation);
     query.addBindValue(from);
     query.addBindValue(to);
+    for (const QString& suffix : suffixes)
+        query.addBindValue(suffix.toLower());
     if (!query.exec())
-        return sqlError(query, QStringLiteral("Reading the files a scan carried across")).error();
+        return sqlError(query, QStringLiteral("Reading the files a scan carried across"));
 
-    QList<IndexedFile> out;
+    IndexedFile row;
     while (query.next()) {
-        IndexedFile row;
         row.name = query.value(0).toString();
         row.path = query.value(1).toString();
         row.parentPath = query.value(2).toString();
@@ -967,9 +983,11 @@ Result<QList<IndexedFile>> IndexDatabase::filesUnder(qint64 volumeId, qint64 gen
         row.size = query.value(4).toLongLong();
         row.modifiedEpoch = query.value(5).toLongLong();
         row.uri = query.value(6).toString();
-        out.append(row);
+        visit(row);
     }
-    return out;
+    if (query.lastError().isValid())
+        return sqlError(query, QStringLiteral("Reading the files a scan carried across"));
+    return {};
 }
 
 Result<void> IndexDatabase::abandonScan(qint64 volumeId, qint64 generation)
