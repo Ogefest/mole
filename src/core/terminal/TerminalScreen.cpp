@@ -618,6 +618,16 @@ void TerminalScreen::feed(const QByteArray& data)
                 }
                 m_state = byEscape ? State::Escape : State::Ground;
                 m_pending.clear();
+            } else if (m_pending.size() >= kLongestSequence) {
+                // Bounded, as the parameters of a control sequence are. Nothing
+                // used to be: `cat` of a file with a stray ESC ] in it -- a
+                // binary, a log cut off inside a title -- swallowed the rest of
+                // the output into memory and drew nothing. Past this it is not a
+                // title anybody set; the parser goes back to printing, and says
+                // it met something it did not understand. See MOLE-539.
+                m_sawUnsupported = true;
+                m_pending.clear();
+                m_state = State::Ground;
             } else {
                 m_pending.append(static_cast<char>(c.unicode()));
             }

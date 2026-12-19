@@ -8,6 +8,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
+
 #ifdef Q_OS_UNIX
 #include <sys/wait.h>
 #endif
@@ -50,6 +52,7 @@ private slots:
     void twoScreensDoNotShareAHalfDecodedCharacter();
     void aCharacterSetDesignatorPrintsNothing();
     void anOscEndedByStringTerminatorPrintsNothing();
+    void anOscThatNeverEndsDoesNotSwallowTheRest();
 
 private:
     std::unique_ptr<TerminalScreen> m_screen;
@@ -443,6 +446,34 @@ void TestTerminal::anOscEndedByStringTerminatorPrintsNothing()
     screen.feed("\x1b]0;Another\aok");
     QCOMPARE(screen.title(), QStringLiteral("Another"));
     QCOMPARE(screen.rowText(0), QStringLiteral("ok"));
+}
+
+/// `cat` of a file with a stray ESC ] in it -- a binary, a log cut off inside a
+/// title sequence. Everything after it was appended to the sequence until a
+/// BEL or an ESC came, with nothing bounding it and nothing drawn: the rest of
+/// the output went into memory and the screen stayed blank. See MOLE-539.
+void TestTerminal::anOscThatNeverEndsDoesNotSwallowTheRest()
+{
+    TerminalScreen screen(TerminalScreen::Emulator::BuiltIn);
+    screen.resize(20, 3);
+
+    screen.feed("\x1b]");
+    const QByteArray letters(64 * 1024, 'x');
+    qsizetype largest = 0;
+    for (int i = 0; i < 16; ++i) {
+        screen.feed(letters);
+        largest = std::max(largest, screen.pendingBytes());
+    }
+    screen.feed("\r\nthe line");
+
+    QVERIFY2(largest <= TerminalScreen::kLongestSequence,
+        qPrintable(QStringLiteral("held %1 bytes of one sequence").arg(largest)));
+    QCOMPARE(screen.rowText(2), QStringLiteral("the line"));
+    QVERIFY(screen.sawUnsupported());
+
+    // And a title still sets.
+    screen.feed("\x1b]2;Still a title\a");
+    QCOMPARE(screen.title(), QStringLiteral("Still a title"));
 }
 
 MOLE_TEST_MAIN(TestTerminal)

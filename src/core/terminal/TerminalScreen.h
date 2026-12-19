@@ -82,6 +82,12 @@ public:
     /// True once something arrived that this build cannot draw. Always false
     /// with libvterm, which handles everything a terminal can be sent.
     bool sawUnsupported() const { return m_sawUnsupported; }
+    /// How much of a sequence the built-in parser is holding while it waits for
+    /// the end of it. For a test, which holds it under kLongestSequence.
+    qsizetype pendingBytes() const { return m_pending.size(); }
+    /// The most of one operating-system command -- a title, a hyperlink -- the
+    /// built-in parser keeps before deciding it is not one. See MOLE-539.
+    static constexpr qsizetype kLongestSequence = 4096;
     /// Whether this build has a full terminal emulator behind it.
     static bool isComplete();
 
