@@ -59,6 +59,8 @@ private slots:
 
     void aDirectoryLoopIsAFinitePlanThatNamesTheLink();
     void aLinkIsPlannedAsALinkAndNotWalkedIntoAtAll();
+    void aLinkAtTheDestinationIsNotWalkedThrough();
+    void aLinkAtTheDestinationIsNotWrittenThrough();
 
     void aDryRunWritesNothing();
     void aDryRunAgainstADriveThatRefusesEveryWriteStillReportsNoFailures();
@@ -891,6 +893,61 @@ void TestSync::deletionsComeLast()
     // A mirror that deleted first could remove a file it was about to be
     // handed back, and on a cancelled run that loss would be permanent.
     QCOMPARE(steps.last().action, SyncPlan::Action::Delete);
+}
+
+/// A link at the destination, where the source has a real folder.
+///
+/// The walk asked only whether the destination entry was a directory, and on
+/// the local disk a link to one answers yes. So it descended through the link
+/// and planned copies, overwrites and -- in a mirror -- deletions for whatever
+/// the link pointed at, every step shown under the destination's own path. See
+/// MOLE-514.
+void TestSync::aLinkAtTheDestinationIsNotWalkedThrough()
+{
+    QVERIFY(m_tree->writeFile(QStringLiteral("src/d/a.txt"), QByteArray("from the source")));
+    QVERIFY(m_tree->writeFile(QStringLiteral("outside/keep.txt"), QByteArray("not the mirror's")));
+    QVERIFY(
+        QFile::link(m_tree->absolute(QStringLiteral("outside")), m_tree->absolute(QStringLiteral("dest/d"))));
+
+    SyncOptions options;
+    options.mode = SyncOptions::Mode::Mirror;
+    SyncTask* task = run(options);
+    QVERIFY(task);
+
+    QVERIFY2(exists(QStringLiteral("outside/keep.txt")), "the mirror deleted outside its destination");
+    QVERIFY2(!exists(QStringLiteral("outside/a.txt")), "the mirror wrote outside its destination");
+    QVERIFY2(
+        QFileInfo(m_tree->absolute(QStringLiteral("dest/d"))).isSymLink(), "the link itself was replaced");
+
+    const SyncPlan plan = task->plan();
+    QStringList paths;
+    for (const SyncPlan::Step& step : plan.steps())
+        paths.append(step.relativePath);
+    QCOMPARE(paths, QStringList { QStringLiteral("d") });
+    QCOMPARE(plan.steps().first().action, SyncPlan::Action::Skip);
+    QVERIFY2(plan.steps().first().reason.contains(QStringLiteral("symbolic link")),
+        qPrintable(plan.steps().first().reason));
+}
+
+/// The same for a file: a link at the destination is not a file to compare and
+/// overwrite, because writing it writes whatever it points at. See MOLE-514.
+void TestSync::aLinkAtTheDestinationIsNotWrittenThrough()
+{
+    QVERIFY(m_tree->writeFile(QStringLiteral("src/f.txt"), QByteArray("from the source")));
+    QVERIFY(m_tree->writeFile(QStringLiteral("outside/target.txt"), QByteArray("not the sync's")));
+    QVERIFY(QFile::link(m_tree->absolute(QStringLiteral("outside/target.txt")),
+        m_tree->absolute(QStringLiteral("dest/f.txt"))));
+
+    SyncOptions options;
+    options.mode = SyncOptions::Mode::Mirror;
+    SyncTask* task = run(options);
+    QVERIFY(task);
+
+    QCOMPARE(contentsOf(QStringLiteral("outside/target.txt")), QByteArray("not the sync's"));
+    QVERIFY2(QFileInfo(m_tree->absolute(QStringLiteral("dest/f.txt"))).isSymLink(),
+        "the link itself was replaced");
+    QCOMPARE(task->plan().steps().size(), qsizetype(1));
+    QCOMPARE(task->plan().steps().first().action, SyncPlan::Action::Skip);
 }
 
 MOLE_TEST_MAIN(TestSync)

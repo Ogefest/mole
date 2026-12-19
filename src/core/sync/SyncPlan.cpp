@@ -180,6 +180,20 @@ namespace {
                 if (!options.recursive)
                     continue;
                 const auto standing = there.constFind(entry.name);
+                // A link standing where the source has a folder. On the local
+                // disk a link to a folder answers isDir, so the walk used to
+                // descend through it and plan copies, overwrites and -- in a
+                // mirror -- deletions for whatever it points at, each one shown
+                // under the destination's own path. It is not walked, and a
+                // mirror leaves the link, because the source has the name. See
+                // MOLE-514.
+                if (standing != there.constEnd() && standing->isSymlink) {
+                    steps.append(SyncPlan::Step { SyncPlan::Action::Skip, entry.uri, target.child(entry.name),
+                        path, 0,
+                        QStringLiteral("a folder in the source and a symbolic link at the destination") });
+                    continue;
+                }
+
                 // The two sides disagree about what this name is. Walking into it
                 // planned a Copy for every child against a destination "directory"
                 // that is a file -- listing one answers NotADirectory, which reads
@@ -209,6 +223,17 @@ namespace {
             }
 
             const FileEntry& existing = there.value(entry.name);
+
+            // A link standing where the source has a file: overwriting it
+            // writes whatever it points at, wherever that is. Asked before the
+            // folder question, because a link to a folder answers that one too.
+            // See MOLE-514.
+            if (existing.isSymlink) {
+                steps.append(
+                    SyncPlan::Step { SyncPlan::Action::Skip, entry.uri, destination, path, entry.size,
+                        QStringLiteral("a file in the source and a symbolic link at the destination") });
+                continue;
+            }
 
             // The other direction of the same disagreement, and the one that used
             // to destroy something. A folder measures 0, so the comparison said

@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-514 A sync no longer walks through a symbolic link at the destination, so a mirror cannot delete outside it
 2026-12-19 #MOLE-513 An error page from a web server is no longer written into the file being downloaded
 2026-12-19 #MOLE-512 Moving or copying something into the folder it is already in leaves it alone instead of deleting it
 2026-12-19 #MOLE-511 The PDF in the README and the guide is a report with a chart rather than a title and one sentence
