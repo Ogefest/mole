@@ -45,6 +45,7 @@ private slots:
     void whatCameIntoViewLastIsServedFirst();
     void abandoningARequestBeforeItStartsCostsNothing();
     void aRequestArrivingAfterTheTaskPoolHasGoneIsAnsweredWithNothing();
+    void aDecodeFinishingAfterThePumpHasGoneStillHasItsCache();
 
 private:
     /// The answer for `id`, waited on rather than timed.
@@ -61,7 +62,7 @@ private:
     std::unique_ptr<ThumbnailPump> m_pump;
     /// Built only by the tests that are about caching, so every other test here
     /// counts real decodes.
-    std::unique_ptr<ThumbnailCache> m_cache;
+    std::shared_ptr<ThumbnailCache> m_cache;
 };
 
 void TestThumbnailSource::init()
@@ -297,8 +298,8 @@ void TestThumbnailSource::anAnswerArrivesExactlyOnceEvenForACancelledRequest()
 /// exactly what the first one did. Counted rather than timed. See MOLE-141.
 void TestThumbnailSource::aPictureAskedForTwiceIsDecodedOnce()
 {
-    m_cache = std::make_unique<ThumbnailCache>(QDir(m_dir->path()).filePath(QStringLiteral("thumbs")));
-    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache.get());
+    m_cache = std::make_shared<ThumbnailCache>(QDir(m_dir->path()).filePath(QStringLiteral("thumbs")));
+    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache);
 
     auto log = std::make_shared<FakeThumbnailer::Log>();
     QVERIFY(m_registry->addThumbnailer(
@@ -338,8 +339,8 @@ void TestThumbnailSource::aSecondRunReadsFromDiskAndDecodesNothing()
     key.size = 40;
     key.mtime = 7;
 
-    m_cache = std::make_unique<ThumbnailCache>(directory);
-    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache.get());
+    m_cache = std::make_shared<ThumbnailCache>(directory);
+    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache);
     QObject first;
     QVERIFY(!awaitThumbnail(&first, key.toId()).isNull());
     QCOMPARE(log->made.load(), 1);
@@ -347,8 +348,8 @@ void TestThumbnailSource::aSecondRunReadsFromDiskAndDecodesNothing()
     // A fresh cache and a fresh pump over the same directory, which is what
     // opening the folder again tomorrow looks like.
     m_pump.reset();
-    m_cache = std::make_unique<ThumbnailCache>(directory);
-    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache.get());
+    m_cache = std::make_shared<ThumbnailCache>(directory);
+    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache);
 
     QObject again;
     QVERIFY(!awaitThumbnail(&again, key.toId()).isNull());
@@ -390,8 +391,8 @@ void TestThumbnailSource::aTileEvictedFromMemoryComesBackFromDiskWithoutDecoding
     // A memory tier that holds one tile and no more, so asking for the second
     // evicts the first -- the same thing a real cap does over a real folder, at a
     // size a test can be sure of. The disk tier keeps its default room.
-    m_cache = std::make_unique<ThumbnailCache>(directory, 1, ThumbnailCache::kDefaultDiskCap);
-    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache.get());
+    m_cache = std::make_shared<ThumbnailCache>(directory, 1, ThumbnailCache::kDefaultDiskCap);
+    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache);
 
     QObject one;
     QVERIFY(!awaitThumbnail(&one, first.toId()).isNull());
@@ -629,6 +630,46 @@ void TestThumbnailSource::aRequestArrivingAfterTheTaskPoolHasGoneIsAnsweredWithN
     QVERIFY2(answer.isNull(), "there is nothing left to decode with, so the answer is nothing");
     QCOMPARE(m_pump->outstanding(), 0);
     QCOMPARE(m_pump->queued(), 0);
+}
+
+/// The other direction of MOLE-465: the pump and its cache gone while a decode
+/// is still running.
+///
+/// The provider owned the cache and lent the pump and every task a bare
+/// pointer. The provider goes with the QML engine, which in main.cpp is
+/// destroyed before the controller and its TaskManager -- and nothing cancels
+/// the decodes until later, so one that finished in between stored into a
+/// freed cache. Quitting from a tile view of large photographs was the whole
+/// reproduction. The cache is shared now, and lasts as long as the last decode
+/// that uses it. See MOLE-533.
+void TestThumbnailSource::aDecodeFinishingAfterThePumpHasGoneStillHasItsCache()
+{
+    auto log = std::make_shared<FakeThumbnailer::Log>();
+    auto gate = std::make_shared<QSemaphore>();
+    GateRelease release(gate);
+    auto held = std::make_unique<FakeThumbnailer>(QStringLiteral("test.held"), QColor(Qt::green), 0, log);
+    held->holdUntilReleased(gate);
+    QVERIFY(m_registry->addThumbnailer(std::move(held)));
+
+    m_cache = std::make_shared<ThumbnailCache>(QDir(m_dir->path()).filePath(QStringLiteral("thumbs")));
+    m_pump = std::make_unique<ThumbnailPump>(m_services, m_cache);
+    const std::weak_ptr<ThumbnailCache> watch = m_cache;
+
+    ThumbnailKey key;
+    key.uri = VfsUri::fromString(QStringLiteral("mem:///photos/a.jpg"));
+    key.size = 44;
+    QObject response;
+    m_pump->startFor(&response, key.toId());
+    QVERIFY(waitFor([&] { return log->made.load() == 1; }));
+
+    // What ~ThumbnailImageProvider does, in its order: the pump, then the cache.
+    m_pump.reset();
+    m_cache.reset();
+    QVERIFY2(!watch.expired(), "the cache went while a decode was still going to store into it");
+
+    gate->release();
+    QVERIFY(waitFor([this] { return m_tasks->activeCount() == 0; }, 10000));
+    QVERIFY2(waitFor([&watch] { return watch.expired(); }), "the cache outlived the last decode using it");
 }
 
 MOLE_TEST_MAIN(TestThumbnailSource)

@@ -10,6 +10,8 @@
 #include <QPointer>
 #include <QStringList>
 
+#include <memory>
+
 namespace mole {
 
 class ThumbnailCache;
@@ -64,9 +66,13 @@ class ThumbnailTask final : public Task
     Q_OBJECT
 
 public:
-    /// `cache` is borrowed and may be null, which is a run with no cache at all.
-    ThumbnailTask(
-        PluginServices services, ThumbnailKey key, ThumbnailCache* cache, QObject* parent = nullptr);
+    /// `cache` is shared and may be null, which is a run with no cache at all.
+    ///
+    /// Shared rather than borrowed: a submitted task belongs to the TaskManager,
+    /// which outlives the QML engine that owns the provider and its cache, and a
+    /// decode that finished in between stored into a freed cache. See MOLE-533.
+    ThumbnailTask(PluginServices services, ThumbnailKey key, std::shared_ptr<ThumbnailCache> cache,
+        QObject* parent = nullptr);
 
     /// Valid only once the task has finished. Null means "no thumbnail", which
     /// every caller has to treat as an answer rather than as a failure.
@@ -85,9 +91,12 @@ protected:
     void run() override;
 
 private:
+    /// run() without the bookkeeping either side of it.
+    void decode();
+
     PluginServices m_services;
     ThumbnailKey m_key;
-    ThumbnailCache* m_cache = nullptr;
+    std::shared_ptr<ThumbnailCache> m_cache;
     QImage m_image;
     QString m_answeredBy;
     QThread* m_ranOn = nullptr;
@@ -107,9 +116,11 @@ class ThumbnailPump : public QObject
     Q_OBJECT
 
 public:
-    /// `cache` is borrowed and outlives the pump; null means every request is a
-    /// fresh decode, which is what a test that counts decodes usually wants.
-    explicit ThumbnailPump(PluginServices services, ThumbnailCache* cache, QObject* parent = nullptr);
+    /// `cache` is shared with every decode the pump starts, so it lasts as long
+    /// as the last of them (MOLE-533); null means every request is a fresh
+    /// decode, which is what a test that counts decodes usually wants.
+    explicit ThumbnailPump(
+        PluginServices services, std::shared_ptr<ThumbnailCache> cache, QObject* parent = nullptr);
 
     /// How many decodes are running right now. Two panes asking for the same
     /// picture are one, which is the point of counting keys rather than requests.
@@ -171,7 +182,7 @@ private:
     /// `m_services.tasks` instead called submit() on a freed TaskManager. See
     /// MOLE-465.
     QPointer<TaskManager> m_tasks;
-    ThumbnailCache* m_cache = nullptr;
+    std::shared_ptr<ThumbnailCache> m_cache;
     int m_concurrency = defaultConcurrency();
     /// Key to the decode making its picture, and who is waiting. A key in here is
     /// running; a key in m_queue is not started yet.

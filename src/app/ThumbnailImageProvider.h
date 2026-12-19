@@ -36,7 +36,11 @@ private:
     /// Both live on the thread that built the provider, which is the UI thread.
     /// Owned here rather than by the engine because the engine deletes the
     /// provider, and one cache serves every pane in the window.
-    std::unique_ptr<ThumbnailCache> m_cache;
+    /// Shared with the pump and every decode it starts. The provider goes with
+    /// the QML engine, before the TaskManager that owns the decodes, so a cache
+    /// owned here alone was freed under a decode about to store into it. See
+    /// MOLE-533.
+    std::shared_ptr<ThumbnailCache> m_cache;
     ThumbnailPump* m_pump = nullptr;
 };
 

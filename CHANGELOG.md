@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-19 #MOLE-533 Quitting while thumbnails are still being made no longer writes into a freed cache
 2026-12-19 #MOLE-532 Quitting while a task will not stop ends the process instead of destroying what that task is still writing into
 2026-12-19 #MOLE-531 Clearing finished tasks just as one ends no longer leaves it counted as running
 2026-12-19 #MOLE-530 A bulk rename that is cancelled or part-fails puts a file it had moved out of the way back under its own name

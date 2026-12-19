@@ -53,11 +53,11 @@ ThumbnailKey ThumbnailKey::parse(const QString& id)
 // ------------------------------------------------------------------------ task
 
 ThumbnailTask::ThumbnailTask(
-    PluginServices services, ThumbnailKey key, ThumbnailCache* cache, QObject* parent)
+    PluginServices services, ThumbnailKey key, std::shared_ptr<ThumbnailCache> cache, QObject* parent)
     : Task(QStringLiteral("Thumbnail of %1").arg(key.uri.fileName()), parent)
     , m_services(services)
     , m_key(std::move(key))
-    , m_cache(cache)
+    , m_cache(std::move(cache))
 {
     // One of a crowd: a folder of three hundred photographs is three hundred of
     // these, and none of them is a job anybody remembers starting. Not background
@@ -70,6 +70,16 @@ ThumbnailTask::ThumbnailTask(
 void ThumbnailTask::run()
 {
     m_ranOn = QThread::currentThread();
+    decode();
+    // Let go of the cache the moment the work is done. A finished task is kept
+    // for a while after it ends, and holding the cache through it kept a cache
+    // whose pump and provider were gone alive for no decode at all. See
+    // MOLE-533.
+    m_cache.reset();
+}
+
+void ThumbnailTask::decode()
+{
     if (!m_key.isValid())
         return;
 
@@ -119,11 +129,11 @@ void ThumbnailTask::run()
 
 // ------------------------------------------------------------------------ pump
 
-ThumbnailPump::ThumbnailPump(PluginServices services, ThumbnailCache* cache, QObject* parent)
+ThumbnailPump::ThumbnailPump(PluginServices services, std::shared_ptr<ThumbnailCache> cache, QObject* parent)
     : QObject(parent)
     , m_services(services)
     , m_tasks(services.tasks)
-    , m_cache(cache)
+    , m_cache(std::move(cache))
 {
 }
 
