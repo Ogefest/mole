@@ -1,3 +1,4 @@
+#include "host/ActionRegistry.h"
 #include "host/ArchiveRegistry.h"
 #include "host/FeatureRegistry.h"
 #include "host/PreviewRegistry.h"
@@ -94,6 +95,7 @@ private slots:
     void severalArchivesAreOneJobEachIntoItsOwnFolder();
     void aCancelledExtractionStopsAndSaysSo();
     void extractingAnEncryptedZipAsksForItsPasswordOnceFirst();
+    void newFolderIsOfferedWhereAFolderCanBeMadeAndNowhereElse();
     void thePreviewsOwnMountIsInternalAndNotAnUnlistedOne();
     void aScanIndexesWhatIsInsideAnArchive();
     void dualPaneIsItsOwnFeature();
@@ -1705,6 +1707,52 @@ void TestAppIntegration::extractingAnEncryptedZipAsksForItsPasswordOnceFirst()
     const QStringList failures = static_cast<TransferTask*>(job)->failures();
     QCOMPARE(failures.size(), 1);
     QVERIFY2(failures.first().contains(QStringLiteral("link")), qPrintable(failures.first()));
+}
+
+namespace {
+
+/// Where the active pane of the current tab is standing.
+QString activeLocation(AppController& app)
+{
+    QObject* tab = app.tabs()->currentController();
+    QObject* pane = tab ? tab->property("activePane").value<QObject*>() : nullptr;
+    return pane ? pane->property("currentUri").toString() : QString();
+}
+
+/// Whether the menu offers `id` as something that can be done right now.
+bool menuSaysEnabled(AppController& app, const QString& id)
+{
+    for (const QVariant& section : app.actions()->buildModel()) {
+        for (const QVariant& action : section.toMap().value(QStringLiteral("actions")).toList()) {
+            const QVariantMap entry = action.toMap();
+            if (entry.value(QStringLiteral("id")).toString() == id)
+                return entry.value(QStringLiteral("enabled")).toBool();
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+void TestAppIntegration::newFolderIsOfferedWhereAFolderCanBeMadeAndNowhereElse()
+{
+    // Greyed out inside an archive, which cannot make one, rather than offered
+    // and failing after a name has been typed. See MOLE-509.
+    QVERIFY(m_app->actions()->contains(QStringLiteral("mole.tools.newFolder")));
+    QVERIFY(waitFor([this] { return !activeLocation(*m_app).isEmpty(); }));
+    QVERIFY(menuSaysEnabled(*m_app, QStringLiteral("mole.tools.newFolder")));
+
+    if (!QDir(QStringLiteral(MOLE_TEST_PLUGIN_DIR)).exists())
+        QSKIP("archive plugin was not built");
+    QVERIFY(writeExtractionSource(*m_tree, QStringLiteral("source")));
+    const QString archivePath = m_tree->absolute(QStringLiteral("bundle.zip"));
+    if (!packForExtraction(m_tree->absolute(QStringLiteral("source")), archivePath, QStringLiteral("zip")))
+        QSKIP("nothing here can build the fixture");
+    const QString root = m_app->openArchive(VfsUri::fromLocalPath(archivePath).toString());
+    QVERIFY(!root.isEmpty());
+    QVERIFY(waitFor([this] { return activeLocation(*m_app).startsWith(QStringLiteral("archive://")); }));
+    QVERIFY2(!menuSaysEnabled(*m_app, QStringLiteral("mole.tools.newFolder")),
+        "an archive cannot hold a new folder, and the menu says so before anybody types a name");
 }
 
 void TestAppIntegration::aUriIntoAnArchiveWithNoMountRebuildsIt()

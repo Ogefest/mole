@@ -720,6 +720,9 @@ signals:
     void compressionRequested();
     /// The shell should show the extract dialog.
     void extractionRequested();
+    /// The pane `pane` -- a BrowserPaneController -- should ask for a new
+    /// folder's name. Answered by the pane showing it, which owns the dialog.
+    void newFolderRequested(QObject* pane);
     /// A menu entry whose body is a QML dialog was picked; the shell decides
     /// which one to show. Keeps dialog markup out of C++.
     void dialogRequested(const QString& actionId);

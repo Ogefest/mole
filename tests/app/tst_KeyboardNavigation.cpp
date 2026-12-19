@@ -14,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -63,6 +64,8 @@ private slots:
     void ctrlArrowsNavigateHistory();
     void theKeyboardKeepsWorkingWhileAnErrorIsOnScreen();
     void deleteAsksWithTheFilesNamed();
+    void f7MakesAFolderAndGivesTheKeyboardBack();
+    void thePaletteMakesAFolderThroughTheSameDialog();
     void typingStartsFilteringWithoutAShortcut();
     void modifiedKeysDoNotStartFiltering();
     void f3OpensAPreviewAndReusesTheTab();
@@ -253,6 +256,76 @@ bool TestKeyboardNavigation::pressKeyUntil(
 {
     QTest::keyClick(m_window, key, modifiers);
     return waitFor(landed, 10000);
+}
+
+/// Names a new folder in whatever dialog is open for one, and accepts it.
+static void nameTheFolder(QQuickWindow* window, const QString& name)
+{
+    for (const QChar c : name)
+        QTest::keyClick(window, c.toLatin1());
+    QTest::keyClick(window, Qt::Key_Return);
+}
+
+/// Whether the keyboard is in a text field that is neither the path bar nor the
+/// palette's input -- which, once F7 or the palette has run, is the new-folder
+/// dialog's. A Popup is not a child of the window, so it is found this way.
+static bool aNameIsBeingAskedFor(QQuickWindow* window)
+{
+    QQuickItem* focused = window->activeFocusItem();
+    if (!focused)
+        return false;
+    const QString name = focused->objectName();
+    return QString::fromLatin1(focused->metaObject()->className()).contains(QLatin1String("TextField"))
+        && name != QLatin1String("pathField") && name != QLatin1String("commandPaletteInput");
+}
+
+void TestKeyboardNavigation::f7MakesAFolderAndGivesTheKeyboardBack()
+{
+    // F7 is a window Shortcut now, running the same action as the menu entry, so
+    // it is checked here that it still does what it always did. See MOLE-509.
+    QVERIFY2(pressKeyUntil(Qt::Key_F7, [this] { return aNameIsBeingAskedFor(m_window); }),
+        "F7 asks for a folder name");
+    nameTheFolder(m_window, QStringLiteral("bykey"));
+    QVERIFY(waitFor([this] { return QFileInfo(m_tree->absolute(QStringLiteral("bykey"))).isDir(); }, 10000));
+    // And in the listing, which arrives later on a slow lane and would move the
+    // cursor under the key press below if it landed after it.
+    QVERIFY(waitFor([this] { return pane()->files()->rowCount() == 6; }, 10000));
+    QVERIFY(waitFor([this] { return !aNameIsBeingAskedFor(m_window); }, 10000));
+    settle();
+    const int before = pane()->currentIndex();
+    pressKey(before == 0 ? Qt::Key_Down : Qt::Key_Up);
+    QVERIFY2(pane()->currentIndex() != before, "the list has the keyboard again");
+}
+
+void TestKeyboardNavigation::thePaletteMakesAFolderThroughTheSameDialog()
+{
+    // Somebody who does not know F7 types "folder" into the palette. It reaches
+    // the same dialog in the active pane -- not a second copy -- and the folder
+    // is made exactly as F7 makes it. The palette took the keyboard on the way,
+    // and the pane has to have it back at the end.
+    pressKey(Qt::Key_R, Qt::ControlModifier);
+    QQuickItem* list = nullptr;
+    QVERIFY(waitFor(
+        [this, &list] { return (list = findItem(QStringLiteral("commandPaletteList"))) != nullptr; }, 10000));
+    for (const QChar c : QStringLiteral("new folder"))
+        QTest::keyClick(m_window, c.toLatin1());
+    QVERIFY(waitFor([list] { return list->property("count").toInt() >= 1; }, 10000));
+    QTest::keyClick(m_window, Qt::Key_Return);
+
+    QVERIFY2(waitFor([this] { return aNameIsBeingAskedFor(m_window); }, 10000),
+        "the palette opens the pane's own new-folder dialog");
+    nameTheFolder(m_window, QStringLiteral("bypalette"));
+    QVERIFY(
+        waitFor([this] { return QFileInfo(m_tree->absolute(QStringLiteral("bypalette"))).isDir(); }, 10000));
+    // And in the listing, which arrives later on a slow lane and would move the
+    // cursor under the key press below if it landed after it.
+    QVERIFY(waitFor([this] { return pane()->files()->rowCount() == 6; }, 10000));
+    QVERIFY(waitFor([this] { return !aNameIsBeingAskedFor(m_window); }, 10000));
+    settle();
+
+    const int before = pane()->currentIndex();
+    pressKey(before == 0 ? Qt::Key_Down : Qt::Key_Up);
+    QVERIFY2(pane()->currentIndex() != before, "the list has the keyboard again after the dialog closes");
 }
 
 void TestKeyboardNavigation::focusSurvivesWindowReactivation()

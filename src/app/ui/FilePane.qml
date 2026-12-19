@@ -194,10 +194,6 @@ FocusScope {
             pane.transferRequested(true)
             event.accepted = true
             break
-        case Qt.Key_F7:
-            mkdirDialog.open()
-            event.accepted = true
-            break
         case Qt.Key_F8:
             if (paneController.targetCount() > 0)
                 deleteDialog.open()
@@ -1242,6 +1238,17 @@ FocusScope {
 
     // The same dialog twice with two words changed, which is how one of them kept
     // `selectByMouse` and the other did not. See ui/SingleFieldDialog.qml.
+    // F7, the menu and the palette all arrive here: F7 is a window Shortcut that
+    // runs the menu's action, and the action names the pane it means. See
+    // MOLE-509 and docs/adr/0019-the-keys-that-belong-to-the-window.md.
+    Connections {
+        target: App
+        function onNewFolderRequested(target) {
+            if (target === pane.paneController)
+                mkdirDialog.open()
+        }
+    }
+
     SingleFieldDialog {
         id: mkdirDialog
         objectName: "mkdirDialog"

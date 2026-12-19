@@ -293,6 +293,13 @@ ApplicationWindow {
         Component.onCompleted: App.declareShortcut("mole.tools.preview", this)
     }
     Shortcut {
+        // Here rather than in the pane for the same reason as F3, and so the menu
+        // can print it beside New folder…, which is the same thing. See MOLE-509.
+        sequence: "F7"
+        onActivated: App.triggerAction("mole.tools.newFolder")
+        Component.onCompleted: App.declareShortcut("mole.tools.newFolder", this)
+    }
+    Shortcut {
         sequence: "Ctrl+Up"
         onActivated: App.goUpInCurrentPane()
     }

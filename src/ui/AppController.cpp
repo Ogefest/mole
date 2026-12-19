@@ -2242,6 +2242,31 @@ void AppController::registerShellActions()
             m_actions->addAction(std::move(action));
     }
     {
+        // F7's dialog, reached from the menu and the palette as well. The pane owns
+        // the dialog; this only says which pane is meant, so there is one dialog and
+        // one code path whichever way somebody came in. See MOLE-509.
+        MenuAction action;
+        action.id = QStringLiteral("mole.tools.newFolder");
+        action.section = MenuAction::Section::Operations;
+        action.title = QStringLiteral("New folder…");
+        action.iconText = QStringLiteral("\U0001F4C1");
+        action.sortOrder = 5;
+        // Greyed out on a drive that cannot make one -- an archive, a read-only
+        // share -- rather than failing after a name has been typed.
+        action.enabled = [this] {
+            const QString here = currentLocation();
+            if (here.isEmpty() || !m_vfs)
+                return false;
+            const FileSystemPtr fs = m_vfs->resolve(VfsUri::fromString(here));
+            return fs && fs->capabilities().testFlag(VfsCapability::MakeDirectory);
+        };
+        action.trigger = [this] {
+            if (QObject* pane = currentTabProperty("activePane").value<QObject*>())
+                emit newFolderRequested(pane);
+        };
+        m_actions->addAction(std::move(action));
+    }
+    {
         MenuAction action;
         action.id = QStringLiteral("mole.tools.extract");
         action.section = MenuAction::Section::Operations;
