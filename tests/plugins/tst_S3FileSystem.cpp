@@ -346,6 +346,8 @@ private slots:
     void anObjectTooBigForOneCopyRequestIsCopiedInRanges();
     void aDestinationThatCouldNotBeAskedAboutIsNotCopiedOver();
     void anObjectOfUnknownSizeIsReadRatherThanEmpty();
+    void cancellingADeleteOfAPrefixStopsAtTheNextKey();
+    void cancellingARenameOfAPrefixLeavesNoKeyInTwoPlaces();
     void aLargeObjectIsStreamedInRangesRatherThanDownloadedWhole();
     void anErrorPageIsNotPartOfTheFile();
     void aWholeFileAnsweringARangeIsNotAppended();
@@ -1496,6 +1498,87 @@ void TestS3FileSystem::anObjectOfUnknownSizeIsReadRatherThanEmpty()
         = fileSystem->openRead(VfsUri(QStringLiteral("s3"), QString(), QStringLiteral("/no-length.bin")));
     QVERIFY2(opened.ok(), qPrintable(opened.error().message));
     QCOMPARE(opened.value()->readAll(), QByteArray("the object's own bytes"));
+}
+
+namespace {
+
+/// A bucket holding dir/a, dir/b and dir/c and nothing else, which cancels
+/// `cancel` the moment the first DELETE arrives.
+ScriptedHttpServer::Handler threeKeysThatCancelOnTheFirstDelete(CancelToken cancel)
+{
+    return [cancel](const ScriptedHttpServer::Request& request) {
+        ScriptedHttpServer::Reply reply;
+        if (request.method == "HEAD") {
+            reply.status = 404;
+            reply.reason = "Not Found";
+            return reply;
+        }
+        if (request.method == "GET") {
+            reply.headers.append("Content-Type: application/xml");
+            reply.body = request.path.contains("prefix=dir")
+                ? listingOf({ QStringLiteral("dir/a"), QStringLiteral("dir/b"), QStringLiteral("dir/c") }, {})
+                : listingOf({}, {});
+            return reply;
+        }
+        if (request.method == "DELETE") {
+            cancel.cancel();
+            reply.status = 204;
+            reply.reason = "No Content";
+            return reply;
+        }
+        return reply;
+    };
+}
+
+} // namespace
+
+/// ADR-0096 says a delete on a remote drive stops at the next child. The loop
+/// asked the token once on the way in, so deleting a prefix of 50 000 keys
+/// sent all 50 000 requests after Cancel was pressed. See MOLE-527.
+void TestS3FileSystem::cancellingADeleteOfAPrefixStopsAtTheNextKey()
+{
+    CancelToken cancel;
+    ScriptedHttpServer server(threeKeysThatCancelOnTheFirstDelete(cancel));
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<S3FileSystem>(QStringLiteral("s3"), againstScript(server));
+    const Result<void> removed
+        = fileSystem->remove(VfsUri(QStringLiteral("s3"), QString(), QStringLiteral("/dir")), true, cancel);
+    QVERIFY(!removed.ok());
+
+    int deletes = 0;
+    for (const ScriptedHttpServer::Request& request : server.received())
+        deletes += request.method == "DELETE" ? 1 : 0;
+    QCOMPARE(deletes, 1);
+}
+
+/// The same for a folder rename, which is a copy and a delete per key. The
+/// check goes before a key's copy and never between its copy and its delete,
+/// so a stopped rename leaves no key both copied and still under the old
+/// prefix. See MOLE-527.
+void TestS3FileSystem::cancellingARenameOfAPrefixLeavesNoKeyInTwoPlaces()
+{
+    CancelToken cancel;
+    ScriptedHttpServer server(threeKeysThatCancelOnTheFirstDelete(cancel));
+    QVERIFY2(server.start(), "the scripted server could not take a port");
+
+    auto fileSystem = std::make_shared<S3FileSystem>(QStringLiteral("s3"), againstScript(server));
+    const Result<void> renamed
+        = fileSystem->rename(VfsUri(QStringLiteral("s3"), QString(), QStringLiteral("/dir")),
+            VfsUri(QStringLiteral("s3"), QString(), QStringLiteral("/new")), cancel);
+    QVERIFY(!renamed.ok());
+
+    QStringList copied;
+    QStringList deleted;
+    for (const ScriptedHttpServer::Request& request : server.received()) {
+        const QByteArray source = request.header("x-amz-copy-source");
+        if (request.method == "PUT" && !source.isEmpty())
+            copied.append(QString::fromUtf8(source).section(QLatin1Char('/'), -1));
+        if (request.method == "DELETE")
+            deleted.append(QString::fromUtf8(request.path).section(QLatin1Char('/'), -1));
+    }
+    QCOMPARE(copied, QStringList { QStringLiteral("a") });
+    QCOMPARE(deleted, copied);
 }
 
 MOLE_TEST_MAIN(TestS3FileSystem)

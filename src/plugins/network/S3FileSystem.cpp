@@ -712,12 +712,12 @@ Result<void> S3FileSystem::putObject(
     return {};
 }
 
-Result<void> S3FileSystem::deleteObject(const QString& key)
+Result<void> S3FileSystem::deleteObject(const QString& key, const CancelToken& cancel)
 {
     Call call;
     call.method = "DELETE";
     call.key = key;
-    const net::Response response = send(call, CancelToken());
+    const net::Response response = send(call, cancel);
     const VfsError error = errorFor(response, QStringLiteral("Deleting %1").arg(key));
     if (error.isError())
         return Result<void>(error);
@@ -732,7 +732,8 @@ QByteArray S3FileSystem::copySourceFor(const QString& key) const
     return net::uriEncode(source.toUtf8(), true);
 }
 
-Result<void> S3FileSystem::copyObject(const QString& fromKey, const QString& toKey, qint64 size)
+Result<void> S3FileSystem::copyObject(
+    const QString& fromKey, const QString& toKey, qint64 size, const CancelToken& cancel)
 {
     // Above the single-request limit this has to be a server-side multipart copy
     // instead. One PUT carrying x-amz-copy-source is refused over 5 GB by S3, by
@@ -741,7 +742,7 @@ Result<void> S3FileSystem::copyObject(const QString& fromKey, const QString& toK
     // rename stopped at the first large object with half its keys already copied
     // under the new prefix. See MOLE-347.
     if (size >= kCopyInOneRequestLimit)
-        return copyObjectInParts(fromKey, toKey, size);
+        return copyObjectInParts(fromKey, toKey, size, cancel);
 
     Call call;
     call.method = "PUT";
@@ -762,7 +763,8 @@ Result<void> S3FileSystem::copyObject(const QString& fromKey, const QString& toK
     return {};
 }
 
-Result<void> S3FileSystem::copyObjectInParts(const QString& fromKey, const QString& toKey, qint64 size)
+Result<void> S3FileSystem::copyObjectInParts(
+    const QString& fromKey, const QString& toKey, qint64 size, const CancelToken& cancel)
 {
     const Result<QString> begun = beginMultipart(toKey);
     if (!begun.ok())
@@ -771,9 +773,15 @@ Result<void> S3FileSystem::copyObjectInParts(const QString& fromKey, const QStri
 
     QList<QByteArray> tags;
     for (qint64 at = 0; at < size; at += kCopyPartBytes) {
+        // Between parts, and the abandon below runs whatever the token says:
+        // parts left in an upload nobody finishes are billed. See MOLE-527.
+        if (cancel.isCancelled()) {
+            abandonMultipart(toKey, uploadId);
+            return Result<void>::failure(VfsError::Cancelled, QStringLiteral("Cancelled"));
+        }
         const qint64 last = std::min(at + kCopyPartBytes, size) - 1;
         const Result<QByteArray> tag
-            = copyPart(fromKey, toKey, uploadId, static_cast<int>(tags.size()) + 1, at, last);
+            = copyPart(fromKey, toKey, uploadId, static_cast<int>(tags.size()) + 1, at, last, cancel);
         if (!tag.ok()) {
             abandonMultipart(toKey, uploadId);
             return Result<void>(tag.error());
@@ -790,7 +798,7 @@ Result<void> S3FileSystem::copyObjectInParts(const QString& fromKey, const QStri
 }
 
 Result<QByteArray> S3FileSystem::copyPart(const QString& fromKey, const QString& toKey,
-    const QString& uploadId, int partNumber, qint64 first, qint64 last)
+    const QString& uploadId, int partNumber, qint64 first, qint64 last, const CancelToken& cancel)
 {
     Call call;
     call.method = "PUT";
@@ -804,7 +812,7 @@ Result<QByteArray> S3FileSystem::copyPart(const QString& fromKey, const QString&
     call.headers.append({ QByteArray("x-amz-copy-source-range"),
         QByteArray("bytes=") + QByteArray::number(first) + '-' + QByteArray::number(last) });
 
-    const net::Response response = send(call, CancelToken());
+    const net::Response response = send(call, cancel);
     const VfsError error = errorFor(
         response, QStringLiteral("Copying bytes %1 to %2 of %3").arg(first).arg(last).arg(fromKey));
     if (error.isError())
@@ -861,8 +869,13 @@ Result<void> S3FileSystem::remove(const VfsUri& target, bool recursive, const Ca
             return Result<void>::failure(
                 VfsError::NotEmpty, QStringLiteral("%1 is not empty").arg(target.path()));
         }
+        // The token is asked at every key. It was asked once on the way in, so
+        // deleting a prefix of 50 000 keys sent all 50 000 requests after Cancel
+        // was pressed (ADR-0096). See MOLE-527.
         for (const net::S3Object& object : children) {
-            const Result<void> removed = deleteObject(object.key);
+            if (cancel.isCancelled())
+                return Result<void>::failure(VfsError::Cancelled, QStringLiteral("Cancelled"));
+            const Result<void> removed = deleteObject(object.key, cancel);
             if (!removed.ok())
                 return removed;
         }
@@ -914,10 +927,14 @@ Result<void> S3FileSystem::rename(const VfsUri& from, const VfsUri& to, const Ca
         return Result<void>(under.error());
 
     for (const net::S3Object& object : under.value()) {
+        // Before a key's copy, and never between its copy and its delete: a
+        // rename stopped there leaves that key in two places. See MOLE-527.
+        if (cancel.isCancelled())
+            return Result<void>::failure(VfsError::Cancelled, QStringLiteral("Cancelled"));
         const QString target = toPrefix + object.key.mid(fromPrefix.size());
         // The size the listing gave, so an object too big for one copy request
         // goes part by part rather than failing the whole rename at it.
-        const Result<void> copied = copyObject(object.key, target, object.size);
+        const Result<void> copied = copyObject(object.key, target, object.size, cancel);
         if (!copied.ok())
             return copied;
         // Removed here rather than in a second pass over the whole list. A
@@ -1286,8 +1303,12 @@ Result<std::unique_ptr<QIODevice>> S3FileSystem::openWrite(
     // Small and measured: one signed PUT, which is cheaper than three requests
     // and is what most writes are.
     if (expectedSize >= 0 && expectedSize <= kPartBytes) {
-        auto stream = std::make_unique<net::BufferedUpload>(
-            [this, key](QIODevice& payload, qint64 size) { return putObject(key, &payload, size); });
+        // The token is captured, as WebDAV's is, so the single PUT in close()
+        // can be stopped. See MOLE-527.
+        auto stream
+            = std::make_unique<net::BufferedUpload>([this, key, cancel](QIODevice& payload, qint64 size) {
+                  return putObject(key, &payload, size, cancel);
+              });
         stream->keepAlive(sharedSelf());
         if (!stream->open(QIODevice::WriteOnly)) {
             return Result<std::unique_ptr<QIODevice>>::failure(VfsError::IoError, stream->errorString());

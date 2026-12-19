@@ -197,17 +197,24 @@ private:
     /// part by part instead. Passing -1 for something large is therefore a
     /// rename that fails, which is why every caller that has just listed or
     /// stat()ed the source passes what it was told. See MOLE-347.
-    Result<void> copyObject(const QString& fromKey, const QString& toKey, qint64 size = -1);
+    ///
+    /// `cancel` is asked between the parts of a copy too large for one request,
+    /// and each part is sent with it; a stopped copy abandons its upload, so
+    /// nothing is left at `toKey`. The single request is sent whole: stopping it
+    /// part way could leave the copy made and reported as not. See MOLE-527.
+    Result<void> copyObject(const QString& fromKey, const QString& toKey, qint64 size = -1,
+        const CancelToken& cancel = CancelToken());
     /// The above, for a source too big for one request: begin an upload, copy a
     /// range into each part, complete it.
-    Result<void> copyObjectInParts(const QString& fromKey, const QString& toKey, qint64 size);
+    Result<void> copyObjectInParts(
+        const QString& fromKey, const QString& toKey, qint64 size, const CancelToken& cancel);
     /// One UploadPartCopy: bytes `first` to `last` of `fromKey`, as part
     /// `partNumber` of the upload `toKey` has open. Answers with its ETag.
     Result<QByteArray> copyPart(const QString& fromKey, const QString& toKey, const QString& uploadId,
-        int partNumber, qint64 first, qint64 last);
+        int partNumber, qint64 first, qint64 last, const CancelToken& cancel);
     /// The value x-amz-copy-source takes to name `key` in this bucket.
     QByteArray copySourceFor(const QString& key) const;
-    Result<void> deleteObject(const QString& key);
+    Result<void> deleteObject(const QString& key, const CancelToken& cancel = CancelToken());
     /// True when a key exists exactly as given.
     bool objectExists(const QString& key);
 

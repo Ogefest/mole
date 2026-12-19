@@ -524,7 +524,7 @@ Result<void> SmbFileSystem::remove(const VfsUri& target, bool recursive, const C
         if (!inside.ok())
             return Result<void>(inside.error());
         for (const FileEntry& child : inside.value()) {
-            const Result<void> gone = remove(child.uri, true);
+            const Result<void> gone = remove(child.uri, true, cancel);
             if (!gone.ok())
                 return gone;
         }
