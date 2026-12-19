@@ -87,6 +87,23 @@ public:
     /// ending, and a leak at exit costs nothing while a hang costs the session.
     static constexpr int kQuitGraceMs = 3000;
 
+    /// The grace above, for a test that cannot wait three seconds for it.
+    void setQuitGrace(int milliseconds) { m_quitGraceMs = milliseconds; }
+
+    /// Cancels everything and waits out the grace. True when the pool drained
+    /// inside it; false when something was still running and has been cut
+    /// loose -- leaked with its pool, and still running.
+    ///
+    /// **False means the caller's teardown is not safe.** Whatever a stuck task
+    /// holds a pointer into -- the index, a drive, a registry -- may be written
+    /// through after this returns, so destroying those is how a slow task turns
+    /// into a write into freed memory. ~AppController ends the process instead.
+    /// The destructor calls this when nobody has. Asked once; later calls give
+    /// the same answer. See MOLE-532.
+    bool shutDown();
+    /// Whether shutDown() had to cut anything loose.
+    bool abandonedTasks() const { return m_abandoned; }
+
 signals:
     /// `task` has just been appended at the end of tasks().
     void taskAppended(mole::Task* task);
@@ -116,6 +133,9 @@ private:
     int m_activeCount = 0;
     std::chrono::seconds m_retention { 3600 };
     QTimer* m_retirementTimer = nullptr;
+    int m_quitGraceMs = kQuitGraceMs;
+    bool m_shutDown = false;
+    bool m_abandoned = false;
 };
 
 } // namespace mole

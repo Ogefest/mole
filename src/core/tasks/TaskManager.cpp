@@ -7,6 +7,8 @@
 #include <QThread>
 #include <QThreadPool>
 
+#include <vector>
+
 namespace mole {
 namespace {
 
@@ -51,13 +53,36 @@ TaskManager::TaskManager(QObject* parent)
     m_pool->setExpiryTimeout(30'000);
 }
 
+namespace {
+
+    /// Pools cut loose at quit. Kept rather than dropped, so what is still
+    /// running in them is reachable rather than a leak -- which is what a
+    /// sanitizer would otherwise report, and what it is not: the process is
+    /// ending. See MOLE-532.
+    std::vector<QThreadPool*>& abandonedPools()
+    {
+        static std::vector<QThreadPool*> pools;
+        return pools;
+    }
+
+} // namespace
+
 TaskManager::~TaskManager()
 {
+    shutDown();
+}
+
+bool TaskManager::shutDown()
+{
+    if (m_shutDown)
+        return !m_abandoned;
+    m_shutDown = true;
+
     cancelAll();
     // Tasks are children of this object, so they must outlive the pool threads
     // that are still touching them -- which is why this waits at all.
-    if (m_pool->waitForDone(kQuitGraceMs))
-        return;
+    if (m_pool->waitForDone(m_quitGraceMs))
+        return true;
 
     // Past the grace, something is in a call the token cannot reach. Waiting for
     // ever is what hung the process with the window already gone, so the pool and
@@ -76,6 +101,9 @@ TaskManager::~TaskManager()
     qCWarning(taskLog, "quitting without waiting for %lld task(s) still in a call: %s",
         static_cast<long long>(stuck.size()), qPrintable(stuck.join(QStringLiteral(", "))));
     m_pool->setParent(nullptr);
+    abandonedPools().push_back(m_pool);
+    m_abandoned = true;
+    return false;
 }
 
 void TaskManager::submit(Task* task)

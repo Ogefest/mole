@@ -65,6 +65,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace mole {
@@ -256,6 +257,21 @@ AppController::~AppController()
     // Order matters: running tasks may still be writing to the index, so the
     // task manager (which joins its pool) has to go first. Leaving this to the
     // QObject child list would be a coin flip.
+    //
+    // **And only if it did join it.** Past its grace the manager cuts a stuck
+    // task loose, and that task may be merely slow -- an image being read for
+    // text, a scan inside commitScan() -- rather than blocked for good. Carrying
+    // on would destroy the index, the mounts and the registries under it, and
+    // when it came back it wrote into freed memory, on a SQLite connection
+    // closeAll() had just removed. So the process ends here instead: the
+    // session is already saved, the warning naming the stuck task is already
+    // in the log (each line is flushed as it is written), and nothing else here
+    // is worth a torn write. std::_Exit rather than releasing only the index
+    // and the stores while keeping the mounts alive, because what a stuck task
+    // holds is not known here, and every partial answer leaves some pointer
+    // dangling. See MOLE-532.
+    if (m_taskManager && !m_taskManager->shutDown())
+        std::_Exit(0);
     delete m_taskManager;
     m_taskManager = nullptr;
     if (m_index)

@@ -39,6 +39,7 @@ private slots:
     void clearFinishedKeepsRunningTasks();
     void clearingATaskAsItsFinalStateArrivesStillGivesItsLaneBack();
     void destroyingManagerCancelsAndWaits();
+    void aTaskStillRunningPastTheGraceIsSaidSoAndKeepsWhatItHolds();
 
     void finishedTasksAreStampedAndRetired();
     void runningTasksAreNeverRetired();
@@ -1212,6 +1213,47 @@ void TestTaskManager::clearingATaskAsItsFinalStateArrivesStillGivesItsLaneBack()
     manager.submit(next);
     QVERIFY(waitForTask(next));
     QCOMPARE(next->state(), Task::State::Succeeded);
+}
+
+/// A task that is still running when the grace runs out.
+///
+/// The manager cut it loose and said nothing to anybody but the log, so
+/// ~AppController carried on tearing down the index, the mounts and the
+/// registries -- and a task that was merely slow came back and wrote into
+/// freed memory. The manager now answers whether it had to, and a task cut
+/// loose keeps everything it holds until it ends. See MOLE-532.
+void TestTaskManager::aTaskStillRunningPastTheGraceIsSaidSoAndKeepsWhatItHolds()
+{
+    auto held = std::make_shared<QByteArray>("what the task is writing into");
+    const std::weak_ptr<QByteArray> watch = held;
+    QSemaphore started;
+    QSemaphore gate;
+
+    auto manager = std::make_unique<TaskManager>();
+    manager->setQuitGrace(50);
+    // Blocked on the semaphore and deaf to the token, like a read of an image
+    // that has no cancel hook at all.
+    auto* task = new ScriptedTask(QStringLiteral("slow to notice"), [held, &started, &gate](ScriptedTask&) {
+        started.release();
+        gate.acquire();
+        held->append('!');
+    });
+    held.reset();
+    QPointer<Task> taskWatch(task);
+    manager->submit(task);
+    started.acquire();
+
+    QVERIFY2(!manager->shutDown(), "the grace ran out and nothing said so");
+    QVERIFY(manager->abandonedTasks());
+    manager.reset();
+
+    QVERIFY2(!taskWatch.isNull(), "the task was destroyed under the thread inside its run()");
+    QVERIFY2(!watch.expired(), "what the task holds was destroyed while it was still running");
+
+    gate.release();
+    QVERIFY(waitFor([&taskWatch] { return taskWatch && taskWatch->isFinished(); }));
+    delete taskWatch.data();
+    QVERIFY(watch.expired());
 }
 
 MOLE_TEST_MAIN(TestTaskManager)
