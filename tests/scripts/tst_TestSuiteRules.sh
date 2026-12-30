@@ -386,6 +386,7 @@ tests/core/tst_TaskManager.cpp 9 scripted task bodies: the work taking time, and
 tests/ui/tst_TaskListModel.cpp 1 a scripted task that has to still be running when the model is read
 tests/core/tst_ChainTask.cpp 1 a step that runs until the test cancels it
 tests/app/tst_Walkthrough.cpp 1 a copy that keeps going until the test cancels it
+tests/app/tst_TaskStrip.cpp 1 a scripted task that runs until the test lets it go
 tests/ui/tst_ThumbnailCache.cpp 1 a filesystem mtime is good to one second and nothing can hurry it
 tests/core/tst_Terminal.cpp 1 a pty with echo off says nothing when it is ready, so there is no condition
 tests/plugins/tst_SftpFileSystem.cpp 1 the poll interval of a retry loop against a real server

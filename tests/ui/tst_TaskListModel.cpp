@@ -27,6 +27,13 @@ public:
     }
 
     void release() { m_release.store(true); }
+    /// Ends it as a failure, with a reason.
+    void breakDown(const QString& why)
+    {
+        m_why = why;
+        m_release.store(true);
+    }
+    using Task::isCancelRequested;
     using Task::setBackground;
     using Task::setProgress;
     using Task::setStatusText;
@@ -38,9 +45,12 @@ protected:
         setProgress(50);
         while (!m_release.load() && !isCancelRequested())
             QThread::msleep(5);
+        if (!m_why.isEmpty())
+            fail({ VfsError::IoError, m_why });
     }
 
 private:
+    QString m_why;
     std::atomic_bool m_release { false };
 };
 
@@ -76,8 +86,32 @@ private slots:
     void doesNotCountHousekeepingAsRunning();
     void summaryIsNotifiedNotPolled();
     void measuringFoldersIsARowThatCanBeStopped();
+    void aTaskThatEndsMovesToTheFrontOfWhatHasFinished();
+    void housekeepingIsInNeitherHalf();
+    void stoppingATaskStopsThatOneAndNotItsNeighbour();
+    void cancelAllStopsWhatIsListedAndNothingElse();
+    void failuresAreCountedUntilTheyHaveBeenSeen();
 
 private:
+    /// Submits a task that runs until it is told not to, and waits for it to.
+    HeldTask* running(const QString& title)
+    {
+        auto* task = new HeldTask(title);
+        m_tasks->submit(task);
+        return waitFor([task] { return task->state() == Task::State::Running; }) ? task : nullptr;
+    }
+    static QStringList titlesIn(const TaskHalfModel* half)
+    {
+        QStringList titles;
+        for (int row = 0; row < half->rowCount(); ++row)
+            titles.append(half->index(row, 0).data(TaskListModel::TitleRole).toString());
+        return titles;
+    }
+    static QString idOf(const TaskHalfModel* half, int row)
+    {
+        return half->index(row, 0).data(TaskListModel::TaskIdRole).toString();
+    }
+
     std::unique_ptr<TaskManager> m_tasks;
     std::unique_ptr<TaskListModel> m_model;
 
@@ -238,13 +272,130 @@ void TestTaskListModel::measuringFoldersIsARowThatCanBeStopped()
     QVERIFY(waitFor([task] { return task->state() == Task::State::Running; }));
     QCOMPARE(m_model->activeCount(), 1);
 
-    m_model->cancel(0);
+    m_model->cancelTask(m_model->index(0, 0).data(TaskListModel::TaskIdRole).toString());
     QVERIFY(waitFor([task] { return task->isFinished(); }, 15000));
     QCOMPARE(task->state(), Task::State::Cancelled);
     QVERIFY2(measured < 3, "stopping the row did not stop the walk");
     // And it is still there to say it ran.
     QCOMPARE(m_model->rowCount(), 1);
     QCOMPARE(m_model->finishedCount(), 1);
+}
+
+/// Running work and finished work are two lists, and a row goes from one to the
+/// other by finishing. See MOLE-556.
+void TestTaskListModel::aTaskThatEndsMovesToTheFrontOfWhatHasFinished()
+{
+    build();
+    HeldTask* one = running(QStringLiteral("one"));
+    HeldTask* two = running(QStringLiteral("two"));
+    HeldTask* three = running(QStringLiteral("three"));
+    QVERIFY(one && two && three);
+    // Oldest first, so a new one does not push a row out from under the pointer.
+    QCOMPARE(titlesIn(m_model->running()),
+        QStringList({ QStringLiteral("one"), QStringLiteral("two"), QStringLiteral("three") }));
+    QCOMPARE(m_model->finished()->count(), 0);
+
+    QSignalSpy counted(m_model->finished(), &TaskHalfModel::countChanged);
+    two->release();
+    QVERIFY(waitFor([this] { return m_model->finished()->count() == 1; }));
+    QVERIFY(counted.count() > 0);
+    QCOMPARE(titlesIn(m_model->running()), QStringList({ QStringLiteral("one"), QStringLiteral("three") }));
+
+    // In the order they ended, which is not the order they started in: what just
+    // ended is what somebody opens this list to find.
+    one->release();
+    QVERIFY(waitFor([this] { return m_model->finished()->count() == 2; }));
+    QCOMPARE(titlesIn(m_model->finished()), QStringList({ QStringLiteral("one"), QStringLiteral("two") }));
+    QCOMPARE(m_model->running()->count(), 1);
+
+    m_model->clearFinished();
+    QCOMPARE(m_model->finished()->count(), 0);
+    QCOMPARE(titlesIn(m_model->running()), QStringList { QStringLiteral("three") });
+}
+
+void TestTaskListModel::housekeepingIsInNeitherHalf()
+{
+    build();
+    auto* quiet = new HeldTask(QStringLiteral("free space"));
+    quiet->setBackground(true);
+    m_tasks->submit(quiet);
+    QVERIFY(waitFor([quiet] { return quiet->state() == Task::State::Running; }));
+    QCOMPARE(m_model->running()->count(), 0);
+    quiet->release();
+    QVERIFY(waitFor([quiet] { return quiet->isFinished(); }));
+    drainEvents();
+    QCOMPARE(m_model->finished()->count(), 0);
+}
+
+/// `cancel(int row)` took a row of the whole list. Handed a row of the running
+/// ones it stopped a different task -- a stop button stopping the wrong copy --
+/// so a task is named by its id now, and the call that took a row is gone.
+void TestTaskListModel::stoppingATaskStopsThatOneAndNotItsNeighbour()
+{
+    build();
+    HeldTask* older = running(QStringLiteral("older"));
+    QVERIFY(older);
+    older->release();
+    QVERIFY(waitFor([this] { return m_model->finished()->count() == 1; }));
+    HeldTask* first = running(QStringLiteral("first"));
+    HeldTask* second = running(QStringLiteral("second"));
+    QVERIFY(first && second);
+
+    m_model->cancelTask(idOf(m_model->running(), 1));
+    QVERIFY(waitFor([second] { return second->isFinished(); }));
+    QCOMPARE(second->state(), Task::State::Cancelled);
+    QCOMPARE(first->state(), Task::State::Running);
+
+    // A row that has already gone names nothing.
+    m_model->cancelTask(QStringLiteral("no such task"));
+    m_model->cancelTask(QString());
+    QCOMPARE(first->state(), Task::State::Running);
+}
+
+void TestTaskListModel::cancelAllStopsWhatIsListedAndNothingElse()
+{
+    build();
+    auto* quiet = new HeldTask(QStringLiteral("free space"));
+    quiet->setBackground(true);
+    m_tasks->submit(quiet);
+    HeldTask* one = running(QStringLiteral("one"));
+    HeldTask* two = running(QStringLiteral("two"));
+    QVERIFY(one && two);
+    QVERIFY(waitFor([quiet] { return quiet->state() == Task::State::Running; }));
+
+    m_model->cancelAll();
+    QVERIFY(waitFor([one, two] { return one->isFinished() && two->isFinished(); }));
+    // A button under a list of two rows stops those two. This one was never on
+    // the list, and nobody looking at it could have known they were stopping it.
+    QVERIFY(!quiet->isCancelRequested());
+    QCOMPARE(quiet->state(), Task::State::Running);
+    quiet->release();
+}
+
+void TestTaskListModel::failuresAreCountedUntilTheyHaveBeenSeen()
+{
+    build();
+    QCOMPARE(m_model->unseenFailures(), 0);
+    HeldTask* fine = running(QStringLiteral("fine"));
+    HeldTask* broken = running(QStringLiteral("broken"));
+    HeldTask* worse = running(QStringLiteral("worse"));
+    QVERIFY(fine && broken && worse);
+    QSignalSpy told(m_model.get(), &TaskListModel::unseenFailuresChanged);
+
+    fine->release();
+    broken->breakDown(QStringLiteral("no room"));
+    QVERIFY(waitFor([this] { return m_model->finished()->count() == 2; }));
+    QCOMPARE(m_model->unseenFailures(), 1);
+    QCOMPARE(told.count(), 1);
+
+    m_model->markFailuresSeen();
+    QCOMPARE(m_model->unseenFailures(), 0);
+    worse->breakDown(QStringLiteral("no room"));
+    QVERIFY(waitFor([this] { return m_model->unseenFailures() == 1; }));
+
+    // Cleared out of the list is nothing left to go and look at.
+    m_model->clearFinished();
+    QCOMPARE(m_model->unseenFailures(), 0);
 }
 
 MOLE_TEST_MAIN(TestTaskListModel)

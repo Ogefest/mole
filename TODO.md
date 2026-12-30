@@ -268,16 +268,16 @@ project, and a contributor should never hit a wall of text they cannot read.
   changing four passing tests on a hunch. `clickOn` has no double-click twin yet,
   which is what `tst_SetsTab` would need.
 
-- **Seven of the guide's pictures cannot be identical twice running, and they are
+- **Eight of the guide's pictures cannot be identical twice running, and they are
   named in `scripts/check-screenshots.sh`.** Three are of something in motion on
   purpose — a folder still loading, a CSV part-read, a transfer in flight — and
-  photographing the settled state instead would lose the point of the picture. Three
+  photographing the settled state instead would lose the point of the picture. Four
   carry a duration or a timestamp as their *content*: a run's row saying "26 ms" one
   time and "16 ms" the next is the row working correctly, and freezing the clock
   application-wide would mean a test seam in thirty-eight call sites across twenty
   files, which is not proportionate to a picture.
 
-  The seventh, `26-indexes`, is the odd one: it moved once, by 6652 pixels, and did not
+  The eighth, `26-indexes`, is the odd one: it moved once, by 6652 pixels, and did not
   recur in eight further pairs of runs — two of them under a load average above seven.
   The only clock in that view is the row's "scanned just now", which `ageInWords()`
   turns into "2 minutes ago" at exactly 120 seconds; the step scans and photographs

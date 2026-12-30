@@ -125,8 +125,8 @@ the screenshots do not match your window, that is the theme and not a fault.
 
 `Ctrl+Shift+S` measures the ticked folders — or every folder in the listing when
 nothing is ticked — and writes each total into its row as the walk finishes it. It
-runs in the background, it can be cancelled, and sorting by size then puts the measured
-folders in the order you would expect.
+runs in the background and shows in the strip along the bottom, where it can be stopped,
+and sorting by size then puts the measured folders in the order you would expect.
 
 A measurement stays while you are in that folder: refreshing the listing, or coming
 back to the window, keeps it for every folder that is still there. It describes the

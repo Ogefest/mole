@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-30 #MOLE-556 The task list shows running work first and keeps finished work on a tab of its own, gives a task's name the room it needs, and has a stop button per task that is hard to miss
 2026-12-30 #MOLE-553 Files, a screenshot or text on the clipboard can be pasted into the current folder with Ctrl+V; a cut in another application is copied, not moved
 2026-12-30 #MOLE-554 `Space` ticks the row and moves to the next one, as `Insert` does
 2026-12-30 #MOLE-557 The text preview no longer draws a text field's outline over the file

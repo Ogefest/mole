@@ -333,6 +333,19 @@ While work is going the strip carries what it is, how far along, how fast, and �
 speed has settled enough to be worth quoting — how much longer. Everything keeps working
 while it runs: the strip is a report, not a modal.
 
+![Three jobs running, and two that have finished](images/24b-task-strip.png)
+
+The `▸` at its left end opens it, on two tabs. **Running** is what it always opens on:
+everything started and not finished yet, queued jobs included, oldest first, each with a
+**Stop** button that stops that one and nothing else. **Finished** is the record of what
+ran, newest first: whether it was done, cancelled or failed — and why it failed, in red —
+how long it took and when it started. *Cancel all* stops what is listed under **Running**;
+*Clear finished* empties the other, which empties itself after an hour in any case.
+
+The strip never changes tab by itself, so a button cannot move from under the pointer. A
+job that fails while you are looking at **Running** is counted in red on the **Finished**
+tab until you open it.
+
 ![Drives](images/11-drives.png)
 
 A local disk, an archive, an in-memory scratch space and a network share are all mounts

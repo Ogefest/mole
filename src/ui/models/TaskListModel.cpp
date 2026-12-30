@@ -1,5 +1,7 @@
 #include "ui/models/TaskListModel.h"
 
+#include <algorithm>
+
 namespace mole {
 namespace {
 
@@ -53,9 +55,34 @@ namespace {
 
 } // namespace
 
+TaskHalfModel::TaskHalfModel(Half half, QAbstractItemModel* tasks, QObject* parent)
+    : QSortFilterProxyModel(parent)
+    , m_half(half)
+{
+    // Named, so that the clock ticking over -- a change of the elapsed time and
+    // nothing else, twice a second -- does not have every row filtered again.
+    setFilterRole(TaskListModel::IsFinishedRole);
+    setSortRole(TaskListModel::EndedAsRole);
+    setSourceModel(tasks);
+    if (m_half == Half::Finished)
+        sort(0, Qt::DescendingOrder);
+
+    connect(this, &QAbstractItemModel::rowsInserted, this, &TaskHalfModel::countChanged);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &TaskHalfModel::countChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &TaskHalfModel::countChanged);
+}
+
+bool TaskHalfModel::filterAcceptsRow(int row, const QModelIndex& parent) const
+{
+    const bool finished = sourceModel()->index(row, 0, parent).data(TaskListModel::IsFinishedRole).toBool();
+    return finished == (m_half == Half::Finished);
+}
+
 TaskListModel::TaskListModel(TaskManager* tasks, QObject* parent)
     : QAbstractListModel(parent)
     , m_tasks(tasks)
+    , m_running(new TaskHalfModel(TaskHalfModel::Half::Running, this, this))
+    , m_finished(new TaskHalfModel(TaskHalfModel::Half::Finished, this, this))
 {
     if (!m_tasks)
         return;
@@ -65,6 +92,13 @@ TaskListModel::TaskListModel(TaskManager* tasks, QObject* parent)
     connect(m_tasks, &TaskManager::tasksReset, this, [this] {
         m_rows = visibleOnly(m_tasks->tasks());
         endResetModel();
+        // What is no longer listed is nothing to go and look at.
+        QSet<QString> listed;
+        for (const Task* task : std::as_const(m_rows))
+            listed.insert(task->id());
+        m_endedAs.removeIf([&listed](const auto& ended) { return !listed.contains(ended.key()); });
+        if (m_unseenFailures.removeIf([&listed](const QString& id) { return !listed.contains(id); }) > 0)
+            emit unseenFailuresChanged();
         emit countChanged();
         emit activeSummaryChanged();
     });
@@ -150,10 +184,22 @@ int TaskListModel::finishedCount() const
     return finished;
 }
 
+void TaskListModel::noteEnded(const Task* task)
+{
+    if (task->isFinished() && !m_endedAs.contains(task->id()))
+        m_endedAs.insert(task->id(), ++m_ends);
+}
+
 void TaskListModel::reload()
 {
     beginResetModel();
     m_rows = m_tasks ? visibleOnly(m_tasks->tasks()) : QList<Task*> {};
+    // Nobody was counting when these ended, so for them it is the clock.
+    QList<Task*> ended = m_rows;
+    std::stable_sort(ended.begin(), ended.end(),
+        [](const Task* one, const Task* other) { return one->finishedAt() < other->finishedAt(); });
+    for (const Task* task : std::as_const(ended))
+        noteEnded(task);
     endResetModel();
     emit countChanged();
     emit activeSummaryChanged();
@@ -178,13 +224,23 @@ void TaskListModel::onTaskAppended(Task* task)
 
     // Per-task signals keep the row live without polling.
     connect(task, &Task::progressChanged, this, [this, task] { emitRowChanged(task); });
-    connect(task, &Task::stateChanged, this, [this, task] { emitRowChanged(task); });
+    connect(task, &Task::stateChanged, this, [this, task] {
+        emitRowChanged(task);
+        if (task->state() == Task::State::Failed && !m_unseenFailures.contains(task->id())) {
+            m_unseenFailures.insert(task->id());
+            emit unseenFailuresChanged();
+        }
+    });
     connect(task, &Task::statusTextChanged, this, [this, task] { emitRowChanged(task); });
     connect(task, &Task::metricsChanged, this, [this, task] { emitRowChanged(task); });
 }
 
 void TaskListModel::emitRowChanged(const Task* task)
 {
+    // Before anybody is told, because being told is what puts the row in its place
+    // among the finished ones.
+    noteEnded(task);
+
     // Any row moving can change which task is the one being reported, so the
     // summary is refreshed alongside the row rather than only on insertion.
     emit activeSummaryChanged();
@@ -224,6 +280,8 @@ QVariant TaskListModel::data(const QModelIndex& index, int role) const
         return task->statusText();
     case IsFinishedRole:
         return task->isFinished();
+    case HasFailedRole:
+        return task->state() == Task::State::Failed;
     case StartedAtTextRole:
         return task->startedAt().isValid() ? task->startedAt().toString(QStringLiteral("HH:mm:ss"))
                                            : QString();
@@ -244,6 +302,10 @@ QVariant TaskListModel::data(const QModelIndex& index, int role) const
     }
     case CanCancelRole:
         return !task->isFinished();
+    case TaskIdRole:
+        return task->id();
+    case EndedAsRole:
+        return m_endedAs.value(task->id());
     default:
         return {};
     }
@@ -258,10 +320,13 @@ QHash<int, QByteArray> TaskListModel::roleNames() const
         { ProgressRole, "progress" },
         { StatusTextRole, "statusText" },
         { IsFinishedRole, "isFinished" },
+        { HasFailedRole, "hasFailed" },
         { CanCancelRole, "canCancel" },
         { StartedAtTextRole, "startedAtText" },
         { ElapsedTextRole, "elapsedText" },
         { MetricsRole, "metrics" },
+        { TaskIdRole, "taskId" },
+        { EndedAsRole, "endedAs" },
     };
 }
 
@@ -279,18 +344,32 @@ int TaskListModel::activeCount() const
     return active;
 }
 
-void TaskListModel::cancel(int row)
+void TaskListModel::cancelTask(const QString& id)
 {
-    if (row < 0 || row >= m_rows.size())
-        return;
-    if (Task* task = m_rows.at(row))
-        task->requestCancel();
+    for (Task* task : std::as_const(m_rows)) {
+        if (task && task->id() == id && !task->isFinished()) {
+            task->requestCancel();
+            return;
+        }
+    }
 }
 
 void TaskListModel::cancelAll()
 {
-    if (m_tasks)
-        m_tasks->cancelAll();
+    // A copy, because a task stopped before it started can finish here and now.
+    const QList<Task*> listed = m_rows;
+    for (Task* task : listed) {
+        if (task && !task->isFinished())
+            task->requestCancel();
+    }
+}
+
+void TaskListModel::markFailuresSeen()
+{
+    if (m_unseenFailures.isEmpty())
+        return;
+    m_unseenFailures.clear();
+    emit unseenFailuresChanged();
 }
 
 void TaskListModel::clearFinished()

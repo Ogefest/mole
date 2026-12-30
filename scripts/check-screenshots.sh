@@ -60,6 +60,8 @@ WALKTHROUGH="$BUILD/tests/tst_Walkthrough"
 #                              stops turning while it is the subject
 #   24-transfer-running        a transfer in flight, with the bytes moved and the
 #                              rate on screen
+#   24b-task-strip             each row says when it was started, to the second, and
+#                              that column is part of what the picture is of
 #   08-automation              a run's row says how long it took: "26 ms" one time
 #                              and "16 ms" the next, and the duration is the content
 #   16-alerts                  when the check ran, to the minute
@@ -80,7 +82,7 @@ WALKTHROUGH="$BUILD/tests/tst_Walkthrough"
 #
 # Everything else must be identical. Anything new appearing below is a regression
 # in determinism, and the honest response is to fix it rather than to add a line.
-EXPECTED='01d-slow-folder,02b-preview-csv-loading,24-transfer-running,08-automation,16-alerts,17-reports,26-indexes'
+EXPECTED='01d-slow-folder,02b-preview-csv-loading,24-transfer-running,24b-task-strip,08-automation,16-alerts,17-reports,26-indexes'
 
 # A pixel differs when a channel is more than eight levels out -- below that is the
 # renderer's own noise, invisible and unavoidable. A picture has changed when even

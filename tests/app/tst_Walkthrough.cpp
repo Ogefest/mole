@@ -58,6 +58,8 @@
 #include <QQuickStyle>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -70,6 +72,7 @@
 #include <QTextDocument>
 #include <QThread>
 
+#include <algorithm>
 #include <functional>
 
 using namespace mole;
@@ -206,6 +209,7 @@ private slots:
     void theBytesOfAFileNothingElseCanShow();
     void aFileIsWhatIsInItRatherThanWhatItIsCalled();
     void aTransferInFlightShowsASpeedAndABar();
+    void theOpenStripPutsRunningWorkFirst();
     void aDragOverAPaneSaysWhatWouldHappen();
     void everyFeatureAndPreviewHasAPictureInTheGuide();
 
@@ -4845,12 +4849,14 @@ void TestWalkthrough::aTransferInFlightShowsASpeedAndABar()
     // reason -- the only honest way to photograph a transfer in flight is to have
     // one in flight.
     auto slow = std::make_shared<MemoryFileSystem>();
-    slow->addFile(QStringLiteral("/holiday.mp4"), QByteArray(6 * 1024 * 1024, 'v'));
+    slow->addFile(QStringLiteral("/holiday.mp4"), QByteArray(48 * 1024 * 1024, 'v'));
     // Paced rather than delayed, and that distinction is the whole test: a delay
     // before the file arrives leaves the copy itself instant, so the strip goes
-    // from nothing to "finished" with no moment in between to photograph. Six
-    // megabytes at 256 kB every 60 ms is about a second and a half of a transfer
-    // genuinely in flight.
+    // from nothing to "finished" with no moment in between to photograph.
+    // Forty-eight megabytes at 256 kB every 60 ms is eleven seconds of a transfer
+    // genuinely in flight, and the test stops it as soon as the picture is taken.
+    // It was six megabytes, a second and a half, and by the time the window had
+    // been grabbed the strip said "1 finished" in the picture of a copy in flight.
     slow->setReadThrottle(256 * 1024, 60);
 
     Mount mount;
@@ -4888,11 +4894,61 @@ void TestWalkthrough::aTransferInFlightShowsASpeedAndABar()
     QVERIFY2(m_harness->until([rate] { return rate->isVisible(); }, 30000), "a copy in flight has a speed");
     QVERIFY2(tasks->activeProgress() > 0, "and a bar that has moved off nothing");
     m_harness->screenshot(QStringLiteral("24-transfer-running"), QmlAppHarness::Settle::Working);
+    QVERIFY2(tasks->activeCount() > 0, "the copy was over before the picture of it was taken");
 
     // Left tidy: a task still running when the harness is torn down is noise in
     // the next test's log.
     tasks->cancelAll();
     QVERIFY(m_harness->until([tasks] { return tasks->activeCount() == 0; }, 20000));
+}
+
+void TestWalkthrough::theOpenStripPutsRunningWorkFirst()
+{
+    // Three at once and two behind them, which no real job would hold still for.
+    // What each row does is tst_TaskStrip's; this is the picture of it.
+    QSemaphore gate;
+    TaskListModel* tasks = m_harness->app()->tasks();
+    const auto held = [this, &gate](const QString& title, int progress, const QString& status) {
+        m_harness->app()->services().tasks->submit(
+            new ScriptedTask(title, [&gate, progress, status](ScriptedTask& self) {
+                if (progress >= 0)
+                    self.setProgress(progress);
+                self.setStatusText(status);
+                gate.acquire();
+            }));
+    };
+    // Whatever happens below, nobody is left waiting on a semaphore that has gone.
+    const auto letGo = qScopeGuard([this, &gate, tasks] {
+        gate.release(3);
+        m_harness->until([tasks] { return tasks->activeCount() == 0; }, 20000);
+    });
+
+    m_harness->app()->services().tasks->submit(
+        new ScriptedTask(QStringLiteral("Copy 3 items to archive"), [](ScriptedTask&) { }));
+    m_harness->app()->services().tasks->submit(
+        new ScriptedTask(QStringLiteral("Move “exports” to Media"), [](ScriptedTask& self) {
+            self.fail({ VfsError::IoError, QStringLiteral("There is no room left on Media") });
+        }));
+    QVERIFY(m_harness->until([tasks] { return tasks->finishedCount() == 2; }, 20000));
+
+    held(QStringLiteral(
+             "Copy “Photographs from the summer of 2019, the ones with the boat in them” to backups"),
+        62, QStringLiteral("IMG_2041.jpg"));
+    held(QStringLiteral("Measure 7 folders"), 40, QStringLiteral("media"));
+    held(QStringLiteral("Scan Media"), 15, QStringLiteral("photos/2019"));
+    QVERIFY(m_harness->until([tasks] { return tasks->activeCount() == 3; }, 20000));
+
+    QVERIFY(m_harness->clickOn(m_harness->item(QStringLiteral("taskStripExpander"))));
+    QVERIFY(m_harness->until([this] {
+        const QList<QQuickItem*> rows = m_harness->items(QStringLiteral("stopTask"));
+        return rows.size() == 3 && std::all_of(rows.begin(), rows.end(), [](const QQuickItem* stop) {
+            return stop->isVisible();
+        });
+    }));
+    // Off the strip: the click left the pointer where a row has just opened under
+    // it, and a picture with one row lit is a picture of that.
+    m_harness->moveTo(QPoint(m_harness->window()->width() / 2, 70));
+    m_harness->screenshot(QStringLiteral("24b-task-strip"), QmlAppHarness::Settle::Working);
 }
 
 // Five features got as far as being registered, tested and shipped without
