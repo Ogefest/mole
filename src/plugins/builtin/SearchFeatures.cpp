@@ -1592,6 +1592,8 @@ void LiveSearchController::start()
     if (m_everywhere) {
         m_results->clear();
         m_truncated = false;
+        m_primedFromIndex = 0;
+        m_primedNote.clear();
         query.volumeId
             = m_volumeIndex >= 0 && m_volumeIndex < m_volumeIds.size() ? m_volumeIds.at(m_volumeIndex) : -1;
         QList<IndexVolume> asked;
@@ -1835,18 +1837,20 @@ QString LiveSearchController::buildSetFromResults(const QString& name)
 
 void LiveSearchController::stop()
 {
-    // The index task's own completion is what starts the walk, so a stopped
-    // search has to forget it rather than let it finish and carry on.
-    if (m_indexTask) {
-        m_indexTask->requestCancel();
+    if (m_indexTask || m_task) {
+        // The index task's own completion is what starts the walk, so a stopped
+        // search has to forget it rather than let it finish and carry on.
+        if (m_indexTask)
+            m_indexTask->requestCancel();
         m_indexTask.clear();
-    }
-    if (m_task) {
-        m_task->requestCancel();
+        if (m_task)
+            m_task->requestCancel();
         m_task.clear();
         // Said here rather than when the pool thread notices: the user pressed
         // Stop, and what is on the line until then reads like a search still
-        // running. What was found stays on screen; only the line changes.
+        // running. What was found stays on screen; only the line changes. The same
+        // for the index as for the walk, or a search stopped while the index was
+        // still answering went on saying it was being asked. See MOLE-567.
         setStatusText(walkStatus(
             QStringLiteral("stopped — %1 found").arg(QLocale().toString(m_results->totalCount())), false));
     }

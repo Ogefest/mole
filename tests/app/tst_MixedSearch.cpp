@@ -47,6 +47,7 @@ private slots:
     void aFileChangedSinceTheScanEndsUpShowingWhatIsOnDisk();
     void nothingIsListedTwiceWhenAPathIsInBothHalves();
     void cancellingLeavesWhatWasShownAndSaysItStopped();
+    void cancellingWhileTheIndexIsAnsweringSaysItStopped();
     void aFullyCoveredFolderIsStillAnsweredByTheIndexAlone();
     void anUnindexedFolderIsStillJustAWalk();
     void aCriterionTheIndexCannotStateIsSaidOutLoud();
@@ -376,6 +377,37 @@ void TestMixedSearch::cancellingLeavesWhatWasShownAndSaysItStopped()
         "a stopped search must not read like a finished one");
     QVERIFY2(!search->statusText().contains(QStringLiteral("every row current")),
         "and must not claim the list is current when the walk never got there");
+}
+
+/// The index is a task of its own and the walk starts when it ends, so there are two
+/// moments to stop a search in before there is a walk to stop: before the index has
+/// said anything, and when its rows are on screen. See MOLE-567.
+void TestMixedSearch::cancellingWhileTheIndexIsAnsweringSaysItStopped()
+{
+    QVERIFY(index(memUri(QStringLiteral("/tree/archive")), QStringLiteral("archive")));
+    LiveSearchController* search = searchOver(memUri(QStringLiteral("/tree")));
+    QVERIFY(search);
+
+    search->start();
+    QVERIFY(search->isRunning());
+    search->stop();
+    QVERIFY(!search->isRunning());
+    QVERIFY2(search->statusText().startsWith(QStringLiteral("stopped")), qPrintable(search->statusText()));
+
+    // From inside the change that puts the rows on screen, which is the one place
+    // where the index has answered and its task has certainly not been seen to end.
+    bool stopped = false;
+    connect(search, &LiveSearchController::statusChanged, search, [search, &stopped] {
+        if (!stopped && search->isRunning() && search->results()->rowCount() > 0) {
+            stopped = true;
+            search->stop();
+        }
+    });
+    search->start();
+    QVERIFY(waitFor([&stopped] { return stopped; }, 10000));
+    QVERIFY(!search->isRunning());
+    QVERIFY(search->results()->rowCount() > 0);
+    QVERIFY2(search->statusText().contains(QStringLiteral("stopped")), qPrintable(search->statusText()));
 }
 
 void TestMixedSearch::aFullyCoveredFolderIsStillAnsweredByTheIndexAlone()
