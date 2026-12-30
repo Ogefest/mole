@@ -85,6 +85,10 @@ public:
     /// The fixture directory the application was pointed at.
     QString fixturePath() const;
     QString fixtureUri() const;
+    /// Where the fixture of a picture run is, whoever takes the pictures and
+    /// whatever their TMPDIR says: the path is on the screen in half of them. See
+    /// MOLE-560.
+    static QString pictureFixturePath();
 
     /// Creates a file inside the fixture, making parent folders as needed.
     bool writeFile(const QString& relativePath, const QByteArray& contents = "x");

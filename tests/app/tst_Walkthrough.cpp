@@ -212,6 +212,7 @@ private slots:
     void theOpenStripPutsRunningWorkFirst();
     void aDragOverAPaneSaysWhatWouldHappen();
     void everyFeatureAndPreviewHasAPictureInTheGuide();
+    void aPictureShowsNobodysHomeDirectory();
 
 private:
     BrowserPaneController* pane() const;
@@ -2172,6 +2173,8 @@ void TestWalkthrough::aPartlyIndexedFolderShowsWhereEachRowCameFrom()
             QStringLiteral("archive/2025/quarterly-report-%1.txt").arg(i), QByteArray("an archived report")));
     }
     QVERIFY(m_harness->writeFile(QStringLiteral("loose-report.txt"), QByteArray("a fresh report")));
+    // The Modified column is in the picture, so it must not carry the clock.
+    QVERIFY(m_harness->fixDatesUnder(QString(), QDate(2026, 3, 14)));
 
     m_harness->key(Qt::Key_F, Qt::ControlModifier);
     auto* search = qobject_cast<LiveSearchController*>(m_harness->app()->tabs()->currentController());
@@ -2212,6 +2215,8 @@ void TestWalkthrough::aContentSearchSaysHowMuchItHasOpened()
             i % 2 == 0 ? QByteArray("nothing of interest\n")
                        : QByteArray("preamble\nthe invoice number is 4471\n")));
     }
+    // The Modified column is in the picture, so it must not carry the clock.
+    QVERIFY(m_harness->fixDatesUnder(QStringLiteral("notes"), QDate(2026, 3, 14)));
 
     m_harness->key(Qt::Key_F, Qt::ControlModifier);
     auto* search = qobject_cast<LiveSearchController*>(m_harness->app()->tabs()->currentController());
@@ -2375,6 +2380,8 @@ void TestWalkthrough::searchResultsAreWalkableAndLeadSomewhere()
 {
     QVERIFY(m_harness->writeFile(QStringLiteral("documents/needle-one.txt"), QByteArray("a")));
     QVERIFY(m_harness->writeFile(QStringLiteral("documents/needle-two.txt"), QByteArray("b")));
+    // The Modified column is in the picture, so it must not carry the clock.
+    QVERIFY(m_harness->fixDatesUnder(QStringLiteral("documents"), QDate(2026, 3, 14)));
 
     m_harness->key(Qt::Key_F, Qt::ControlModifier);
     auto* search = qobject_cast<LiveSearchController*>(m_harness->app()->tabs()->currentController());
@@ -5009,6 +5016,36 @@ void TestWalkthrough::aDragOverAPaneSaysWhatWouldHappen()
 
     m_harness->screenshot(QStringLiteral("26-drag-into-a-pane"));
     m_harness->dragLeave();
+}
+
+/// The fixture's path is in the breadcrumbs, the preview's path line, the file sets,
+/// the sync form and the details panel, and the pictures are published. A release
+/// takes them with a TMPDIR below a home directory, and about twenty of them showed
+/// it, account name and all. See MOLE-560.
+void TestWalkthrough::aPictureShowsNobodysHomeDirectory()
+{
+    const QString home = QFileInfo(QDir::homePath()).canonicalFilePath();
+    if (home.isEmpty())
+        QSKIP("this account has no home directory to show");
+    const QByteArray given = qgetenv("TMPDIR");
+    const bool wasGiven = qEnvironmentVariableIsSet("TMPDIR");
+    // The directory itself, because Qt answers for a TMPDIR that is not there with
+    // something else, and then this would hold nothing.
+    qputenv("TMPDIR", QFile::encodeName(home));
+    QVERIFY(QDir::tempPath().startsWith(home));
+    const QString place = QmlAppHarness::pictureFixturePath();
+    if (wasGiven)
+        qputenv("TMPDIR", given);
+    else
+        qunsetenv("TMPDIR");
+
+    QVERIFY2(!place.startsWith(home + QLatin1Char('/')),
+        qPrintable(QStringLiteral("the pictures would show %1").arg(place)));
+
+    // And it is where a picture run really is, asked only of one: an ordinary run has
+    // a directory of its own, which nobody sees.
+    if (!m_shots.isEmpty())
+        QCOMPARE(m_harness->fixturePath(), place);
 }
 
 void TestWalkthrough::everyFeatureAndPreviewHasAPictureInTheGuide()

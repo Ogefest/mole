@@ -62,6 +62,15 @@ QString QmlAppHarness::fixturePath() const
     return m_fixture ? m_fixture->path() : QString();
 }
 
+QString QmlAppHarness::pictureFixturePath()
+{
+    // Written out rather than asked of QDir::tempPath(). A release is given a TMPDIR
+    // with room for gigabytes, which is one below the home directory of whoever cuts
+    // it -- so the guide showed that directory, account name included, and which path
+    // it showed depended on who had taken the pictures last.
+    return QStringLiteral("/tmp/mole-guide");
+}
+
 QString QmlAppHarness::fixtureUri() const
 {
     return VfsUri::fromLocalPath(fixturePath()).toString();
@@ -93,7 +102,13 @@ bool QmlAppHarness::start(const Options& options, QString* errorOut)
         // A name a reader recognises, in place of `mole-tests-wAYrZa`. Emptied
         // first rather than reused: a leftover from a previous run would appear
         // in the pictures as a file nobody wrote.
-        m_fixedFixture = QDir(QDir::tempPath()).filePath(QStringLiteral("mole-guide"));
+        //
+        // Not through a link. The name is known and anybody on the machine can write
+        // beside it, and emptying a link empties what it points at.
+        if (QFileInfo(pictureFixturePath()).isSymLink())
+            return fail(QStringLiteral("%1 is a link, and a picture run empties that directory")
+                            .arg(pictureFixturePath()));
+        m_fixedFixture = pictureFixturePath();
         QDir(m_fixedFixture).removeRecursively();
         if (!QDir().mkpath(m_fixedFixture))
             return fail(QStringLiteral("could not create the fixture directory"));
