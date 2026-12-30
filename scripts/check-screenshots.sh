@@ -88,11 +88,14 @@ RUN_SUITE="$(dirname "${BASH_SOURCE[0]}")/../tests/support/run-suite.cmake"
 EXPECTED='01d-slow-folder,02b-preview-csv-loading,24-transfer-running,24b-task-strip,08-automation,16-alerts,17-reports,26-indexes'
 
 # A pixel differs when a channel is more than eight levels out -- below that is the
-# renderer's own noise, invisible and unavoidable. A picture has changed when even
-# one such pixel is found: the tolerance is about how *different* a pixel is, never
-# about how many, or a real one-word change would slip through.
+# renderer's own noise, invisible and unavoidable -- from everything within one pixel
+# of where it was: a letter drawn a fraction of a pixel along is the same letter. A
+# picture has changed when even one such pixel is found: the tolerance is about how
+# *different* a pixel is and how near, never about how many, or a real one-word change
+# would slip through. `make guide-images` uses the same numbers. See ADR-0120.
 TOLERANCE=8
 PIXELS=0
+REACH=1
 
 # Where a sighting is left behind. Both runs go into temporary directories that are
 # taken away on exit, and that is how MOLE-261 got away: `26-indexes` moved once, the
@@ -116,7 +119,7 @@ for pass in "$first" "$second"; do
 done
 
 echo
-"$COMPARE" "$first" "$second" --tolerance "$TOLERANCE" --pixels "$PIXELS" --allow "$EXPECTED" \
+"$COMPARE" "$first" "$second" --tolerance "$TOLERANCE" --pixels "$PIXELS" --reach "$REACH" --allow "$EXPECTED" \
     --keep "$KEPT"
 status=$?
 echo

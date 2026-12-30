@@ -312,6 +312,9 @@ project, and a contributor should never hit a wall of text they cannot read.
   do not moves between runs, so a byte comparison
   with a fixed exception list would be flaky — and a flaky check is worse than
   none. See [ADR-0063](docs/adr/0063-the-guides-pictures-are-compared-by-eye.md).
+  Something that moved by a pixel or less has not changed either, which costs the check
+  a 6 that became an 8 in small print; see
+  [ADR-0120](docs/adr/0120-a-picture-that-moved-by-a-pixel-has-not-changed.md).
 
 - **A picture can leak what a text file would never be allowed to.** `10-terminal.png`
   carried a real user name and a real machine name into a public repository for as

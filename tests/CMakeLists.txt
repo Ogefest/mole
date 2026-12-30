@@ -296,6 +296,11 @@ endif()
 qt_add_executable(compare-shots tools/compare-shots.cpp)
 target_link_libraries(compare-shots PRIVATE Qt6::Gui mole_flags)
 set_target_properties(compare-shots PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+# And what it calls the same picture, which is the whole of what it is for. See
+# MOLE-563.
+mole_add_test(tst_CompareShots      SOURCES tools/tst_CompareShots.cpp  LIBS Qt6::Gui)
+target_compile_definitions(tst_CompareShots PRIVATE MOLE_COMPARE_SHOTS="$<TARGET_FILE:compare-shots>")
+add_dependencies(tst_CompareShots compare-shots)
 
 # --- core: no GUI, no plugins -----------------------------------------------
 mole_add_test(tst_VfsUri            SOURCES core/tst_VfsUri.cpp)

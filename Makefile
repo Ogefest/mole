@@ -428,7 +428,7 @@ guide-images: screenshots
 	@mkdir -p docs/guide/images
 	@cmake --build $(BUILD_DIR) --target compare-shots --parallel $(JOBS) >/dev/null
 	@changed=$$($(BUILD_DIR)/compare-shots docs/guide/images $(BUILD_DIR)/screenshots \
-		--tolerance 8 --pixels 0 --list-changed); \
+		--tolerance 8 --pixels 0 --reach 1 --list-changed); \
 	count=0; for name in $$changed; do \
 		cp $(BUILD_DIR)/screenshots/$$name docs/guide/images/$$name; count=$$((count + 1)); \
 	done; \

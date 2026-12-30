@@ -1,7 +1,9 @@
 # ADR-0063: The guide's pictures are compared by eye, not by bytes
 
 - **Date:** 2026-08-20
-- **Status:** Accepted
+- **Status:** Accepted, and amended by
+  [ADR-0120](0120-a-picture-that-moved-by-a-pixel-has-not-changed.md): a pixel is also
+  looked for beside where it was.
 
 ## Context
 

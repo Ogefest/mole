@@ -2402,6 +2402,10 @@ void TestWalkthrough::searchResultsAreWalkableAndLeadSomewhere()
     // Down out of the query box walks into the results, and the arrows move there.
     QQuickItem* list = m_harness->item(QStringLiteral("searchResults"));
     QVERIFY(list);
+    // Once the box is still, and not before: its label shrinks to the top edge while the
+    // box has the keyboard, and stops wherever it has got to when the keyboard leaves. So
+    // the picture below had the label at a different size every time. See MOLE-563.
+    m_harness->grab();
     m_harness->key(Qt::Key_Down);
     QVERIFY2(m_harness->until([list] { return list->hasActiveFocus(); }),
         "Down out of the box puts the keyboard on the answers");
@@ -3475,13 +3479,19 @@ void TestWalkthrough::theTerminalOpensInTheFolderYouAreLookingAt()
     // panel rather than a separate terminal application.
     QCOMPARE(terminal->workingDirectory(), VfsUri::fromString(here).path());
 
-    // A real shell on a real terminal: it answers.
+    // A real shell on a real terminal: it answers. Asked once it is at its prompt, the one
+    // the harness gives it, and not before: what is typed ahead of that is shown twice, by
+    // the terminal and again by the shell, or once, as it happens. See MOLE-563.
+    const auto atThePrompt
+        = [terminal] { return terminal->rowText(terminal->cursorRow()).startsWith(QStringLiteral("mole:")); };
+    QVERIFY2(m_harness->until(atThePrompt), "the shell never came to its prompt");
     terminal->sendText(QStringLiteral("echo mole-panel-marker\n"));
     QVERIFY2(m_harness->until(
-                 [terminal] {
+                 [terminal, atThePrompt] {
+                     // A row of nothing else, which is the answer and not the question.
                      for (int row = 0; row < terminal->rows(); ++row) {
-                         if (terminal->rowText(row).contains(QStringLiteral("mole-panel-marker")))
-                             return true;
+                         if (terminal->rowText(row).trimmed() == QLatin1String("mole-panel-marker"))
+                             return atThePrompt();
                      }
                      return false;
                  },

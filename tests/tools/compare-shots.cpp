@@ -18,12 +18,20 @@
 // do. Both are printed, so a run says what it measured rather than only whether it
 // liked it.
 //
+// **And what moved by a pixel has not changed.** With `--reach N`, a pixel that is
+// different where it stands is looked for within N pixels of there before it counts. A
+// text field's floating label came to rest a fraction of a pixel wider or narrower
+// each time, so the same words had thirteen hundred pixels up to seventy levels apart,
+// and no tolerance on the level alone separates that from a real change. A word or a
+// line that is in one and not in the other still has nothing beside it to match. What it
+// can miss is a digit for another of nearly the same shape. See MOLE-563 and ADR-0120.
+//
 // Qt rather than ImageMagick or a Python library: Qt is already the dependency, so
 // this needs nothing installed that building Mole did not already need.
 //
 // Usage:
-//   compare-shots <before> <after> [--tolerance N] [--pixels N] [--allow name,...]
-//                                  [--keep <dir>]
+//   compare-shots <before> <after> [--tolerance N] [--pixels N] [--reach N]
+//                                  [--allow name,...] [--keep <dir>]
 //   compare-shots <before> <after> --list-changed
 //
 // Every reported picture carries the box the differences fall inside, because a
@@ -49,6 +57,9 @@
 #include <QStringList>
 #include <QTextStream>
 
+#include <algorithm>
+#include <array>
+
 namespace {
 
 struct Difference
@@ -64,7 +75,39 @@ struct Difference
     QRect where;
 };
 
-Difference compare(const QImage& before, const QImage& after, int tolerance)
+/// How far `wanted` is, on the channel where it is furthest out, from anything the
+/// pixels of `in` within `reach` of (x, y) could have been had they been drawn a
+/// fraction of a pixel along.
+///
+/// That is the range of what is there, and as much again to either side: a stroke one
+/// pixel wide that comes to stand between two is half as bright in each. Where nothing
+/// is drawn nearby the range is one value with nothing to either side, so a stroke that
+/// is in one picture and not in the other is as far out as it ever was.
+int distanceNearby(QRgb wanted, const QImage& in, int x, int y, int reach)
+{
+    std::array<int, 3> low { 255, 255, 255 };
+    std::array<int, 3> high { 0, 0, 0 };
+    for (int row = std::max(0, y - reach); row <= std::min(in.height() - 1, y + reach); ++row) {
+        const auto* line = reinterpret_cast<const QRgb*>(in.constScanLine(row));
+        for (int column = std::max(0, x - reach); column <= std::min(in.width() - 1, x + reach); ++column) {
+            const std::array<int, 3> seen { qRed(line[column]), qGreen(line[column]), qBlue(line[column]) };
+            for (std::size_t channel = 0; channel < seen.size(); ++channel) {
+                low[channel] = std::min(low[channel], seen[channel]);
+                high[channel] = std::max(high[channel], seen[channel]);
+            }
+        }
+    }
+    const std::array<int, 3> asked { qRed(wanted), qGreen(wanted), qBlue(wanted) };
+    int furthest = 0;
+    for (std::size_t channel = 0; channel < asked.size(); ++channel) {
+        const int span = high[channel] - low[channel];
+        furthest = std::max(
+            { furthest, low[channel] - span - asked[channel], asked[channel] - high[channel] - span });
+    }
+    return furthest;
+}
+
+Difference compare(const QImage& before, const QImage& after, int tolerance, int reach)
 {
     Difference result;
     if (before.size() != after.size() || before.isNull() || after.isNull()) {
@@ -91,6 +134,11 @@ Difference compare(const QImage& before, const QImage& after, int tolerance)
             result.worstDelta = std::max(result.worstDelta, delta);
             if (delta <= tolerance)
                 continue;
+            // Both ways round: what has gone is missing from only one of the two.
+            if (reach > 0
+                && std::max(distanceNearby(pa, b, x, y, reach), distanceNearby(pb, a, x, y, reach))
+                    <= tolerance)
+                continue;
             ++result.changedPixels;
             left = std::min(left, x);
             top = std::min(top, y);
@@ -116,6 +164,7 @@ int main(int argc, char** argv)
 
     int tolerance = 8;
     int pixelBudget = 0;
+    int reach = 0;
     bool listChanged = false;
     QString keepDirectory;
     QSet<QString> allowed;
@@ -127,6 +176,8 @@ int main(int argc, char** argv)
             tolerance = value().toInt();
         else if (argument == QStringLiteral("--pixels"))
             pixelBudget = value().toInt();
+        else if (argument == QStringLiteral("--reach"))
+            reach = value().toInt();
         else if (argument == QStringLiteral("--list-changed"))
             listChanged = true;
         else if (argument == QStringLiteral("--keep"))
@@ -140,7 +191,7 @@ int main(int argc, char** argv)
 
     if (directories.size() != 2) {
         err << "usage: compare-shots <before> <after> [--tolerance N] [--pixels N]"
-               " [--allow name,...]\n";
+               " [--reach N] [--allow name,...] [--keep <dir>]\n";
         return 2;
     }
 
@@ -184,7 +235,7 @@ int main(int argc, char** argv)
     for (const QString& name : names) {
         const QImage a(before.filePath(name));
         const QImage b(after.filePath(name));
-        const Difference difference = compare(a, b, tolerance);
+        const Difference difference = compare(a, b, tolerance, reach);
         const QString stem = QFileInfo(name).completeBaseName();
 
         if (!difference.comparable) {
