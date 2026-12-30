@@ -415,6 +415,9 @@ private:
     /// The uri under the cursor when the list started being rebuilt, so the
     /// cursor can be put back on that row rather than on that row *number*.
     QString m_cursorWas;
+    /// The uri under the cursor when the listing now in flight was asked for: a
+    /// cursor on anything else by the time it lands has been moved since.
+    QString m_cursorWhenAsked;
     /// Set while a whole new listing is being installed, which places the cursor
     /// itself from what was remembered for the folder.
     bool m_installingListing = false;

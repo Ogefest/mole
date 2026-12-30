@@ -864,10 +864,10 @@ void TestKeyboardNavigation::typingInAPreviewOpensTheFindBarHoldingWhatWasTyped(
     pane()->setCurrentIndex(row);
     settle();
     pressKey(Qt::Key_F3);
-    settle();
-
+    // Built once the file has been read, which is on another thread.
+    QVERIFY2(waitFor([this] { return findItem(QStringLiteral("findBar")) != nullptr; }, 10000),
+        "a text preview has a find bar");
     QQuickItem* bar = findItem(QStringLiteral("findBar"));
-    QVERIFY2(bar, "a text preview has a find bar");
     QVERIFY2(!bar->isVisible(), "the bar is not there until somebody looks for something");
 
     QQuickItem* body = findItem(QStringLiteral("previewText"));
@@ -900,10 +900,9 @@ void TestKeyboardNavigation::copyingFromAPreviewTakesTheTextAndNotTheLineNumbers
     pane()->setCurrentIndex(row);
     settle();
     pressKey(Qt::Key_F3);
-    settle();
-
+    QVERIFY2(waitFor([this] { return findItem(QStringLiteral("lineNumbers")) != nullptr; }, 10000),
+        "an unpaged text file has a gutter");
     QQuickItem* gutter = findItem(QStringLiteral("lineNumbers"));
-    QVERIFY2(gutter, "an unpaged text file has a gutter");
     QVERIFY2(gutter->isVisible(), "the gutter is there for a file held whole");
 
     QQuickItem* body = findItem(QStringLiteral("previewText"));

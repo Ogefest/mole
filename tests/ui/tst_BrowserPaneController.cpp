@@ -28,6 +28,8 @@
 #include <QTemporaryDir>
 #include <QUrl>
 
+#include <functional>
+
 using namespace mole;
 using namespace mole::test;
 
@@ -86,6 +88,8 @@ private slots:
     void comingBackLateShowsWhatIsThereNow();
     void comingBackSoonAsksTheDriveNothing();
     void aRelistKeepsTheFilterTheCursorAndTheTicks();
+    void aCursorMovedDuringARelistStaysWhereItWasMoved();
+    void aCursorMovedWhileComingStraightBackStaysWhereItWasMoved();
     void aRelistKeepsTheMeasuredSizesOfWhatIsStillThere();
     void aMeasurementArrivingDuringARelistIsKept();
     void nothingIsRelistedWhileAListingIsInFlightOrADriveIsAwaited();
@@ -490,6 +494,61 @@ void TestBrowserPaneController::aRelistKeepsTheFilterTheCursorAndTheTicks()
     QCOMPARE(files->uriAt(pane->currentIndex()), cursorOn);
     QCOMPARE(files->selectedUris(), QStringList { tickedOn });
     QVERIFY2(!pane->canGoBack(), "a re-listing joined the history");
+}
+
+// The rows stay on screen while a folder is read again, and the keyboard goes on
+// working on them. On a drive that takes seconds to answer, the listing that then
+// arrived put the cursor back where it had been when it was asked for. See MOLE-565.
+void TestBrowserPaneController::aCursorMovedDuringARelistStaysWhereItWasMoved()
+{
+    BrowserPaneController* pane = paneOn(QStringLiteral("mem:///docs"));
+    QVERIFY(pane);
+    const QString deep = QStringLiteral("mem:///docs/deep");
+    const QString file = QStringLiteral("mem:///docs/a.txt");
+    pane->setCurrentIndex(pane->files()->rowOfUri(deep));
+
+    // A row above both, so that keeping the row's number would not be enough.
+    m_fs->addFile(QStringLiteral("/docs/aardvark/x.txt"), QByteArray("x"));
+    auto gate = std::make_shared<QSemaphore>(0);
+    m_fs->setListGate(gate);
+    pane->refresh();
+    QVERIFY(waitFor([this] { return m_fs->listsInProgress() == 1; }));
+    pane->moveCursor(1);
+    QCOMPARE(pane->files()->uriAt(pane->currentIndex()), file);
+    gate->release(16);
+    m_fs->setListGate(nullptr);
+    QVERIFY(waitFor([pane] { return !pane->isLoading(); }));
+
+    QCOMPARE(pane->files()->rowCount(), 3);
+    QCOMPARE(pane->files()->uriAt(pane->currentIndex()), file);
+}
+
+// The same rows are on screen when a folder is left and come back to before it was
+// ever listed, which is Return and Backspace pressed one after the other.
+void TestBrowserPaneController::aCursorMovedWhileComingStraightBackStaysWhereItWasMoved()
+{
+    BrowserPaneController* pane = paneOn(QStringLiteral("mem:///docs"));
+    QVERIFY(pane);
+    const QString deep = QStringLiteral("mem:///docs/deep");
+    const QString file = QStringLiteral("mem:///docs/a.txt");
+    const auto inAndOut = [this, pane, deep](const std::function<void()>& meanwhile) {
+        pane->setCurrentIndex(pane->files()->rowOfUri(deep));
+        auto gate = std::make_shared<QSemaphore>(0);
+        m_fs->setListGate(gate);
+        pane->activate(pane->currentIndex());
+        pane->goUp();
+        meanwhile();
+        gate->release(16);
+        m_fs->setListGate(nullptr);
+        return waitFor([pane] { return !pane->isLoading(); });
+    };
+
+    QVERIFY(inAndOut([pane] { pane->moveCursor(1); }));
+    QCOMPARE(pane->files()->uriAt(pane->currentIndex()), file);
+
+    // Left alone, it is on the folder just come out of, as after any step up.
+    QVERIFY(inAndOut([] { }));
+    QCOMPARE(pane->files()->uriAt(pane->currentIndex()), deep);
 }
 
 // Folder sizes are measured by a task that writes into the model one folder at a

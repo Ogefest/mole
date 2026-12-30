@@ -11,6 +11,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <memory>
 
@@ -30,6 +31,7 @@ private slots:
 
     void aDialogIsPaintedFromItsTitleToItsFooter_data();
     void aDialogIsPaintedFromItsTitleToItsFooter();
+    void aPixelOfTheEdgeThatHappensToMatchIsNotTheGround();
     void aDriveNameSitsBesideItsTickAndIsShortenedWhenItIsLong();
     void aDiskIsNotDrawnAsTheDriveBeingEdited();
     void theOneButtonStandsAtTheEdge();
@@ -134,15 +136,9 @@ void TestDrivesDialog::aDialogIsPaintedFromItsTitleToItsFooter()
         // ground begins as far in from the left as from the right -- a pixel or two
         // apart is the edge being smoothed, and a band beside the panel is more.
         for (const int up : { 2, 4, 6, 9 }) {
-            const auto startsAt = [&shot, &frame, &ground, up](int edge, int step) {
-                int inset = 0;
-                while (inset < kCurve
-                    && !isGround(shot.pixelColor(edge + step * inset, frame.bottom() - up), ground))
-                    ++inset;
-                return inset;
-            };
-            const int left = startsAt(frame.left(), 1);
-            const int right = startsAt(frame.right(), -1);
+            const int y = frame.bottom() - up;
+            const int left = groundBegins(shot, frame.left(), 1, y, ground, kCurve);
+            const int right = groundBegins(shot, frame.right(), -1, y, ground, kCurve);
             QVERIFY2(left < kCurve && std::abs(left - right) <= 2,
                 qPrintable(QStringLiteral("%1: %2 up, the footer begins %3 in on the left and %4 on the right")
                                .arg(theme)
@@ -151,6 +147,25 @@ void TestDrivesDialog::aDialogIsPaintedFromItsTitleToItsFooter()
                                .arg(right)));
         }
     }
+}
+
+/// The two bottom corners of a dialog in Slate, as they were painted with a line of the
+/// sidebar behind the left one: its fifth pixel is the ground's colour, give or take one.
+void TestDrivesDialog::aPixelOfTheEdgeThatHappensToMatchIsNotTheGround()
+{
+    const QColor ground(0x2a, 0x30, 0x38);
+    const std::array<QRgb, 10> left { 0xff14181c, 0xff74787e, 0xff90949a, 0xff5a5e63, 0xff2b2f38, 0xff383f49,
+        0xff313842, 0xff2b3139, 0xff2a3038, 0xff2a3038 };
+    const std::array<QRgb, 10> right { 0xff14181c, 0xff14181c, 0xff14181c, 0xff14181c, 0xff1f242a, 0xff363d47,
+        0xff313842, 0xff2b3139, 0xff2a3038, 0xff2a3038 };
+    QImage row(20, 1, QImage::Format_RGB32);
+    for (int i = 0; i < 10; ++i) {
+        row.setPixel(i, 0, left[i]);
+        row.setPixel(19 - i, 0, right[i]);
+    }
+    QCOMPARE(groundBegins(row, 0, 1, 0, ground, 10), 7);
+    QCOMPARE(groundBegins(row, 19, -1, 0, ground, 10), 7);
+    QCOMPARE(groundBegins(row, 0, 1, 0, QColor(Qt::red), 10), 10);
 }
 
 void TestDrivesDialog::aDriveNameSitsBesideItsTickAndIsShortenedWhenItIsLong()

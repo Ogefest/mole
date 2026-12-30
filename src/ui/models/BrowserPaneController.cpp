@@ -1174,6 +1174,7 @@ void BrowserPaneController::load(const VfsUri& uri, bool recordHistory)
     }
 
     rememberCursor(m_current, uri);
+    m_cursorWhenAsked = m_files->uriAt(m_currentIndex);
 
     // Abandon whatever the previous location was still fetching. Without this
     // a slow mount would keep filling the pane after the user moved on.
@@ -1294,6 +1295,12 @@ void BrowserPaneController::load(const VfsUri& uri, bool recordHistory)
             // The same goes for folder sizes measured here: a re-listing keeps the
             // ones whose entry is still present. See MOLE-455.
             const bool relisting = directory == m_listedFolder;
+            // The rows of this folder were on screen while it was being read again,
+            // and the cursor could be moved on them. Where it was moved to is then
+            // where it stays, rather than where it was when the read began. See
+            // MOLE-565.
+            const QString cursorNow = m_files->uriAt(m_currentIndex);
+            const bool moved = relisting && !cursorNow.isEmpty() && cursorNow != m_cursorWhenAsked;
             if (!relisting)
                 m_files->setFilterText(QString());
             m_listedFolder = directory;
@@ -1309,7 +1316,9 @@ void BrowserPaneController::load(const VfsUri& uri, bool recordHistory)
 
             // A file someone asked to be shown wins over where the cursor was
             // last time in this folder: they said which one they meant.
-            const QString wanted = m_pendingReveal.isEmpty() ? rememberedCursor(directory) : m_pendingReveal;
+            const QString wanted = !m_pendingReveal.isEmpty() ? m_pendingReveal
+                : moved                                       ? cursorNow
+                                                              : rememberedCursor(directory);
             // A reveal of something not expected to be here answers with the folder
             // and no row, rather than with the first row -- see revealMissingFile().
             const bool missing = m_pendingRevealMissing;

@@ -21,6 +21,24 @@ inline bool isGround(const QColor& seen, const QColor& ground)
         && std::abs(seen.blue() - ground.blue()) <= kRounding;
 }
 
+/// How far in from `edge` along row `y` the ground begins, walking by `step`; `limit`
+/// when it does not begin before that.
+///
+/// Where it goes on, and not the first pixel that matches: on a smoothed corner the
+/// hairline is mixed with whatever is behind the popup, and that can be the ground's
+/// colour by chance. See MOLE-565.
+inline int groundBegins(const QImage& shot, int edge, int step, int y, const QColor& ground, int limit)
+{
+    constexpr int kInARow = 3;
+    int run = 0;
+    for (int inset = 0; inset < limit; ++inset) {
+        run = isGround(shot.pixelColor(edge + step * inset, y), ground) ? run + 1 : 0;
+        if (run == kInARow)
+            return inset - kInARow + 1;
+    }
+    return limit;
+}
+
 /// The rectangle a popup covers, in window coordinates. Taken from the item its
 /// contents hang off, because a Popup is not an item and cannot be asked.
 inline QRect popupFrame(const QObject* popup)
