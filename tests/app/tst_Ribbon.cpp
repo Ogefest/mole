@@ -3,6 +3,7 @@
 #include "support/QmlAppHarness.h"
 #include "support/TestSupport.h"
 #include "ui/AppController.h"
+#include "ui/Palette.h"
 #include "ui/models/CommandPaletteModel.h"
 #include "ui/models/FileListModel.h"
 #include "ui/models/TabsModel.h"
@@ -12,6 +13,10 @@
 #include <QSet>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
 
 using namespace mole;
 using namespace mole::test;
@@ -38,6 +43,8 @@ private slots:
     void theChoiceAndTheFoldSurviveARestart();
     void atANarrowWidthEverythingIsBehindTheOverflowButton();
     void theRibbonTheMenuAndThePaletteOfferTheSameActions();
+    void whatIsUnderThePointerStandsOutInEveryTheme();
+    void aCheckedEntryIsRecognisableWithoutHoveringIt();
 
 private:
     QObject* ribbon() const { return m_harness->item(QStringLiteral("ribbon")); }
@@ -346,6 +353,145 @@ void TestRibbon::theRibbonTheMenuAndThePaletteOfferTheSameActions()
 
     QCOMPARE(onTheRibbon, menu);
     QCOMPARE(inThePalette, runnable);
+}
+
+namespace {
+
+/// What an item's `color` comes to on screen, laid over what is behind it: a
+/// `transparent` fill is the ground, and saying so by comparing colours is what
+/// keeps this case from having to know any token's name.
+QColor over(const QColor& ground, const QColor& paint)
+{
+    const double a = paint.alphaF();
+    const auto mix = [a](int below, int above) { return qRound(below * (1.0 - a) + above * a); };
+    return QColor(mix(ground.red(), paint.red()), mix(ground.green(), paint.green()),
+        mix(ground.blue(), paint.blue()));
+}
+
+/// The colour directly behind `item`: the nearest painted thing it stands in, or
+/// the window's own ground when there is none.
+QColor groundBehind(QQuickWindow* window, const QQuickItem* item)
+{
+    for (const QQuickItem* at = item->parentItem(); at; at = at->parentItem()) {
+        const QVariant colour = at->property("color");
+        if (colour.isValid() && colour.value<QColor>().alpha() == 255)
+            return colour.value<QColor>();
+    }
+    return window->color();
+}
+
+/// What a control's own background draws, as it lands on what is behind it.
+QColor drawnBehindTheLabel(QQuickWindow* window, const QQuickItem* control)
+{
+    const QColor ground = groundBehind(window, control);
+    const auto* background = control->property("background").value<QQuickItem*>();
+    if (!background)
+        return ground;
+    return over(ground, background->property("color").value<QColor>());
+}
+
+/// Far enough apart to be seen, which `!=` does not say: two greys a single step
+/// apart are different values and one colour to the eye. WCAG's ratio, and the
+/// floor is the least the shipped palette puts between two of its own grounds --
+/// the window and the panel in Midnight.
+double contrast(const QColor& a, const QColor& b)
+{
+    const auto luminance = [](const QColor& c) {
+        const auto channel
+            = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF());
+    };
+    const double la = luminance(a);
+    const double lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+constexpr double kSeen = 1.07;
+
+} // namespace
+
+/// The states were drawn, in exactly the colour of what they were drawn on: a
+/// hovered button filled itself with the window's colour while standing on the
+/// window's colour. So this compares the colours that come out, in every theme,
+/// and never a token's name -- a later theme that gives two of them one value
+/// fails here. See MOLE-551.
+void TestRibbon::whatIsUnderThePointerStandsOutInEveryTheme()
+{
+    // Narrow, so the overflow button is there to be hovered as well.
+    m_harness->window()->resize(620, 700);
+    m_harness->app()->setRibbonShown(true);
+    QVERIFY(m_harness->until([this] { return ribbon() != nullptr; }));
+    ribbon()->setProperty("currentSection", sectionIndex(QStringLiteral("Operations")));
+    m_harness->settle();
+
+    QStringList failures;
+    const auto apart = [&failures](const QString& what, const QColor& a, const QColor& b) {
+        const double ratio = contrast(a, b);
+        if (ratio < kSeen)
+            failures.append(
+                QStringLiteral("%1: %2 on %3 is %4:1").arg(what, a.name(), b.name()).arg(ratio, 0, 'f', 3));
+    };
+
+    for (const QString& theme : Palette::themeNames()) {
+        m_harness->app()->setTheme(theme);
+        m_harness->settle();
+
+        QQuickItem* body = m_harness->item(QStringLiteral("ribbonBody"));
+        QVERIFY(body);
+        const QColor bodyGround = groundBehind(m_harness->window(), body);
+        const QColor tabRowGround = ribbon()->property("color").value<QColor>();
+        apart(theme + QStringLiteral(", the buttons' ground against the window's"), bodyGround,
+            m_harness->window()->color());
+        apart(theme + QStringLiteral(", the buttons' ground against the tab row's"), bodyGround, tabRowGround);
+
+        QQuickItem* button = nullptr;
+        for (QQuickItem* candidate : m_harness->items(QStringLiteral("ribbonButton"))) {
+            if (!button && candidate->isVisible() && candidate->isEnabled())
+                button = candidate;
+        }
+        QQuickItem* tab = nullptr;
+        for (QQuickItem* candidate : m_harness->items(QStringLiteral("ribbonTab"))) {
+            if (!tab && candidate->property("index").toInt() != ribbon()->property("currentSection").toInt())
+                tab = candidate;
+        }
+        QQuickItem* overflow = m_harness->item(QStringLiteral("ribbonOverflow"));
+        const QList<std::pair<QString, QQuickItem*>> hoverable { { QStringLiteral("a button"), button },
+            { QStringLiteral("an inactive tab"), tab },
+            { QStringLiteral("the overflow button"), overflow } };
+        for (const auto& [name, control] : hoverable) {
+            QVERIFY2(control && control->isVisible(), qPrintable(name));
+            QQuickItem* const under = control;
+            QVERIFY2(m_harness->until([this, under] {
+                m_harness->moveTo(m_harness->centreOf(under));
+                return under->property("hovered").toBool();
+            }),
+                qPrintable(theme + QStringLiteral(": the pointer never reached ") + name));
+            apart(theme + QStringLiteral(", ") + name + QStringLiteral(" under the pointer"),
+                drawnBehindTheLabel(m_harness->window(), control),
+                groundBehind(m_harness->window(), control));
+        }
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+}
+
+/// View → Ribbon is on while the ribbon is on the screen, so there is always a
+/// checked entry to look at. See MOLE-551.
+void TestRibbon::aCheckedEntryIsRecognisableWithoutHoveringIt()
+{
+    m_harness->app()->setRibbonShown(true);
+    QVERIFY(m_harness->until([this] { return ribbon() != nullptr; }));
+    ribbon()->setProperty("currentSection", sectionIndex(QStringLiteral("View")));
+    m_harness->settle();
+
+    for (const QString& theme : Palette::themeNames()) {
+        m_harness->app()->setTheme(theme);
+        m_harness->settle();
+        QQuickItem* checked = buttonFor(QStringLiteral("mole.view.ribbon"));
+        QVERIFY(checked);
+        QVERIFY(!checked->property("hovered").toBool());
+        const double ratio = contrast(drawnBehindTheLabel(m_harness->window(), checked),
+            groundBehind(m_harness->window(), checked));
+        QVERIFY2(ratio >= kSeen, qPrintable(QStringLiteral("%1: %2:1").arg(theme).arg(ratio)));
+    }
 }
 
 MOLE_TEST_MAIN_GUI(TestRibbon)

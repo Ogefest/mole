@@ -25,6 +25,12 @@ import QtQuick.Layouts
 // - Height. Double-click a tab to fold the ribbon to its tab row; a tab clicked
 //   while folded opens its buttons over the content until one is used.
 //
+// Two grounds, and they are the window's and the panel's in that order: the tab
+// row is drawn on the shell's own colour and the buttons on a strip raised off it,
+// so the ribbon reads as a thing on the window rather than as more of the window.
+// Everything on it says when it is under the pointer, in a colour its own ground
+// is not -- which tst_Ribbon asks of every theme. See MOLE-551.
+//
 // See MOLE-546.
 Rectangle {
     id: ribbon
@@ -40,7 +46,7 @@ Rectangle {
     readonly property int buttonHeight: 62
     readonly property int groupPadding: 12
 
-    color: App.colour.panel
+    color: App.colour.window
     implicitHeight: tabRow.height + (collapsed ? 0 : bodyFrame.height)
 
     // The current section's entries, as its groups. A group sits where its
@@ -101,6 +107,19 @@ Rectangle {
         flyout.close()
     }
 
+    // What a button on the raised strip stands on: nothing until it is hovered,
+    // pressed or on. One of these, because the overflow button is a button on the
+    // ribbon like the rest and used to draw whatever the style gave it.
+    component ButtonGround: Rectangle {
+        required property var control
+        property bool on: false
+        radius: 3
+        color: control.down || on ? App.colour.selection
+               : control.enabled && control.hovered ? App.colour.hover : "transparent"
+        border.width: on ? 1 : 0
+        border.color: App.colour.accent
+    }
+
     // --- the tab row ------------------------------------------------------
 
     Row {
@@ -112,20 +131,39 @@ Rectangle {
         Repeater {
             model: ribbon.sections
             delegate: ToolButton {
+                id: tab
                 required property var modelData
                 required property int index
+                readonly property bool current: index === ribbon.currentSection
+                                                && (!ribbon.collapsed || flyout.opened)
                 objectName: "ribbonTab"
                 height: tabRow.height
                 focusPolicy: Qt.NoFocus
+                // Stated rather than inherited, as the sidebar's rows do: the
+                // default follows a platform hint. See Sidebar.qml.
+                hoverEnabled: true
                 checkable: false
                 text: modelData.title
                 font.pixelSize: App.secondaryTextSize
-                palette.buttonText: index === ribbon.currentSection && (!ribbon.collapsed || flyout.opened)
-                                    ? App.colour.accent : App.colour.text
+                palette.buttonText: current ? App.colour.accent : App.colour.text
+                // The current tab is the colour of the strip it opens, so the two
+                // read as one piece, and it carries a line along its top edge:
+                // told apart by shape as well as by the colour of its text.
+                //
+                // Under the pointer it is `border` and not `hover`: these stand on
+                // the window's ground rather than the panel's, and the light themes
+                // keep `hover` within a shade of that -- 1.04:1 in Paper, which is a
+                // state drawn and not seen. `border` is the next step the same way.
                 background: Rectangle {
-                    color: index === ribbon.currentSection && (!ribbon.collapsed || flyout.opened)
-                           ? App.colour.window : "transparent"
-                    radius: 3
+                    color: tab.current ? App.colour.panel
+                           : tab.hovered ? App.colour.border : "transparent"
+                    Rectangle {
+                        objectName: "ribbonTabMark"
+                        visible: tab.current
+                        width: parent.width
+                        height: 2
+                        color: App.colour.accent
+                    }
                 }
                 contentItem: Label {
                     text: parent.text
@@ -192,18 +230,16 @@ Rectangle {
                                 width: ribbon.buttonWidth
                                 height: ribbon.buttonHeight
                                 focusPolicy: Qt.NoFocus
+                                hoverEnabled: true
                                 enabled: modelData.enabled
                                 ToolTip.visible: hovered
                                 ToolTip.delay: 600
                                 ToolTip.text: modelData.shortcut
                                               ? modelData.title + "  (" + modelData.shortcut + ")"
                                               : modelData.title
-                                background: Rectangle {
-                                    radius: 3
-                                    color: button.modelData.checked ? App.colour.window
-                                           : button.hovered ? App.colour.window : "transparent"
-                                    border.width: button.modelData.checked ? 1 : 0
-                                    border.color: App.colour.accent
+                                background: ButtonGround {
+                                    control: button
+                                    on: button.modelData.checked
                                 }
                                 contentItem: Column {
                                     spacing: 4
@@ -252,6 +288,7 @@ Rectangle {
         }
 
         ToolButton {
+            id: overflowButton
             objectName: "ribbonOverflow"
             visible: body.arranged.overflow.length > 0
             anchors.right: parent.right
@@ -260,8 +297,10 @@ Rectangle {
             height: ribbon.buttonHeight
             y: 2
             focusPolicy: Qt.NoFocus
+            hoverEnabled: true
             ToolTip.visible: hovered
             ToolTip.text: "More"
+            background: ButtonGround { control: overflowButton }
             contentItem: Item {
                 Icon {
                     anchors.centerIn: parent
@@ -300,7 +339,7 @@ Rectangle {
         width: parent.width
         height: ribbon.collapsed ? 0 : inlineBody.implicitHeight
         visible: !ribbon.collapsed
-        color: App.colour.window
+        color: App.colour.panel
 
         SectionBody {
             id: inlineBody
@@ -314,7 +353,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         width: parent.width
         height: 1
-        color: App.colour.divider
+        color: App.colour.border
     }
 
     // Folded: a tab clicked opens its buttons over the content, and using one
@@ -333,8 +372,8 @@ Rectangle {
         modal: false
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         background: Rectangle {
-            color: App.colour.window
-            border.color: App.colour.divider
+            color: App.colour.panel
+            border.color: App.colour.border
         }
         contentItem: SectionBody {
             implicitWidth: ribbon.width
