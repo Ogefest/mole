@@ -2,7 +2,9 @@
 #include "support/TestSupport.h"
 #include "ui/models/TaskListModel.h"
 
+#include "core/tasks/FolderSizesTask.h"
 #include "core/tasks/TaskManager.h"
+#include "core/vfs/backends/MemoryFileSystem.h"
 
 #include <QSignalSpy>
 #include <QThread>
@@ -73,6 +75,7 @@ private slots:
     void hidesBackgroundHousekeeping();
     void doesNotCountHousekeepingAsRunning();
     void summaryIsNotifiedNotPolled();
+    void measuringFoldersIsARowThatCanBeStopped();
 
 private:
     std::unique_ptr<TaskManager> m_tasks;
@@ -209,6 +212,39 @@ void TestTaskListModel::doesNotCountHousekeepingAsRunning()
 
     quiet->release();
     real->release();
+}
+
+void TestTaskListModel::measuringFoldersIsARowThatCanBeStopped()
+{
+    // The strip read "No background work" through a measurement that ran for
+    // minutes, because the task called itself housekeeping. See MOLE-555.
+    build();
+    // A drive that takes its time, so the walk is still going when it is stopped.
+    auto slow = std::make_shared<MemoryFileSystem>();
+    for (const QString& name : { QStringLiteral("one"), QStringLiteral("two"), QStringLiteral("three") })
+        slow->addFile(QStringLiteral("/%1/a.bin").arg(name), QByteArray(100, 'a'));
+    slow->setListDelayMs(300);
+    auto* task = new FolderSizesTask(slow,
+        { VfsUri::fromString(QStringLiteral("mem://slow/one")),
+            VfsUri::fromString(QStringLiteral("mem://slow/two")),
+            VfsUri::fromString(QStringLiteral("mem://slow/three")) });
+    int measured = 0;
+    connect(task, &FolderSizesTask::folderSized, task, [&measured] { ++measured; });
+    m_tasks->submit(task);
+
+    QCOMPARE(m_model->rowCount(), 1);
+    QCOMPARE(m_model->index(0, 0).data(TaskListModel::TitleRole).toString(),
+        QStringLiteral("Measure 3 folders"));
+    QVERIFY(waitFor([task] { return task->state() == Task::State::Running; }));
+    QCOMPARE(m_model->activeCount(), 1);
+
+    m_model->cancel(0);
+    QVERIFY(waitFor([task] { return task->isFinished(); }, 15000));
+    QCOMPARE(task->state(), Task::State::Cancelled);
+    QVERIFY2(measured < 3, "stopping the row did not stop the walk");
+    // And it is still there to say it ran.
+    QCOMPARE(m_model->rowCount(), 1);
+    QCOMPARE(m_model->finishedCount(), 1);
 }
 
 MOLE_TEST_MAIN(TestTaskListModel)

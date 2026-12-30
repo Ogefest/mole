@@ -14,9 +14,6 @@ FolderSizesTask::FolderSizesTask(FileSystemPtr fileSystem, QList<VfsUri> folders
     , m_folders(std::move(folders))
 {
     noteRunsOn(m_fileSystem);
-    // Nobody is waiting on this to carry on working, so it belongs with the
-    // background jobs rather than in front of the window.
-    setBackground(true);
 }
 
 void FolderSizesTask::run()
@@ -57,6 +54,9 @@ void FolderSizesTask::run()
         // one unreadable subdirectory should not blank out the answer.
         emit folderSized(folder, bytes, files);
 
+        // By folder, which is the only part of this that is known in advance. One
+        // folder therefore says nothing until it is finished, and the bar stays
+        // indeterminate: how much is inside it is the question being asked.
         ++done;
         setProgress(static_cast<int>(done * 100 / m_folders.size()));
     }

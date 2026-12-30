@@ -27,6 +27,8 @@ private slots:
     void countsFilesButNotTheFoldersThemselves();
     void cancellingStopsWithoutReportingAHalfTotal();
     void reportsWhatItCanReadOfAnUnreadableTree();
+    void isAJobSomebodyAskedFor();
+    void progressMovesAsEachFolderIsFinished();
 
 private:
     struct Sized
@@ -196,6 +198,32 @@ void TestFolderSizesTask::reportsWhatItCanReadOfAnUnreadableTree()
     // the walker skipped the folder (500) or read it (9500), so it could not tell
     // the two outcomes apart -- which is the whole question.
     QCOMPARE(seen.first().bytes, qint64(500));
+}
+
+void TestFolderSizesTask::isAJobSomebodyAskedFor()
+{
+    // Somebody chose *Folder sizes*, and it can run for as long as an analysis.
+    // `isBackground()` reads as "nothing waits for this", which is true of it, and
+    // means "housekeeping nobody asked for", which is not: marked that way it never
+    // had a row in the task strip, so a walk over a slow drive could be neither
+    // watched nor stopped, left no line in the log and did not show the drive as
+    // busy. Nor is it one of a crowd. See MOLE-555.
+    const FolderSizesTask task(m_fs, { m_tree->rootUri() });
+    QVERIFY(!task.isBackground());
+    QVERIFY(!task.isOneOfMany());
+}
+
+void TestFolderSizesTask::progressMovesAsEachFolderIsFinished()
+{
+    QList<VfsUri> folders;
+    for (const QString& relative : { QStringLiteral("small"), QStringLiteral("big"), QStringLiteral("empty") })
+        folders.append(m_tree->rootUri().child(relative));
+    auto* task = new FolderSizesTask(m_fs, folders);
+    QList<int> reported;
+    connect(task, &Task::progressChanged, task, [&reported, task] { reported.append(task->progress()); });
+    m_tasks->submit(task);
+    QVERIFY(waitFor([task] { return task->isFinished(); }, 15000));
+    QCOMPARE(reported, QList<int>({ 33, 66, 100 }));
 }
 
 MOLE_TEST_MAIN(TestFolderSizesTask)
