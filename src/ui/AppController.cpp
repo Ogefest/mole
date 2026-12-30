@@ -586,9 +586,9 @@ bool AppController::initialise(std::vector<std::unique_ptr<IPlugin>> builtIns, Q
     connect(m_colour, &Palette::changed, this, &AppController::scheduleActionsRefresh);
 
     // Whether *Paste* has anything to paste. There is no clipboard without a
-    // QGuiApplication, and the headless tests run without one: no platform is
-    // what that looks like from here, and asking for the clipboard would warn.
-    if (!QGuiApplication::platformName().isEmpty()) {
+    // QGuiApplication, and the headless tests run without one, where asking for the
+    // clipboard would warn.
+    if (qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
         connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &AppController::noteClipboard);
         noteClipboard();
     }

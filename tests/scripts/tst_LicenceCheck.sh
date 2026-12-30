@@ -249,6 +249,20 @@ else
     said "no Qt symbols compiled into the binary"
 fi
 
+begin "a binary that only calls into Qt is not taken for one with Qt inside it"
+# QCoreApplication::instance() is inline in Qt's header, so an unoptimised build that
+# calls it defines a weak copy. The check read that as a static Qt, and the code was
+# changed to go round it. See MOLE-562.
+nm -DC --defined-only "$MOLE_INLINE_QT_CALLER" > "$SHELLTEST_TMP/symbols"
+grep -q ' W QCoreApplication::instance()' "$SHELLTEST_TMP/symbols" \
+    || fail "the fixture has no copy of QCoreApplication::instance() in it, so this asks nothing"
+bundle_at "$SHELLTEST_TMP/caller"
+cp "$MOLE_INLINE_QT_CALLER" "$SHELLTEST_TMP/caller/usr/bin/mole"
+check_from_elsewhere "$SHELLTEST_TMP/caller/usr/bin/mole" "$SHELLTEST_TMP/caller"
+exited 0
+said "Qt is dynamically linked"
+said "no Qt symbols compiled into the binary"
+
 begin "a binary that really does define a Qt symbol is refused"
 # The other half: a check that never fails is indistinguishable from one that
 # passes. This is the smallest thing that looks like a statically linked Qt --

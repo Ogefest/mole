@@ -150,7 +150,14 @@ check_binary() {
     #    The dynamic symbol table survives stripping, and the executable is built
     #    with ENABLE_EXPORTS, so a statically linked Qt would still show in
     #    .dynsym. See MOLE-355.
-    if grep -qE ' [TW] (QQuickItem|QQmlEngine|QCoreApplication)::' \
+    #
+    #    `T` and not `W`. A weak definition is what a compiler leaves for a function
+    #    a header defines inline, and Qt's headers define some of these: an
+    #    unoptimised build that calls QCoreApplication::instance() has a copy of its
+    #    own and nothing static about it. What Qt keeps in its own objects is `T`,
+    #    and those are the ones that would be here if they had been linked in. See
+    #    MOLE-562.
+    if grep -qE ' T (QQuickItem|QQmlEngine|QCoreApplication)::' \
             <<<"$(nm -DC --defined-only "$bin" 2>/dev/null)"; then
         bad "Qt symbols are defined inside the binary -- Qt appears to be static"
     else

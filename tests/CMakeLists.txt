@@ -270,10 +270,16 @@ if(BASH_PROGRAM)
     set_tests_properties(tst_InheritedEnvironment PROPERTIES TIMEOUT 300)
 
     if(NOT MOLE_CORE_ONLY)
-        set_property(TEST tst_InheritedEnvironment APPEND PROPERTY
-                     ENVIRONMENT "MOLE_BINARY=$<TARGET_FILE:mole>")
-        set_property(TEST tst_LicenceCheck APPEND PROPERTY
-                     ENVIRONMENT "MOLE_BINARY=$<TARGET_FILE:mole>")
+        # What tst_LicenceCheck holds up beside a static Qt: an ordinary program with
+        # an inline function of Qt's in it, exporting its symbols as Mole does.
+        add_executable(inline_qt_caller support/InlineQtCaller.cpp)
+        target_link_libraries(inline_qt_caller PRIVATE Qt6::Core)
+        target_compile_options(inline_qt_caller PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O0>)
+        set_target_properties(inline_qt_caller PROPERTIES ENABLE_EXPORTS ON)
+
+        set_property(TEST tst_InheritedEnvironment tst_LicenceCheck APPEND PROPERTY
+                     ENVIRONMENT "MOLE_BINARY=$<TARGET_FILE:mole>"
+                                 "MOLE_INLINE_QT_CALLER=$<TARGET_FILE:inline_qt_caller>")
     endif()
     if(NOT MOLE_CORE_ONLY)
         set_property(TEST tst_Version APPEND PROPERTY
