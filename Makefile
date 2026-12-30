@@ -368,11 +368,17 @@ bundle: onnxruntime
 	@cp -r licenses dist/
 	@scripts/licence-check.sh dist/usr/bin/mole dist
 
+# How a suite is started outside ctest. The same question ctest asks: did it run to
+# its last case, not only what it exited with. Without it a walkthrough that stopped
+# part way left the rest of the guide's pictures as they were, and said nothing.
+# See tests/support/run-suite.cmake and MOLE-558.
+RUN_SUITE := cmake -P tests/support/run-suite.cmake --
+
 ## screenshots: run the walkthrough and write pictures of each verified state
 screenshots: build
 	@rm -rf $(BUILD_DIR)/screenshots
 	@QT_QPA_PLATFORM=offscreen MOLE_SCREENSHOT_DIR=$(BUILD_DIR)/screenshots \
-		$(BUILD_DIR)/tests/tst_Walkthrough
+		$(RUN_SUITE) $(BUILD_DIR)/tests/tst_Walkthrough
 	@echo ""
 	@echo "  screenshots: $(BUILD_DIR)/screenshots"
 

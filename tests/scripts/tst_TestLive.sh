@@ -99,6 +99,19 @@ grep -q "^ *FAIL " "$SCRIPT_OUTPUT" && fail "the timeout was reported as a FAIL"
 # Nor for a skip, which the release gate refuses for a different reason.
 grep -qE '^[[:space:]]*SKIP' "$SCRIPT_OUTPUT" && fail "the timeout was reported as a SKIP"
 
+begin "a suite that stops before its last case is not reported as ok"
+# Status 0 and no totals: what a test binary looks like when the application in it
+# ended the process. See MOLE-558.
+build=$(fake_build)
+printf '%s\n' '#!/usr/bin/env bash' \
+    "echo 'INFO   : TestFtpFileSystem::initTestCase() entering'" \
+    "echo 'PASS   : TestFtpFileSystem::initTestCase()'" \
+    > "$build/tests/tst_FtpFileSystem"
+run_live "$build" MOLE_LIVE_CASE_DEADLINE=30
+exited 1
+said "tst_FtpFileSystem stopped before its last case"
+said "5 ran, 0 skipped, 1 failed"
+
 begin "a suite that finishes inside the deadline is untouched"
 build=$(fake_build)
 run_live "$build" MOLE_LIVE_CASE_DEADLINE=30

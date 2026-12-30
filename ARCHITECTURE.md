@@ -332,6 +332,11 @@ Schema changes are append-only migrations keyed off `PRAGMA user_version`.
   `setFault()` and `setListDelayMs()` reproduce "the NAS went away mid-scan" and
   "this mount is slow" without needing a NAS.
 - `make asan` runs everything under AddressSanitizer, UBSan and leak detection.
+- **A suite has passed when it reached its last case, not when it exited with 0.**
+  An application that ends its own process takes the test binary with it, and
+  `ctest` alone calls that a pass. So every suite is started through
+  `tests/support/run-suite.cmake`, which wants the exit status and QtTest's
+  `Totals:` line both, wherever it is started from.
 - **A small machine is a different machine, and this is how to be one:**
 
   ```sh

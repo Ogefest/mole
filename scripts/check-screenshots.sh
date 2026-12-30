@@ -46,6 +46,9 @@ set -uo pipefail
 BUILD="${1:-build/debug}"
 COMPARE="$BUILD/compare-shots"
 WALKTHROUGH="$BUILD/tests/tst_Walkthrough"
+# Two runs that stopped at the same place would agree with each other perfectly.
+# See MOLE-558.
+RUN_SUITE="$(dirname "${BASH_SOURCE[0]}")/../tests/support/run-suite.cmake"
 
 [ -x "$WALKTHROUGH" ] || { echo "Build first: no $WALKTHROUGH" >&2; exit 2; }
 [ -x "$COMPARE" ] || { echo "Build first: no $COMPARE" >&2; exit 2; }
@@ -104,7 +107,8 @@ trap 'rm -rf "$first" "$second"' EXIT
 
 for pass in "$first" "$second"; do
     printf 'taking the pictures into %s\n' "$pass"
-    if ! QT_QPA_PLATFORM=offscreen MOLE_SCREENSHOT_DIR="$pass" "$WALKTHROUGH" >"$pass/.log" 2>&1; then
+    if ! QT_QPA_PLATFORM=offscreen MOLE_SCREENSHOT_DIR="$pass" \
+            cmake -P "$RUN_SUITE" -- "$WALKTHROUGH" >"$pass/.log" 2>&1; then
         echo "the walkthrough failed; the pictures are not worth comparing" >&2
         tail -30 "$pass/.log" >&2
         exit 2

@@ -214,7 +214,11 @@ bool TestSidebar::configureLockedDrive(const QString& name)
     // store rather than the settings file -- which is what makes the drive
     // depend on the store being open.
     QVariantMap values;
-    values.insert(QStringLiteral("host"), QStringLiteral("nas.local"));
+    // An address and a port nothing answers on, so the connection is refused at once
+    // wherever this runs. A `.local` name takes five seconds to be refused on some
+    // networks, and every case here that configures a drive paid it. See MOLE-558.
+    values.insert(QStringLiteral("host"), QStringLiteral("127.0.0.1"));
+    values.insert(QStringLiteral("port"), QStringLiteral("9"));
     // Every field the backend insists on, so building it succeeds and the drive
     // really does connect. Without the user name create() refuses before any I/O,
     // and a test meaning to watch a drive connect watches it fail instead.
@@ -224,7 +228,7 @@ bool TestSidebar::configureLockedDrive(const QString& name)
         return false;
 
     // **Saving a drive checks it**, and the check is a task that opens an SFTP
-    // connection to a host that is not there. Waited out rather than left in
+    // connection to a port nobody answers on. Waited out rather than left in
     // flight: the application is torn down two lines below, and a check still
     // running then holds a backend and its curl pool on a worker thread -- which
     // LeakSanitizer reports as leaked, because from where it stands that is what

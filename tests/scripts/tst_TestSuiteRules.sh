@@ -358,6 +358,52 @@ if [ -s "$SHELLTEST_TMP/silent" ]; then
     sed 's/^/    /' "$SHELLTEST_TMP/silent"
 fi
 
+begin "a suite is only ever started through run-suite.cmake"
+# The exit status is half of the answer: a process that ends early with status 0
+# has not passed, and tst_Walkthrough did that for a day with ctest calling it
+# green. run-suite.cmake asks for the other half, so what is held here is that
+# nothing starts a suite's binary past it -- neither a new add_test() nor a recipe
+# or a script that runs one by hand. See MOLE-558.
+: > "$SHELLTEST_TMP/direct"
+awk '
+    /^[ \t]*#/ { next }
+    /(^|[^_a-z])add_test\(/ { collecting = 1; text = ""; line = FNR }
+    collecting {
+        text = text " " $0
+        opens = gsub(/\(/, "("); closes = gsub(/\)/, ")")
+        balance += opens - closes
+        if (balance <= 0) {
+            collecting = 0; balance = 0; calls++
+            if (text !~ /run-suite\.cmake/ && text !~ /BASH_PROGRAM/)
+                printf "tests/CMakeLists.txt:%d: %s\n", line, text
+        }
+    }
+    END { if (!calls) print "tests/CMakeLists.txt: no add_test() found at all -- has the helper been renamed?" }
+' tests/CMakeLists.txt >> "$SHELLTEST_TMP/direct"
+# In a recipe or a script, a suite is started when its path -- or a variable that
+# holds one -- is the command: the first word once the assignments and the words
+# that only introduce a command are taken off.
+python3 - >> "$SHELLTEST_TMP/direct" <<'PY'
+import glob
+import re
+
+suite = re.compile(r'"?(\$[({]?BUILD(_DIR)?[)}]?|build/\w+)/tests/tst_\w+"?$|"?\$\{?(WALKTHROUGH|binary)\}?"?$')
+introduces = re.compile(r'(\w+=("[^"]*"|\S*)|if|while|!|then|do|exec|setsid|time|env)$')
+for path in ["Makefile"] + sorted(glob.glob("scripts/**/*.sh", recursive=True)):
+    text = open(path, encoding="utf-8").read().replace("\\\n", " ")
+    for line in text.split("\n"):
+        for command in re.split(r"\|\|?|&&|;|\$\(", line.strip().lstrip("@")):
+            words = re.findall(r'\w+="[^"]*"\S*|\S+', command)
+            while words and introduces.match(words[0]):
+                words.pop(0)
+            if words and suite.match(words[0]):
+                print(f"{path}: {' '.join(line.split())}")
+PY
+if [ -s "$SHELLTEST_TMP/direct" ]; then
+    fail "a suite is started without asking whether it reached its last case"
+    sed 's/^/    /' "$SHELLTEST_TMP/direct"
+fi
+
 begin "nothing in the suite waits for a fixed number of milliseconds"
 # **A test for a race waits for a condition, never for a clock.** The fast tier
 # runs on a hosted runner on every push (ADR-0086), which is the loaded machine

@@ -4195,7 +4195,13 @@ void TestWalkthrough::openingALockedDriveAsksForThePassphraseAndThenGoesThere()
     QVERIFY(opened.wait(30000));
     QVERIFY(m_harness->app()->credentialsUnlocked());
     QVariantMap values;
-    values.insert(QStringLiteral("host"), QStringLiteral("nas.local"));
+    // An address rather than a name, and a port nothing answers on, so connecting is
+    // refused at once whatever this machine's network is. It was `nas.local`, and
+    // where a `.local` name takes five seconds to be refused the application was torn
+    // down with the lookup still going -- which ends the process, and with it the
+    // suite. See MOLE-558.
+    values.insert(QStringLiteral("host"), QStringLiteral("127.0.0.1"));
+    values.insert(QStringLiteral("port"), QStringLiteral("9"));
     // Every field the backend insists on, so building it succeeds and the drive
     // really does connect. Without the user name create() refuses before any I/O,
     // and a test meaning to watch a drive connect watches it fail instead.
@@ -4203,7 +4209,9 @@ void TestWalkthrough::openingALockedDriveAsksForThePassphraseAndThenGoesThere()
     values.insert(QStringLiteral("password"), QStringLiteral("not-a-real-password"));
     QVERIFY(m_harness->app()->saveDrive(QString(), QStringLiteral("Office NAS"), QStringLiteral("sftp"),
         QStringLiteral("sftp"), QString(), values));
-    m_harness->settle(4);
+    // Saving a drive checks it, on a task. Waited out rather than left in flight: the
+    // application is about to be torn down.
+    QVERIFY(m_harness->until([this] { return m_harness->app()->tasks()->activeCount() == 0; }));
 
     // Started again, because a store that is shut at startup is what somebody
     // actually meets and is not a state a running application can be talked
@@ -4262,7 +4270,7 @@ void TestWalkthrough::openingALockedDriveAsksForThePassphraseAndThenGoesThere()
     QVERIFY2(!m_harness->app()->credentialsNeeded(), "the store is open");
 
     // And the journey finishes on its own. Where the listing ends up is the
-    // connection's business -- there is no host called nas.local -- but the pane
+    // connection's business -- nothing answers on that port -- but the pane
     // has to have gone to the drive that was asked for rather than staying put.
     QVERIFY(m_harness->until([this, root] { return pane()->currentUri().startsWith(root); }));
 }

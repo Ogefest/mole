@@ -15,6 +15,7 @@
 #
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/ssh-options.sh"
+RUN_SUITE="$(dirname "${BASH_SOURCE[0]}")/../../tests/support/run-suite.cmake"
 
 ADDRESS="${MOLE_TESTBED_ADDRESS:-}"
 ACCOUNT="${MOLE_TESTBED_ACCOUNT:-moletest}"
@@ -141,10 +142,14 @@ export QTEST_FUNCTION_TIMEOUT="${QTEST_FUNCTION_TIMEOUT:-900000}"
 # started -- a child holding a connection is exactly what a stuck case leaves
 # behind. Polled once a second rather than read line by line, because a case that
 # is stuck prints nothing, and nothing is what this has to notice.
+#
+# Through run-suite.cmake, so a suite that ended before its last case is a failure
+# whatever it exited with: without it such a suite was reported `ok` here with an
+# empty total beside it. See MOLE-558.
 run_suite() {
     local binary="$1" log
     log=$(mktemp)
-    setsid "$binary" -v1 > "$log" 2>&1 &
+    setsid cmake -P "$RUN_SUITE" -- "$binary" -v1 > "$log" 2>&1 &
     local pid=$!
     local current="the start of the suite" entered=$SECONDS seen=0 lines next_beat=$HEARTBEAT
     timed_out=""

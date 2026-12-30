@@ -124,6 +124,17 @@ target_compile_definitions(mole_test_support
 # is a trap: it goes red for whoever adds the next suite, for a reason they did not
 # cause. See lsan.supp for what each entry is and why it cannot be freed here.
 
+# Every C++ suite is started through support/run-suite.cmake, which asks for the
+# exit status *and* for the line QtTest prints after the last case: a process that
+# ends early with status 0 is otherwise a suite that passed. Nothing in this
+# directory calls add_test() on a suite's binary directly, and
+# tst_TestSuiteRules.sh holds that. See MOLE-558.
+function(mole_run_suite name suite)
+    add_test(NAME ${name}
+             COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/support/run-suite.cmake
+                     -- $<TARGET_FILE:${suite}> ${ARGN})
+endfunction()
+
 function(mole_add_test name)
     cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
     if(NOT ARG_SOURCES)
@@ -132,7 +143,7 @@ function(mole_add_test name)
 
     qt_add_executable(${name} ${ARG_SOURCES})
     target_link_libraries(${name} PRIVATE mole_test_support ${ARG_LIBS} mole_flags)
-    add_test(NAME ${name} COMMAND ${name})
+    mole_run_suite(${name} ${name})
     set_tests_properties(${name} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp"
         TIMEOUT 180)
@@ -170,6 +181,10 @@ if(BASH_PROGRAM)
     # so a new suite is covered by existing. See MOLE-273.
     mole_add_shell_test(tst_TestSuiteRules
                         SCRIPT scripts/tst_TestSuiteRules.sh)
+    # And what starts them: a suite that ends early with status 0 has not passed.
+    # See MOLE-558.
+    mole_add_shell_test(tst_RunSuite
+                        SCRIPT scripts/tst_RunSuite.sh)
     mole_add_shell_test(tst_MoleControl
                         SCRIPT scripts/tst_MoleControl.sh)
     # The changelog is the release notes, so its shape is checked here rather than
@@ -962,8 +977,8 @@ if(MOLE_HAVE_NETWORK_PLUGIN)
     # and it is the arithmetic that made `make release` refuse itself on two skips --
     # a fault found against a real machine should leave behind a test that does not
     # need one. See MOLE-320.
-    add_test(NAME tst_HeavyPayloadSizing
-             COMMAND tst_HeavyTransfers thePayloadIsSizedToTheDestinationItGoesTo)
+    mole_run_suite(tst_HeavyPayloadSizing
+                   tst_HeavyTransfers thePayloadIsSizedToTheDestinationItGoesTo)
     set_tests_properties(tst_HeavyPayloadSizing PROPERTIES
                          ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 
@@ -986,7 +1001,7 @@ endif()
 # same cases; MOLE_TASK_THREADS is the only difference. See MOLE-426.
 foreach(suite tst_BrowserPaneController tst_KeyboardNavigation tst_Preview tst_Walkthrough)
     if(TARGET ${suite})
-        add_test(NAME ${suite}OneLane COMMAND ${suite})
+        mole_run_suite(${suite}OneLane ${suite})
         set_tests_properties(${suite}OneLane PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp;MOLE_TASK_THREADS=2"
             TIMEOUT 180)

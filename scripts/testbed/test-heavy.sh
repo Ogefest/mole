@@ -38,6 +38,7 @@
 #
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/ssh-options.sh"
+RUN_SUITE="$(dirname "${BASH_SOURCE[0]}")/../../tests/support/run-suite.cmake"
 
 ADDRESS="${MOLE_TESTBED_ADDRESS:-}"
 ACCOUNT="${MOLE_TESTBED_ACCOUNT:-moletest}"
@@ -170,12 +171,14 @@ cmake --build "$BUILD" --target tst_HeavyTransfers tst_Interference --parallel "
 # Run the binary rather than ctest: this tier is watched while it runs, and one
 # line per scenario as it happens is the point. ctest would hold every line
 # until the end.
+# Through run-suite.cmake, which passes each line on as it arrives and refuses a
+# binary that ended before its last scenario, whatever it exited with. See MOLE-558.
 # QTest kills a test function after five minutes by default, which is less than
 # one ten-gigabyte transfer takes on any link worth testing. The watchdog is
 # still wanted -- a tier that hangs for ever is worse than one that fails -- so
 # it is raised rather than removed.
 QTEST_FUNCTION_TIMEOUT="${QTEST_FUNCTION_TIMEOUT:-7200000}" \
-QT_QPA_PLATFORM=offscreen "$BUILD/tests/tst_HeavyTransfers"
+QT_QPA_PLATFORM=offscreen cmake -P "$RUN_SUITE" -- "$BUILD/tests/tst_HeavyTransfers"
 status=$?
 
 # And the same transfers with the machine being attacked while they run. After
@@ -184,7 +187,7 @@ status=$?
 # figure above a lie.
 echo
 QTEST_FUNCTION_TIMEOUT="${QTEST_FUNCTION_TIMEOUT:-7200000}" \
-QT_QPA_PLATFORM=offscreen "$BUILD/tests/tst_Interference"
+QT_QPA_PLATFORM=offscreen cmake -P "$RUN_SUITE" -- "$BUILD/tests/tst_Interference"
 # Kept in a variable first: `[ $? -eq 0 ] || status=$?` reads the *test command's*
 # status the second time, not the binary's, so an interference failure was reported as
 # 1 whatever it actually exited with -- and if the scale tier had already failed, this
