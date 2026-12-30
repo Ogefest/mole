@@ -3460,6 +3460,25 @@ void TestWalkthrough::ctrlWClosesAPreviewTabWithTheTextFocused()
         "Ctrl+W must close the tab even when the preview body has the keyboard");
 }
 
+/// The shell is waiting for a command, at the prompt the harness gives it. Typing before
+/// that is typing to the terminal and not to the shell: the line may be shown twice, and
+/// a Ctrl+D is lost when the shell then takes the terminal over. See MOLE-566.
+static bool atThePrompt(const TerminalController* terminal)
+{
+    return terminal->rowText(terminal->cursorRow()).startsWith(QStringLiteral("mole:"));
+}
+
+/// The shell has printed `line` and is done. A row of nothing else, because the command
+/// that asked for it has the same words in it.
+static bool hasAnswered(const TerminalController* terminal, const QString& line)
+{
+    for (int row = 0; row < terminal->rows(); ++row) {
+        if (terminal->rowText(row).trimmed() == line)
+            return atThePrompt(terminal);
+    }
+    return false;
+}
+
 void TestWalkthrough::theTerminalOpensInTheFolderYouAreLookingAt()
 {
     TerminalController* terminal = m_harness->app()->terminal();
@@ -3479,23 +3498,12 @@ void TestWalkthrough::theTerminalOpensInTheFolderYouAreLookingAt()
     // panel rather than a separate terminal application.
     QCOMPARE(terminal->workingDirectory(), VfsUri::fromString(here).path());
 
-    // A real shell on a real terminal: it answers. Asked once it is at its prompt, the one
-    // the harness gives it, and not before: what is typed ahead of that is shown twice, by
-    // the terminal and again by the shell, or once, as it happens. See MOLE-563.
-    const auto atThePrompt
-        = [terminal] { return terminal->rowText(terminal->cursorRow()).startsWith(QStringLiteral("mole:")); };
-    QVERIFY2(m_harness->until(atThePrompt), "the shell never came to its prompt");
+    // A real shell on a real terminal: it answers.
+    QVERIFY2(
+        m_harness->until([terminal] { return atThePrompt(terminal); }), "the shell never came to its prompt");
     terminal->sendText(QStringLiteral("echo mole-panel-marker\n"));
     QVERIFY2(m_harness->until(
-                 [terminal, atThePrompt] {
-                     // A row of nothing else, which is the answer and not the question.
-                     for (int row = 0; row < terminal->rows(); ++row) {
-                         if (terminal->rowText(row).trimmed() == QLatin1String("mole-panel-marker"))
-                             return atThePrompt();
-                     }
-                     return false;
-                 },
-                 10000),
+                 [terminal] { return hasAnswered(terminal, QStringLiteral("mole-panel-marker")); }, 10000),
         "the shell's output reaches the screen");
 
     m_harness->screenshot(QStringLiteral("10-terminal"));
@@ -3525,7 +3533,8 @@ void TestWalkthrough::theTerminalTakesTheKeyboardAndCtrlDEndsIt()
 
     m_harness->key(Qt::Key_QuoteLeft, Qt::ControlModifier);
     QVERIFY(m_harness->until([terminal] { return terminal->isVisible() && terminal->isRunning(); }));
-    m_harness->settle(6);
+    QVERIFY2(
+        m_harness->until([terminal] { return atThePrompt(terminal); }), "the shell never came to its prompt");
 
     // Typed, not sent through the controller. Every other assertion about the
     // shell could pass with the keyboard on the file list behind it; this one is
@@ -3533,14 +3542,7 @@ void TestWalkthrough::theTerminalTakesTheKeyboardAndCtrlDEndsIt()
     m_harness->type(QStringLiteral("echo mole-typed-marker"));
     m_harness->key(Qt::Key_Return);
     QVERIFY2(m_harness->until(
-                 [terminal] {
-                     for (int row = 0; row < terminal->rows(); ++row) {
-                         if (terminal->rowText(row).contains(QStringLiteral("mole-typed-marker")))
-                             return true;
-                     }
-                     return false;
-                 },
-                 10000),
+                 [terminal] { return hasAnswered(terminal, QStringLiteral("mole-typed-marker")); }, 10000),
         "what is typed after the panel opens has to reach the shell, with no click first");
 
     // And Ctrl+D means end of input, as it does in any terminal: the shell ends
