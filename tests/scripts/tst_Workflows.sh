@@ -128,6 +128,16 @@ runners = {job.get("runs-on") for job in document["jobs"].values()}
 sys.exit(0 if runners == {"ubuntu-24.04"} else 1)
 PY
 
+begin "both jobs have the ONNX Runtime before they configure"
+# The cases that need the vision module are skipped in a build without it, and a skip
+# is green: a job that lost this step would go on passing and never read an image
+# again. `make test` fetches it by itself and carries on without a network; these run
+# ctest directly, and here not having it is a failure. See MOLE-561.
+for file in "$FAST" "$SECOND"; do
+    order=$(read_workflow "$file" order "make onnxruntime" "cmake --preset")
+    [ "$order" = before ] || fail "$file does not fetch the runtime before it configures: $order"
+done
+
 begin "the fast tier builds against the same libraries the release does"
 # **A missing optional library does not go red, it goes quiet.** Every one of them is
 # found QUIET behind a MOLE_HAVE_* flag, so a runner without it builds a smaller

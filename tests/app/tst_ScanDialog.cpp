@@ -5,6 +5,7 @@
 #include "support/QmlAppHarness.h"
 #include "support/ScriptedHttpServer.h"
 #include "support/TestSupport.h"
+#include "support/VisionBuild.h"
 #include "ui/AppController.h"
 #include "ui/ModelDownloadTask.h"
 #include "ui/models/TabsModel.h"
@@ -217,6 +218,7 @@ bool TestScanDialog::installTiny(const QString& family, const QString& revision)
 
 void TestScanDialog::theTwoTicksAreThereAndOffByDefault()
 {
+    MOLE_SKIP_WITHOUT_VISION();
     LiveSearchController* search = openSearch();
     QVERIFY(search);
     QQuickItem* dialog = openScanDialog(search, m_harness->fixturePath());
@@ -235,6 +237,7 @@ void TestScanDialog::theTwoTicksAreThereAndOffByDefault()
 
 void TestScanDialog::tickingOneSaysWhatItCostsAndWhichModelItNeeds()
 {
+    MOLE_SKIP_WITHOUT_VISION();
     LiveSearchController* search = openSearch();
     QQuickItem* dialog = openScanDialog(search, m_harness->fixturePath());
     QVERIFY(dialog);
@@ -264,6 +267,7 @@ void TestScanDialog::tickingOneSaysWhatItCostsAndWhichModelItNeeds()
 
 void TestScanDialog::theDownloadIsAButtonAndTheScanNeedNotWaitForIt()
 {
+    MOLE_SKIP_WITHOUT_VISION();
     LiveSearchController* search = openSearch();
     QQuickItem* dialog = openScanDialog(search, m_harness->fixturePath());
     QVERIFY(m_harness->until([search] { return search->imageModels()->hasCatalogue(); }));
@@ -292,6 +296,7 @@ void TestScanDialog::theDownloadIsAButtonAndTheScanNeedNotWaitForIt()
 
 void TestScanDialog::anIndexedFolderSaysHowManyImagesItHolds()
 {
+    MOLE_SKIP_WITHOUT_VISION();
     for (int i = 0; i < 12; ++i)
         QVERIFY(m_harness->writeFile(QStringLiteral("shots/s%1.png").arg(i), png(80, 80)));
     const QString uri = m_harness->fixtureUri() + QStringLiteral("/shots");
@@ -317,6 +322,7 @@ void TestScanDialog::anIndexedFolderSaysHowManyImagesItHolds()
 
 void TestScanDialog::withTheModelInstalledNothingNeedsFetching()
 {
+    MOLE_SKIP_WITHOUT_VISION();
     QVERIFY(installTiny(QStringLiteral("ppocr"), QStringLiteral("ppocr-tiny-1")));
     LiveSearchController* search = openSearch();
     QQuickItem* dialog = openScanDialog(search, m_harness->fixturePath());
@@ -330,6 +336,7 @@ void TestScanDialog::withTheModelInstalledNothingNeedsFetching()
 
 void TestScanDialog::withNoListAndNoConnectionTheLineSaysSo()
 {
+    MOLE_SKIP_WITHOUT_VISION();
     m_server->stop();
     LiveSearchController* search = openSearch();
     search->imageModels()->setManifestUrl(QUrl(QStringLiteral("http://127.0.0.1:9/models.json")));
@@ -345,6 +352,7 @@ void TestScanDialog::withNoListAndNoConnectionTheLineSaysSo()
 
 void TestScanDialog::anOldListStillOffersItsModelsAndSaysHowOldItIs()
 {
+    MOLE_SKIP_WITHOUT_VISION();
     // The copy a fetch three weeks ago left, and no network now.
     QFile copy(QDir(m_models->path()).filePath(QStringLiteral("models.json")));
     QVERIFY(copy.open(QIODevice::WriteOnly));

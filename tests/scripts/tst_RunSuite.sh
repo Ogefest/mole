@@ -14,6 +14,10 @@
 #
 . "$(dirname "${BASH_SOURCE[0]}")/../support/shelltest.sh"
 
+# What `make PRESET=release` exports to everything below it: the tree here is the
+# test's, and its build directory is the default one.
+unset PRESET JOBS
+
 RUN_SUITE="$MOLE_SOURCE_DIR/tests/support/run-suite.cmake"
 
 suite() { # suite <name> <body>

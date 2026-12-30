@@ -23,8 +23,13 @@ REPO_VERSION := $(shell sed -n 's/^ *VERSION \([0-9][0-9.]*\)$$/\1/p' CMakeLists
 # Every target here is a name rather than a file. Three were missing -- asan,
 # run-gdb and screenshots-check -- so a file of that name in the tree would have
 # made make think the work was already done. See MOLE-390.
-.PHONY: all build build-dir configure optimised release run run-gdb test packages deb rpm appimage onnxruntime start-check test-live test-heavy test-baseline test-verbose asan tsan clean distclean format tidy help guide-images where-the-log-is \
+.PHONY: all build build-dir configure runtime-for-tests optimised release run run-gdb test packages deb rpm appimage onnxruntime start-check test-live test-heavy test-baseline test-verbose asan tsan clean distclean format tidy help guide-images where-the-log-is \
         install uninstall bundle licence-check screenshots screenshots-check version
+
+# One thing at a time here, whatever -j says: every target that takes long already
+# uses all the cores itself, and the ones below that list a fetch before a build
+# mean the fetch to have happened by then.
+.NOTPARALLEL:
 
 all: build
 
@@ -95,10 +100,41 @@ run-gdb: build
 	@gdb -q -batch -ex "set confirm off" -ex run -ex "thread apply all bt" \
 		--args $(BUILD_DIR)/mole
 
+# The runtime the vision module is built against, before a tree is built to be tested.
+#
+# `make distclean` follows every release, so a tree without it is the ordinary state
+# of a checkout, and without it the module is not built and the cases that need it
+# are skipped. Whether they run should not turn on somebody remembering
+# `make onnxruntime`.
+#
+# **Not being able to reach the network is not a failure here**, unlike in an
+# artefact target: the suite has to stay something anybody can run, and those cases
+# say why they skipped. Two retries rather than the script's eight for the same
+# reason -- eight is four minutes of waiting offline. An archive that arrived and is
+# not the pinned one is a failure wherever it is fetched. See MOLE-561.
+#
+# The second half is for a tree configured before the runtime was there, by a plain
+# `make`: CMake remembers that it looked and found nothing, and nothing else here
+# would ask it again.
+runtime-for-tests:
+	@scripts/fetch-onnxruntime.sh $(ONNXRUNTIME_DIR) 2; status=$$?; \
+		case $$status in \
+			0|$(SKIPPED)) ;; \
+			$(UNREACHABLE)) echo "  carrying on without it: the vision module is not built and the cases that need it skip" ;; \
+			*) exit $$status ;; \
+		esac
+	@if [ -f $(ONNXRUNTIME_DIR)/VERSION_NUMBER ] \
+			&& grep -q '^OnnxRuntime_[A-Z_]*:.*-NOTFOUND$$' $(BUILD_DIR)/CMakeCache.txt 2>/dev/null; then \
+		echo "  $(BUILD_DIR) was configured without ONNX Runtime, so it is configured again"; \
+		cmake --preset $(PRESET) >/dev/null; \
+	fi
+
 ## test: build and run the whole suite in parallel
 ##       The heavy tier is excluded by label: it moves gigabytes and needs a
-##       server, and `make test` has to stay something anybody can run.
-test: build
+##       server, and `make test` has to stay something anybody can run. Fetches the
+##       pinned ONNX Runtime first, and carries on without it where there is no
+##       network.
+test: runtime-for-tests build
 	@ctest --test-dir $(BUILD_DIR) --output-on-failure --parallel $(JOBS) --label-exclude heavy \
 		|| { $(MAKE) --no-print-directory where-the-log-is; exit 1; }
 
@@ -123,7 +159,7 @@ where-the-log-is:
 ##            outside this repository. A suite that skips is reported as a
 ##            result rather than passing quietly: that silence is how a
 ##            listing behaviour that differs between servers stayed hidden.
-test-live: build
+test-live: runtime-for-tests build
 	@scripts/testbed/test-live.sh $(BUILD_DIR)
 
 ## test-heavy: the scale tier -- gigabytes each way against the testbed, with
@@ -131,7 +167,7 @@ test-live: build
 ##             MOLE_TESTBED_ADDRESS and MOLE_TESTBED_PASSWORD, which live
 ##             outside this repository. A destination without room to hold the
 ##             payload is reported as a skip rather than filling a disk.
-test-heavy: build
+test-heavy: runtime-for-tests build
 	@scripts/testbed/test-heavy.sh $(BUILD_DIR)
 
 ## test-baseline: the fast tier on the Qt the release is built with, in a container
@@ -144,7 +180,7 @@ test-baseline:
 	@scripts/baseline-qt.sh
 
 ## test-verbose: same, printing every assertion
-test-verbose: build
+test-verbose: runtime-for-tests build
 	@ctest --test-dir $(BUILD_DIR) --output-on-failure --verbose --label-exclude heavy \
 		|| { $(MAKE) --no-print-directory where-the-log-is; exit 1; }
 
@@ -250,6 +286,8 @@ uninstall:
 # the target rather than skipping it, which is the opposite of what the script
 # was saying. See MOLE-390.
 SKIPPED := 3
+# And one exits 4: fetch-onnxruntime.sh, when the download did not happen.
+UNREACHABLE := 4
 
 PACKAGE_DIR := build/packages
 PACKAGE_FLAGS := -DCMAKE_DISABLE_FIND_PACKAGE_Arrow=ON -DCMAKE_DISABLE_FIND_PACKAGE_Parquet=ON
@@ -269,7 +307,8 @@ ONNXRUNTIME_DIR := build/onnxruntime
 ##              in build/onnxruntime, where the build looks for it. Without it the
 ##              vision module is not built and reading text in images and image
 ##              search are reported unavailable. Every artefact target fetches it
-##              first. See scripts/fetch-onnxruntime.sh and ADR-0111.
+##              first, and so does every test target. See
+##              scripts/fetch-onnxruntime.sh and ADR-0111.
 onnxruntime:
 	@scripts/fetch-onnxruntime.sh $(ONNXRUNTIME_DIR); status=$$?; \
 		[ $$status = 0 ] || [ $$status = $(SKIPPED) ] || exit $$status

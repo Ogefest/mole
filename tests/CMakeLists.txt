@@ -181,6 +181,11 @@ if(BASH_PROGRAM)
     # so a new suite is covered by existing. See MOLE-273.
     mole_add_shell_test(tst_TestSuiteRules
                         SCRIPT scripts/tst_TestSuiteRules.sh)
+    # What the test targets do about the ONNX Runtime they need: fetched first, done
+    # without where there is no network, and refused when it is not the pinned one.
+    # See MOLE-561.
+    mole_add_shell_test(tst_TestRuntime
+                        SCRIPT scripts/tst_TestRuntime.sh)
     # And what starts them: a suite that ends early with status 0 has not passed.
     # See MOLE-558.
     mole_add_shell_test(tst_RunSuite
@@ -710,16 +715,18 @@ target_compile_definitions(tst_VisionModule PRIVATE
     MOLE_TEST_ONNXRUNTIME_VERSION="${OnnxRuntime_VERSION}")
 if(TARGET mole_vision)
     add_dependencies(tst_VisionModule mole_vision)
+    target_compile_definitions(tst_VisionModule PRIVATE MOLE_TEST_HAVE_VISION)
 endif()
 
 # A scan asked to read images, through applyScanOptions() with the real module and
 # the tiny graphs standing in for the models: a transcript and a vector for every
 # image -- one saved without a suffix included -- and nothing for a text file
-# called .png, an icon or a note. Skips where this build has no module. See
-# MOLE-478.
+# called .png, an icon or a note. Skips where this build has no module, which is
+# what MOLE_TEST_HAVE_VISION says -- see support/VisionBuild.h and MOLE-478.
 mole_add_test(tst_ImageScan         SOURCES sdk/tst_ImageScan.cpp LIBS mole_sdk)
 if(TARGET mole_vision)
     add_dependencies(tst_ImageScan mole_vision)
+    target_compile_definitions(tst_ImageScan PRIVATE MOLE_TEST_HAVE_VISION)
 endif()
 
 # The grid every tabular preview shares, hosted on its own in the window: its
@@ -757,6 +764,7 @@ set_property(TEST tst_ScanDialogWithoutVision APPEND PROPERTY
     ENVIRONMENT_MODIFICATION "MOLE_VISION_MODULE=set:/nonexistent/mole-vision.so")
 if(TARGET mole_vision)
     add_dependencies(tst_ScanDialog mole_vision)
+    target_compile_definitions(tst_ScanDialog PRIVATE MOLE_TEST_HAVE_VISION)
 endif()
 
 # Show hidden files with a window behind it: the Hidden checkbox and the View

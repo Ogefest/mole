@@ -1,5 +1,6 @@
 #include "support/MoleTestMain.h"
 #include "support/TestSupport.h"
+#include "support/VisionBuild.h"
 
 #include "core/vision/ModelManifest.h"
 #include "core/vision/ModelStore.h"
@@ -122,14 +123,20 @@ private slots:
     void theRealModelsReproduceTheAdrsNumbers();
 
 private:
-    /// The module this build has, or nothing; skips when there is none.
+    /// The module this build has, or nothing when it could not be loaded, which is
+    /// said once.
     const visionModule::State* module();
     std::unique_ptr<VisionSession> open(const InstalledModel& installed, QString* error = nullptr);
 };
 
 const visionModule::State* TestVisionModule::module()
 {
-    static const visionModule::State state = visionModule::loadFrom({ QStringLiteral(MOLE_TEST_VISION_MODULE) });
+    static const visionModule::State state = [] {
+        visionModule::State loaded = visionModule::loadFrom({ QStringLiteral(MOLE_TEST_VISION_MODULE) });
+        if (!loaded.loaded)
+            qWarning("the vision module this build made is not usable: %s", qPrintable(loaded.reason));
+        return loaded;
+    }();
     return state.loaded ? &state : nullptr;
 }
 
@@ -201,8 +208,8 @@ void TestVisionModule::aSessionGetsAFewThreadsAndNeverAll()
 
 void TestVisionModule::theModuleLoadsWithTheRuntimeBesideIt()
 {
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     // Found through the module's own RPATH of $ORIGIN: the build tree has no
     // absolute path to the runtime in it, so this is what an install does.
     QCOMPARE(module()->runtimeVersion, QStringLiteral(MOLE_TEST_ONNXRUNTIME_VERSION));
@@ -211,8 +218,8 @@ void TestVisionModule::theModuleLoadsWithTheRuntimeBesideIt()
 
 void TestVisionModule::barsOfInkAreReadAsLinesInReadingOrder()
 {
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     QString error;
     std::unique_ptr<VisionSession> session = open(tinyOcr(), &error);
     QVERIFY2(session, qPrintable(error));
@@ -245,8 +252,8 @@ void TestVisionModule::barsOfInkAreReadAsLinesInReadingOrder()
 
 void TestVisionModule::aTiltedLineIsReadAlongItsAxis()
 {
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     std::unique_ptr<VisionSession> session = open(tinyOcr());
     QVERIFY(session);
     QImage page(400, 300, QImage::Format_RGB888);
@@ -267,8 +274,8 @@ void TestVisionModule::aTiltedLineIsReadAlongItsAxis()
 
 void TestVisionModule::aTallPictureIsReadInTilesAndEveryLineOnce()
 {
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     std::unique_ptr<VisionSession> session = open(tinyOcr());
     QVERIFY(session);
     // Nine times as tall as it is wide, with a line every 50 pixels -- some of
@@ -291,8 +298,8 @@ void TestVisionModule::aTallPictureIsReadInTilesAndEveryLineOnce()
 
 void TestVisionModule::aPictureAndTextAreDescribedAsTheGraphsSay()
 {
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     QString error;
     std::unique_ptr<VisionSession> session = open(tinySearch(), &error);
     QVERIFY2(session, qPrintable(error));
@@ -330,8 +337,8 @@ void TestVisionModule::aPictureAndTextAreDescribedAsTheGraphsSay()
 
 void TestVisionModule::aFamilyTheModuleDoesNotImplementIsSaidByName()
 {
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     QString error;
     QVERIFY(!open(model(QStringLiteral("florence"), kTiny, {}), &error));
     QCOMPARE(error, QStringLiteral("this build cannot use a model of family florence"));
@@ -344,8 +351,8 @@ void TestVisionModule::aFamilyTheModuleDoesNotImplementIsSaidByName()
 
 void TestVisionModule::aSessionRefusesTheOtherRolesQuestion()
 {
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     std::unique_ptr<VisionSession> reader = open(tinyOcr());
     std::unique_ptr<VisionSession> describer = open(tinySearch());
     QVERIFY(reader && describer);
@@ -365,8 +372,8 @@ void TestVisionModule::theRealModelsReproduceTheAdrsNumbers()
     const QString directory = qEnvironmentVariable("MOLE_TEST_MODELS");
     if (directory.isEmpty())
         QSKIP("MOLE_TEST_MODELS names no directory of installed models");
-    if (!module())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY(module());
     const ModelStore store(directory);
     const std::optional<InstalledModel> ocr = store.forRole(modelManifest::imageTextRole());
     const std::optional<InstalledModel> search = store.forRole(modelManifest::imageSearchRole());

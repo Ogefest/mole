@@ -1,5 +1,6 @@
 #include "support/MoleTestMain.h"
 #include "support/TestSupport.h"
+#include "support/VisionBuild.h"
 
 #include "core/index/IndexDatabase.h"
 #include "core/index/ScanTask.h"
@@ -126,8 +127,8 @@ void TestImageScan::initTestCase()
 
 void TestImageScan::aScanWithBothOptionsDescribesEveryImageAndNothingElse()
 {
-    if (!visionModule::isAvailable())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY2(visionModule::isAvailable(), qPrintable(visionModule::current().reason));
 
     TempTree tree;
     QVERIFY(tree.writeFile(QStringLiteral("shots/line.png"), png(page(320, 120, true))));
@@ -195,8 +196,8 @@ void TestImageScan::thePhotographsAnswerTheirDescriptionsThroughTheIndex()
     const QString directory = qEnvironmentVariable("MOLE_TEST_MODELS");
     if (directory.isEmpty())
         QSKIP("MOLE_TEST_MODELS names no directory of installed models");
-    if (!visionModule::isAvailable())
-        QSKIP("this build has no vision module");
+    MOLE_SKIP_WITHOUT_VISION();
+    QVERIFY2(visionModule::isAvailable(), qPrintable(visionModule::current().reason));
     const std::optional<InstalledModel> model = ModelStore(directory).forRole(modelManifest::imageSearchRole());
     QVERIFY(model);
 

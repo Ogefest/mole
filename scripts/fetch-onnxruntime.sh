@@ -17,11 +17,17 @@
 # in ADR-0108 were taken with the same version through its Python package.
 #
 # Usage:
-#   scripts/fetch-onnxruntime.sh <prefix>
+#   scripts/fetch-onnxruntime.sh <prefix> [retries]
 #
 # Leaves `<prefix>/include`, `<prefix>/lib/libonnxruntime.so.<version>` and the
 # licence files. Fetched once per pin: a prefix already holding this version is
 # left as it is.
+#
+# Exits 3 where there is nothing to fetch for this machine, and 4 when the download
+# did not happen. The second is a number of its own because `make test` carries on
+# without the runtime where an artefact target must not, and neither may carry on
+# over an archive that is not the pinned one, which is every other failure here. See
+# MOLE-561.
 #
 set -euo pipefail
 
@@ -50,7 +56,8 @@ esac
 ORT_NAME="onnxruntime-linux-$ORT_ARCH-$ORT_VERSION"
 ORT_URL="https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$ORT_NAME.tgz"
 
-[ $# = 1 ] || { echo "usage: $0 <prefix>" >&2; exit 2; }
+[ $# = 1 ] || [ $# = 2 ] || { echo "usage: $0 <prefix> [retries]" >&2; exit 2; }
+RETRIES="${2:-8}"
 mkdir -p "$1"
 PREFIX="$(cd "$1" && pwd)"
 STAMP="$PREFIX/.onnxruntime-$ORT_VERSION-$ORT_SHA256"
@@ -66,7 +73,10 @@ mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
 # Retried, and a server error counts, as libgit2-static.sh does it.
-curl -sSfL --retry 8 --retry-all-errors --connect-timeout 30 -o "$WORK/ort.tgz" "$ORT_URL"
+if ! curl -sSfL --retry "$RETRIES" --retry-all-errors --connect-timeout 30 -o "$WORK/ort.tgz" "$ORT_URL"; then
+    echo "ONNX Runtime $ORT_VERSION could not be downloaded" >&2
+    exit 4
+fi
 got=$(sha256sum "$WORK/ort.tgz" | cut -d" " -f1)
 if [ "$got" != "$ORT_SHA256" ]; then
     echo "ONNX Runtime $ORT_VERSION: expected sha256 $ORT_SHA256, got $got -- refusing to use it" >&2

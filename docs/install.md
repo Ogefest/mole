@@ -42,7 +42,9 @@ SHA-256, into `build/onnxruntime`. It is about 13 MB to download, and it needs
 nothing from the system but the C and C++ runtime libraries. Without it the module
 is not built, and `mole --plugins` says that reading text in images and image
 search are not available. With it, `make build` builds `mole-vision.so` with the
-runtime beside it. Every artefact target fetches it by itself. See
+runtime beside it. Every artefact target fetches it by itself, and so does
+`make test`, which carries on without it where there is no network: the cases that
+need the module are then skipped, and say so. See
 [ADR-0111](adr/0111-onnx-runtime-is-loaded-at-run-time-as-a-module-carrying-it.md).
 
 ## Getting a binary
@@ -219,7 +221,7 @@ Check a packaged build without a display:
 | `make install` | install into `PREFIX` (default `/usr/local`) |
 | `make uninstall` | remove an installed copy |
 | `make bundle` | self-contained folder in `dist/` |
-| `make test` | build and run the whole suite in parallel |
+| `make test` | fetch the ONNX Runtime if it is not here yet, build and run the whole suite in parallel |
 | `make asan` | build and test under AddressSanitizer + UBSan + leak detection |
 | `make screenshots` | drive the real interface headlessly and photograph each verified state |
 | `make guide-images` | the same, copied into the user guide |
@@ -237,6 +239,7 @@ recipes — which is not the way in on Windows. Nothing needs porting, because t
 presets are the real build configuration and CMake drives them directly:
 
 ```sh
+scripts/fetch-onnxruntime.sh build/onnxruntime   # optional, Linux only: the vision module
 cmake --preset debug          # make build, first half
 cmake --build build/debug     # make build, second half
 ctest --test-dir build/debug --output-on-failure   # make test
