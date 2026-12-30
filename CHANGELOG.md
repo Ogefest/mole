@@ -65,6 +65,8 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+## 0.1.10 — released 2026-12-30
+
 2026-12-30 #MOLE-567 A search stopped while the index is still answering says it was stopped
 2026-12-30 #MOLE-565 The cursor stays where it was moved while a folder is being read again, instead of jumping back when the answer arrives
 2026-12-30 #MOLE-559 Lists that drop from a picker, menus and notices are no longer see-through in a virtual machine or over a remote desktop
