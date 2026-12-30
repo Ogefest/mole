@@ -723,6 +723,10 @@ mole_add_test(tst_PreviewScrolling  SOURCES app/tst_PreviewScrolling.cpp LIBS mo
 mole_add_test(tst_Sidebar           SOURCES app/tst_Sidebar.cpp         LIBS mole_qml_harness)
 mole_add_test(tst_Ribbon            SOURCES app/tst_Ribbon.cpp          LIBS mole_qml_harness)
 
+# How the drives dialog is laid out, and that a dialog has a ground under all of
+# it. Pixels rather than properties for the second: see MOLE-552.
+mole_add_test(tst_DrivesDialog      SOURCES app/tst_DrivesDialog.cpp    LIBS mole_qml_harness)
+
 # The scan dialog's two ticks for reading images, the cost under each, the model
 # each needs and the button that fetches it, and the indexes tab's account of what
 # each volume holds and which models are installed. Against a list of models served

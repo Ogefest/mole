@@ -65,6 +65,8 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-30 #MOLE-552 A dialog has a ground under all of it on a machine that draws without a GPU, where the listing used to show through
+2026-12-30 #MOLE-552 The Drives dialog has one form layout, drive names beside their ticks, and room for a long name
 2026-12-30 #MOLE-551 The ribbon's buttons and tabs light up under the pointer, and the ribbon stands apart from the window behind it
 2026-12-19 #MOLE-550 A release builds and checks every artefact, and the machine it needs, before it tags
 

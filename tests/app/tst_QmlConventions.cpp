@@ -22,6 +22,7 @@ class TestQmlConventions : public QObject
 private slots:
     void initTestCase();
     void nothingNamesAFontFamilyByHand();
+    void theDrivesDialogTakesItsSizesFromTheScale();
     void nothingNamesAColourByHand();
     void nothingPaintsWithTheStyleOrADerivation();
     void nothingBuildsOrTakesApartAUriByHand();
@@ -143,6 +144,30 @@ void TestQmlConventions::nothingNamesAFontFamilyByHand()
     QVERIFY2(offenders.isEmpty(),
         qPrintable(QStringLiteral("a font family is named by hand at %1 -- ask App.monospaceFont")
                        .arg(offenders.join(QStringLiteral(", ")))));
+}
+
+/// One file and not every file, because one file has been brought onto the scale.
+/// It held twenty sizes typed by hand, four different numbers, one of them under
+/// the floor the scale states -- in a dialog whose complaint was that it looked
+/// unfinished. Another file joins by being added here. See MOLE-552.
+void TestQmlConventions::theDrivesDialogTakesItsSizesFromTheScale()
+{
+    static const QRegularExpression literal(QStringLiteral("pixelSize\\s*:\\s*\\d"));
+    for (const QString& name : { QStringLiteral("DrivesDialog.qml") }) {
+        QString found;
+        for (auto it = m_sources.constBegin(); it != m_sources.constEnd(); ++it) {
+            if (QFileInfo(it.key()).fileName() == name)
+                found = it.value();
+        }
+        QVERIFY2(!found.isEmpty(), qPrintable(name));
+        const QStringList lines = found.split(QLatin1Char('\n'));
+        for (int i = 0; i < lines.size(); ++i) {
+            QVERIFY2(!lines.at(i).contains(literal),
+                qPrintable(QStringLiteral("%1:%2 types a font size -- App.*TextSize is the scale")
+                               .arg(name)
+                               .arg(i + 1)));
+        }
+    }
 }
 
 void TestQmlConventions::nothingNamesAColourByHand()

@@ -48,11 +48,24 @@ MoleDialog {
         }
     }
 
+    /// How far a label stands off its field: clear of the placeholder, which moves
+    /// up onto the field's top edge once there is something typed in it.
+    readonly property int labelGap: 6
+    /// What a field is called, above the field. One of these, so that a form a
+    /// backend describes and the three fields every drive has cannot drift apart.
+    component FormLabel: Label {
+        objectName: "driveFormLabel"
+        color: App.colour.textMuted
+        font.pixelSize: App.secondaryTextSize
+    }
+
     title: "Drives"
     // Without this the popup never becomes a focus scope, so nothing inside it
     // can hold the keyboard and the footer's focus quietly does nothing.
     preferredWidth: 880
-    height: Math.min(640, parent ? parent.height - 80 : 640)
+    // Tall enough that a form with more fields than fit still shows three of them
+    // at a time under the three every drive has.
+    height: Math.min(700, parent ? parent.height - 80 : 700)
 
     // Nothing to confirm: a drive is saved by the form's own button, so the one
     // button here is the way out. It holds the keyboard all the same.
@@ -239,7 +252,7 @@ MoleDialog {
                     Layout.fillWidth: true
                     text: (dialog.checkOk ? "✓  " : "✕  ") + dialog.checkMessage
                     color: dialog.checkOk ? App.colour.ok : App.colour.bad
-                    font.pixelSize: 11
+                    font.pixelSize: App.smallTextSize
                     wrapMode: Text.WordWrap
                 }
 
@@ -250,7 +263,7 @@ MoleDialog {
                     objectName: "driveClearLeftoversButton"
                     visible: dialog.sweptFound > 0
                     text: "Clear " + dialog.sweptFound + (dialog.sweptFound === 1 ? " upload" : " uploads")
-                    font.pixelSize: 11
+                    font.pixelSize: App.smallTextSize
                     onClicked: {
                         dialog.checkMessage = "Clearing up…"
                         App.sweepDrive(dialog.sweptDriveId, true)
@@ -263,24 +276,31 @@ MoleDialog {
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 12
+            spacing: 16
 
             // ---- what is configured ------------------------------------------
 
             ColumnLayout {
-                Layout.preferredWidth: 240
+                // A layout fills what it is given unless told otherwise, so a
+                // preferred width on its own was a share and not a width: the list
+                // took a hundred pixels the form could use.
+                Layout.fillWidth: false
+                Layout.preferredWidth: 280
                 Layout.fillHeight: true
                 spacing: 6
 
+                // No heading: the dialog's own title is a few pixels above this and
+                // says the same word. Both kinds are in the list, because the
+                // sidebar has always treated them as one kind of thing and this is
+                // the same claim made where somebody can act on it. See MOLE-311.
                 RowLayout {
                     Layout.fillWidth: true
                     Label {
                         Layout.fillWidth: true
-                        // Both kinds, because the sidebar has always treated them
-                        // as one kind of thing and this is the same claim made
-                        // where somebody can act on it. See MOLE-311.
-                        text: "Drives"
-                        font.bold: true
+                        text: "Tick the ones the sidebar should show"
+                        color: App.colour.textMuted
+                        font.pixelSize: App.smallTextSize
+                        wrapMode: Text.WordWrap
                     }
                     ToolButton {
                         objectName: "addDriveButton"
@@ -290,14 +310,6 @@ MoleDialog {
                         ToolTip.visible: hovered
                         ToolTip.text: "Add a drive"
                     }
-                }
-
-                Label {
-                    Layout.fillWidth: true
-                    text: "Tick the ones the sidebar should show"
-                    color: App.colour.textMuted
-                    font.pixelSize: App.smallTextSize
-                    wrapMode: Text.WordWrap
                 }
 
                 ListView {
@@ -313,6 +325,7 @@ MoleDialog {
                     model: App.drives
 
                     delegate: Rectangle {
+                        objectName: "driveRow"
                         // Roles of the one drive model, not fields of a list
                         // built for this dialog. The state shown here and the
                         // state shown in the sidebar are now the same answer.
@@ -326,9 +339,14 @@ MoleDialog {
                         required property bool shown
 
                         width: ListView.view.width
-                        implicitHeight: 40
+                        implicitHeight: 44
                         radius: 4
-                        color: configuredId === dialog.editingId ? App.colour.selection
+                        // A detected volume has no configuration, so its id is
+                        // empty -- and so is `editingId` while a drive is being
+                        // added, which had every disk in the machine drawn as the
+                        // one being edited.
+                        color: configuredId !== "" && configuredId === dialog.editingId
+                             ? App.colour.selection
                              : driveMouse.containsMouse ? App.colour.hover : "transparent"
 
                         MouseArea {
@@ -355,8 +373,13 @@ MoleDialog {
                             // puts it back.
                             CheckBox {
                                 objectName: "driveShownTick"
+                                // Its own width and no more. Left to itself it
+                                // shared the row's spare room with the name, which
+                                // put the name in the middle of the row and a long
+                                // way from the tick it belongs to.
+                                Layout.fillWidth: false
+                                Layout.preferredWidth: App.minimumTarget
                                 checked: shown
-                                implicitWidth: 28
                                 ToolTip.text: "Show this drive in the sidebar"
                                 ToolTip.visible: hovered
                                 onToggled: App.drives.setShown(index, checked)
@@ -364,19 +387,30 @@ MoleDialog {
 
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                // Its own height, in the middle of the row: a layout
+                                // stretched to the row spreads the two lines apart
+                                // and leaves the second on the row's bottom edge.
+                                Layout.fillHeight: false
                                 spacing: 0
                                 Label {
+                                    objectName: "driveRowName"
+                                    // What makes the elide happen at all: without a
+                                    // width to run out of, a long name pushed the
+                                    // row's buttons out instead of being shortened.
+                                    Layout.fillWidth: true
                                     text: displayName
-                                    font.pixelSize: 12
+                                    font.pixelSize: App.secondaryTextSize
                                     elide: Text.ElideMiddle
                                 }
                                 Label {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
                                     text: stateText
                                     color: stateSeverity === "good" ? App.colour.ok
                                          : stateSeverity === "attention" ? App.colour.warn
                                          : stateSeverity === "broken" ? App.colour.bad
                                          : App.colour.textMuted
-                                    font.pixelSize: 10
+                                    font.pixelSize: App.smallTextSize
                                 }
                             }
 
@@ -448,29 +482,38 @@ MoleDialog {
                         }
                     }
 
-                    ScrollWheel { lineHeight: 42 }
+                    ScrollWheel { lineHeight: 46 }
                 }
             }
 
+            Rectangle {
+                Layout.fillHeight: true
+                implicitWidth: 1
+                color: App.colour.border
+            }
+
             // ---- the form ----------------------------------------------------
+            //
+            // One arrangement: a label, the field under it, and any help under
+            // that. The fields a backend asks for are the part that grows, and
+            // their labels are as long as the backend likes, so theirs is the
+            // arrangement the three fixed ones follow rather than the other way
+            // round.
 
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 8
 
-                RowLayout {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    Label {
-                        text: "Kind"
-                        color: App.colour.textMuted
-                        font.pixelSize: 12
-                    }
+                    spacing: dialog.labelGap
+                    FormLabel { text: "Kind" }
                     Picker {
                         id: kindPicker
                         objectName: "driveKindPicker"
                         Layout.fillWidth: true
-                        font.pixelSize: 12
+                        font.pixelSize: App.secondaryTextSize
                         textRole: "label"
                         model: App.driveKinds
                         // Sorted list of 45 backends; typing narrows it, because
@@ -499,7 +542,7 @@ MoleDialog {
                     visible: text.length > 0
                     color: App.colour.textMuted
                     wrapMode: Text.WordWrap
-                    font.pixelSize: 11
+                    font.pixelSize: App.smallTextSize
                     text: {
                         const index = dialog.indexOfKind(dialog.factory, dialog.variant)
                         if (index < 0)
@@ -521,40 +564,36 @@ MoleDialog {
                     verticalAlignment: Text.AlignVCenter
                     wrapMode: Text.WordWrap
                     color: App.colour.textMuted
-                    font.pixelSize: 12
+                    font.pixelSize: App.secondaryTextSize
                     text: "Choose a kind above to add a drive.\nPick one from the list or start typing its name."
                 }
 
-                GridLayout {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 8
-                    rowSpacing: 4
+                    spacing: dialog.labelGap
                     visible: dialog.factory.length > 0
 
-                    Label {
-                        text: "Name"
-                        color: App.colour.textMuted
-                        font.pixelSize: 12
-                    }
+                    FormLabel { text: "Name" }
                     TextField {
                         id: nameField
                         objectName: "driveNameField"
                         Layout.fillWidth: true
-                        font.pixelSize: 12
+                        font.pixelSize: App.secondaryTextSize
                         placeholderText: "What to call it in the sidebar"
                     }
+                }
 
-                    Label {
-                        text: "Folder"
-                        color: App.colour.textMuted
-                        font.pixelSize: 12
-                    }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: dialog.labelGap
+                    visible: dialog.factory.length > 0
+
+                    FormLabel { text: "Folder" }
                     TextField {
                         id: rootField
                         objectName: "driveRootField"
                         Layout.fillWidth: true
-                        font.pixelSize: 12
+                        font.pixelSize: App.secondaryTextSize
                         placeholderText: "Where inside the remote to start (blank means the top)"
                     }
                 }
@@ -575,9 +614,16 @@ MoleDialog {
                     id: fieldList
                     objectName: "driveFieldRepeater"
                     Layout.fillWidth: true
+                    // As tall as its fields and no taller, so the row under it
+                    // follows the form instead of standing at the bottom of a blank
+                    // half; scrolls once they need more than there is. The floor is
+                    // what gets it going: a view with no height builds no rows, and
+                    // the height of its rows is where its own comes from.
                     Layout.fillHeight: true
+                    Layout.minimumHeight: 80
+                    Layout.preferredHeight: contentHeight
+                    Layout.maximumHeight: Math.max(80, contentHeight)
                     clip: true
-                    spacing: 4
                     visible: dialog.factory.length > 0
                     boundsBehavior: Flickable.StopAtBounds
                     reuseItems: true
@@ -591,25 +637,26 @@ MoleDialog {
                         width: ListView.view ? ListView.view.width : 0
                         // Sized explicitly, because a view positions what it is
                         // told the height of. A field that does not apply takes
-                        // no room rather than leaving a gap.
-                        height: visible ? implicitHeight : 0
-                        spacing: 1
+                        // no room rather than leaving a gap -- so the space between
+                        // two fields is the field's own, and not the view's
+                        // `spacing`, which is there between rows of no height too.
+                        height: visible ? implicitHeight + 8 : 0
+                        spacing: dialog.labelGap
                         visible: dialog.fieldApplies(modelData)
                                  && (!modelData.advanced || dialog.showAdvanced)
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Label {
+                            FormLabel {
                                 text: modelData.label
                                       + (modelData.required ? " *" : "")
-                                font.pixelSize: 11
                                 color: modelData.required ? App.colour.textSecondary : App.colour.textMuted
                             }
                             Label {
                                 visible: modelData.secret
                                 text: "encrypted"
                                 color: App.colour.ok
-                                font.pixelSize: 9
+                                font.pixelSize: App.smallTextSize
                             }
                             Item { Layout.fillWidth: true }
                         }
@@ -632,7 +679,7 @@ MoleDialog {
                             visible: modelData.help.length > 0
                             text: modelData.help
                             color: App.colour.textFaint
-                            font.pixelSize: 10
+                            font.pixelSize: App.smallTextSize
                             wrapMode: Text.WordWrap
                         }
                     }
@@ -646,13 +693,12 @@ MoleDialog {
 
                     CheckBox {
                         text: "Show advanced options"
-                        font.pixelSize: 11
+                        font.pixelSize: App.secondaryTextSize
                         checked: dialog.showAdvanced
                         onToggled: dialog.showAdvanced = checked
                     }
 
                     Item { Layout.fillWidth: true }
-
 
                     Button {
                         objectName: "removeDriveButton"
@@ -701,6 +747,12 @@ MoleDialog {
                         }
                     }
                 }
+
+                // What the form does not need, below it rather than inside it.
+                Item {
+                    Layout.fillHeight: true
+                    visible: dialog.factory.length > 0
+                }
             }
         }
     }
@@ -708,7 +760,7 @@ MoleDialog {
     Component {
         id: plainField
         TextField {
-            font.pixelSize: 12
+            font.pixelSize: App.secondaryTextSize
             text: dialog.fieldValue(field.key, field.defaultValue)
             onEditingFinished: dialog.setFieldValue(field.key, text)
         }
@@ -717,7 +769,7 @@ MoleDialog {
     Component {
         id: secretField
         TextField {
-            font.pixelSize: 12
+            font.pixelSize: App.secondaryTextSize
             echoMode: TextInput.Password
             // Never pre-filled from the store. Showing a saved password back to
             // whoever is at the keyboard would undo the point of encrypting it.
@@ -729,7 +781,7 @@ MoleDialog {
     Component {
         id: booleanField
         CheckBox {
-            font.pixelSize: 12
+            font.pixelSize: App.secondaryTextSize
             checked: dialog.fieldValue(field.key, field.defaultValue) === "true"
             onToggled: dialog.setFieldValue(field.key, checked ? "true" : "false")
         }
@@ -738,7 +790,7 @@ MoleDialog {
     Component {
         id: choiceField
         Picker {
-            font.pixelSize: 12
+            font.pixelSize: App.secondaryTextSize
             editable: true
             model: field.choices
             currentIndex: field.choices.indexOf(dialog.fieldValue(field.key,

@@ -66,6 +66,10 @@ DialogButtonBox {
     // set, and never active.
     focus: holdsKeyboard
 
+    // No band of its own: the buttons stand on the dialog's ground, which is the
+    // one shape a dialog has. The height is the style's. See MoleDialog.qml.
+    background: Item { implicitHeight: 52 }
+
     Binding {
         target: box.contentItem
         property: "focus"
@@ -86,7 +90,18 @@ DialogButtonBox {
     }
 
     onVisibleChanged: if (visible) Qt.callLater(placeKeyboard)
-    Component.onCompleted: if (visible) Qt.callLater(placeKeyboard)
+    Component.onCompleted: {
+        // Hidden is not gone. The box shares its width out over every button it
+        // has, seen or not, so the one way out of a dialog stood a button's width
+        // in from the edge it belongs at. Which kind of dialog this is never
+        // changes once it is built, so the acting button leaves the box for good.
+        for (let i = count - 1; dismissOnly && i >= 0; --i) {
+            if (itemAt(i) === acceptButton)
+                takeItem(i)
+        }
+        if (visible)
+            Qt.callLater(placeKeyboard)
+    }
     // Choosing the irreversible answer while the dialog is open moves the keyboard
     // off the acting button, which is a steal on purpose.
     onKeyboardOnChanged: if (visible) Qt.callLater(placeKeyboard)
