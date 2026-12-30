@@ -167,6 +167,32 @@ to hold a drag open while a hundred megabytes come over the network, and freezin
 window until they arrived would be worse than asking for the gesture twice. Dragging the
 same file again fetches nothing — the copy is reused until the original changes.
 
+## Pasting
+
+`Ctrl+V`, or *Paste* in the **Operations** menu and on the ribbon, puts what is on the
+clipboard into the folder in front of you. What that means depends on what is there:
+
+- **Files** copied in another file manager are copied here, exactly as if they had been
+  dropped: a name that is taken asks the same question, and any drive that can be written
+  to will do.
+- **Text that is nothing but paths** — which is what *Copy path* gives you, here and in
+  most editors — pastes the files it names. One line that is not the path of something on
+  this computer, and the whole of it is text.
+- **A picture** — a screenshot, *Copy image* in a browser — becomes a new file called
+  something like `Pasted image 2026-12-21 14-03-22.png`, with the bytes it was offered in.
+- **Any other text** becomes a `.txt` the same way.
+
+The cursor lands on what arrived, so `F2` is one key away when the name Mole made up is
+not the one you want.
+
+**A cut elsewhere is a copy here.** Files cut in another application arrive and the
+originals stay where they were: Mole does not delete another application's file because
+of how it was put on the clipboard. While you are typing — in the path bar, the filter, a
+new name — `Ctrl+V` is the field's own, and pastes text into it.
+
+*Paste* is grey when there is nothing on the clipboard it could use, and in a folder that
+cannot be written to.
+
 ## Renaming in bulk
 
 ![Bulk rename](images/07b-bulk-rename.png)

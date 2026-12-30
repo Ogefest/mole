@@ -8,6 +8,7 @@
 | *just start typing* | filter this folder |
 | `F3` | preview the file under the cursor |
 | `Ctrl+F` / `Ctrl+Shift+I` | search this folder / search everywhere indexed (new tab) |
+| `Ctrl+V` | paste files, an image or text into this folder |
 | `Ctrl+Shift+C` / `Ctrl+Shift+F` | copy this folder's path / the selected file's path |
 | `Ctrl+D` | bookmark this folder — or, in the Sets tab, the set you are looking at |
 | `Ctrl+G` or `Ctrl+L` | type a destination in the path bar |

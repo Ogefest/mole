@@ -1,10 +1,12 @@
 #include "ui/models/BrowserPaneController.h"
 
+#include "ui/PastePlan.h"
 #include "ui/models/FileListModel.h"
 
 #include "core/alerts/AlertStore.h"
 #include "core/analysis/AnalysisStore.h"
 #include "core/events/EventBus.h"
+#include "core/platform/Staging.h"
 #include "core/rename/RenameTask.h"
 #include "core/tasks/CallTask.h"
 #include "core/tasks/InvokeFileActionTask.h"
@@ -23,7 +25,9 @@
 
 #include <QFileInfo>
 #include <QLocale>
+#include <QMimeData>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QUrl>
 
 #include <algorithm>
@@ -859,6 +863,104 @@ QVariantMap BrowserPaneController::dropPlan(const QStringList& urls) const
 
 void BrowserPaneController::dropHere(const QStringList& urls, const QString& conflict)
 {
+    std::optional<Paste> paste;
+    if (m_askedPaste && m_askedPaste->urls == urls)
+        paste = m_askedPaste->paste;
+    m_askedPaste.reset();
+    copyHere(urls, conflict, paste);
+}
+
+void BrowserPaneController::pasteHere(const QMimeData& clipboard)
+{
+    m_askedPaste.reset();
+    if (!m_current.isValid())
+        return;
+    if (!isWritable()) {
+        emit operationFailed(QStringLiteral("%1 is read-only").arg(displayPath()));
+        return;
+    }
+
+    // Every entry, not the rows: a name hidden by a filter is taken all the same.
+    QSet<QString> taken;
+    for (const FileEntry& entry : m_files->allEntries())
+        taken.insert(entry.name);
+    const PastePlan plan = pastePlan(clipboard, QDateTime::currentDateTime(), [&](const QString& name) {
+        return taken.contains(name) || m_pastedNames.contains(m_current.child(name).toString());
+    });
+
+    Paste paste;
+    paste.leftOut = plan.leftOut;
+
+    if (plan.kind == PastePlan::Kind::Nothing) {
+        emit operationFailed(plan.leftOut > 0
+                ? QStringLiteral("Nothing on the clipboard is a file. A link copied out of a web page is an "
+                                 "address, not a file to copy.")
+                : QStringLiteral("There is nothing on the clipboard to paste"));
+        return;
+    }
+
+    if (plan.kind == PastePlan::Kind::Files) {
+        const QVariantMap arriving = dropPlan(plan.urls);
+        if (!arriving.value(QStringLiteral("collisions")).toStringList().isEmpty()) {
+            m_askedPaste = AskedPaste { plan.urls, paste };
+            emit pasteNeedsAnswer(plan.urls, arriving);
+            return;
+        }
+        copyHere(plan.urls, QStringLiteral("stop"), paste);
+        return;
+    }
+
+    // Written beside nothing and then copied, rather than written into the folder
+    // from here: the folder can be on the far end of a slow link, this is the
+    // thread that draws, and a copy already knows how to reach every drive there
+    // is. What is done here is a few megabytes onto this computer's own disk.
+    paste.made = plan.kind == PastePlan::Kind::Image ? QStringLiteral("image") : QStringLiteral("text");
+    QString why;
+    paste.scratch = staging::makeDirectory(&why);
+    if (!paste.scratch) {
+        emit operationFailed(QStringLiteral("Could not paste: %1").arg(why));
+        return;
+    }
+    const QString file = paste.scratch->filePath(plan.name);
+    if (const Result<void> written = staging::writeWhole(file, plan.bytes); !written.ok()) {
+        emit operationFailed(QStringLiteral("Could not paste: %1").arg(written.error().message));
+        return;
+    }
+    m_pastedNames.insert(m_current.child(plan.name).toString());
+    copyHere({ QUrl::fromLocalFile(file).toString(QUrl::FullyEncoded) }, QStringLiteral("stop"), paste);
+}
+
+QString BrowserPaneController::pasteInWords(
+    const Paste& paste, const QString& name, int count, bool allFiles, int skipped, int alreadyHere)
+{
+    if (!paste.made.isEmpty())
+        return QStringLiteral("Pasted %1 as %2").arg(paste.made, name);
+
+    // A skip is counted per file, wherever it was, so it can only be taken off
+    // the total when the total is files: a folder of which one file was skipped
+    // still arrived.
+    const int arrived = allFiles ? count - skipped : count;
+    const QString what = allFiles ? (arrived == 1 ? QStringLiteral("file") : QStringLiteral("files"))
+                                  : (arrived == 1 ? QStringLiteral("item") : QStringLiteral("items"));
+    QStringList words { arrived > 0 ? QStringLiteral("Pasted %1 %2").arg(arrived).arg(what)
+                                    : QStringLiteral("Nothing pasted") };
+    if (skipped > 0)
+        words.append(QStringLiteral("%1 %2 skipped")
+                .arg(skipped)
+                .arg(skipped == 1 ? QLatin1String("was") : QLatin1String("were")));
+    if (alreadyHere > 0)
+        words.append(QStringLiteral("%1 %2 already here")
+                .arg(alreadyHere)
+                .arg(alreadyHere == 1 ? QLatin1String("was") : QLatin1String("were")));
+    if (paste.leftOut > 0)
+        words.append(paste.leftOut == 1 ? QStringLiteral("1 was not a local file")
+                                        : QStringLiteral("%1 were not local files").arg(paste.leftOut));
+    return words.join(QLatin1String("; "));
+}
+
+void BrowserPaneController::copyHere(
+    const QStringList& urls, const QString& conflict, const std::optional<Paste>& paste)
+{
     if (!m_current.isValid())
         return;
 
@@ -874,8 +976,17 @@ void BrowserPaneController::dropHere(const QStringList& urls, const QString& con
     if (rows.isEmpty()) {
         // Nothing to do and nothing to say: the files are already where they
         // were dropped.
-        if (alreadyHere > 0)
+        if (alreadyHere > 0) {
+            // Except to a key: nobody pressed one when a drag ended where it
+            // started, and a key that does nothing reads as broken.
+            if (paste && m_services.events) {
+                m_services.events->postNotification(EventBus::Severity::Info,
+                    alreadyHere == 1
+                        ? QStringLiteral("Nothing pasted; 1 was already here")
+                        : QStringLiteral("Nothing pasted; %1 were already here").arg(alreadyHere));
+            }
             return;
+        }
         // A drop that silently does nothing reads as a bug and gets reported as
         // one, so the commonest way to get here -- dragging a picture out of a
         // web page, which is a link rather than a file -- is named.
@@ -916,13 +1027,44 @@ void BrowserPaneController::dropHere(const QStringList& urls, const QString& con
 
     const VfsUri destination = m_current;
     auto* task = new TransferTask(request);
-    connect(task, &Task::finished, this, [this, task, destination] {
-        if (!task->failures().isEmpty())
-            emit operationFailed(task->failures().join(QLatin1String("; ")));
-        // Announced rather than refreshed directly: every pane showing this
-        // folder has to see what arrived, not only the one that was dropped on.
-        m_services.events->postDirectoryChanged(destination);
-    });
+    if (paste && paste->scratch) {
+        // Held by the copy and not by this pane: a tab closed while the picture is
+        // on its way to a slow share must not take it out from under the copy.
+        // Removed as soon as the copy ends, whichever way it ends, rather than
+        // with the task, which stays in the list for an hour.
+        connect(task, &Task::finished, task, [scratch = paste->scratch] { scratch->remove(); });
+    }
+
+    // What was pasted, in words, worked out while asking is cheap. The same few
+    // dozen dropPlan() stops at, and past it "items" is true of anything.
+    constexpr int kWorthAsking = 32;
+    const bool allFiles = paste && rows.size() <= kWorthAsking
+        && std::all_of(rows.begin(), rows.end(),
+            [](const VfsUri& row) { return QFileInfo(row.toLocalPath()).isFile(); });
+    const VfsUri firstArrival = destination.child(rows.first().fileName());
+    const int count = static_cast<int>(rows.size());
+
+    connect(task, &Task::finished, this,
+        [this, task, destination, paste, allFiles, firstArrival, count, alreadyHere] {
+            if (!task->failures().isEmpty())
+                emit operationFailed(task->failures().join(QLatin1String("; ")));
+            const bool pasted
+                = paste && task->state() == Task::State::Succeeded && task->failures().isEmpty();
+            // Set before the folder is announced, because the announcement is what
+            // lists it again and the listing is what puts the cursor there.
+            if (pasted && m_current == destination) {
+                m_pendingReveal = firstArrival.toString();
+                m_pendingRevealMissing = false;
+            }
+            // Announced rather than refreshed directly: every pane showing this
+            // folder has to see what arrived, not only the one that was dropped on.
+            m_services.events->postDirectoryChanged(destination);
+            if (pasted) {
+                m_services.events->postNotification(EventBus::Severity::Info,
+                    pasteInWords(
+                        *paste, firstArrival.fileName(), count, allFiles, task->skippedCount(), alreadyHere));
+            }
+        });
 
     m_services.tasks->submit(task);
 }

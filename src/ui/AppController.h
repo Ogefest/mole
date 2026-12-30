@@ -786,6 +786,16 @@ private:
     void watchForActions();
     void connectEveryNotify(QObject* object);
 
+    /// Looks at what the clipboard offers -- the names of its formats, never the
+    /// data -- and refreshes the actions when the answer to "can this be pasted"
+    /// has changed.
+    void noteClipboard();
+    /// Pastes the clipboard into the active pane, when there is one.
+    void pasteClipboard();
+    /// Kept rather than asked for: a predicate runs on every cursor move, and the
+    /// clipboard belongs to another application.
+    bool m_clipboardOffersAPaste = false;
+
     int m_actionsRevision = 0;
     bool m_actionsRefreshPending = false;
     /// Set while buildMenu() runs: it rebuilds the drive's entries, and that is

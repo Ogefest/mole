@@ -204,6 +204,14 @@ ApplicationWindow {
         onActivated: App.triggerAction("mole.file.searchEverywhere")
         Component.onCompleted: App.declareShortcut("mole.file.searchEverywhere", this)
     }
+    // Paste, into the folder the active pane shows. A text field that has the
+    // keyboard keeps the key for its own paste: it claims it before a window
+    // shortcut is looked at, which tst_KeyboardNavigation holds it to.
+    Shortcut {
+        sequence: "Ctrl+V"
+        onActivated: App.triggerAction("mole.clipboard.paste")
+        Component.onCompleted: App.declareShortcut("mole.clipboard.paste", this)
+    }
     // The two copy-a-location keys. Bound here rather than left to the menu: an
     // action's `shortcut` is only what the menu prints beside it, so a key named
     // there and not declared here would be advertised and do nothing.
@@ -959,6 +967,7 @@ ApplicationWindow {
                 ["F5 / F6", "Copy / move to the other pane"],
                 ["F7", "New folder"],
                 ["F8 or Delete", "Delete"],
+                ["Ctrl+V", "Paste files, an image or text here"],
                 ["Ctrl+Shift+C", "Copy this folder's path"],
                 ["Ctrl+Shift+F", "Copy the selected file's path"]]}
         ]

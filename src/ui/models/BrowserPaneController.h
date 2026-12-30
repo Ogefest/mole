@@ -17,6 +17,11 @@
 #include <QVariantList>
 
 #include <functional>
+#include <memory>
+#include <optional>
+
+class QMimeData;
+class QTemporaryDir;
 
 namespace mole {
 
@@ -162,6 +167,15 @@ public:
     /// "overwrite" or "stop", exactly as `runTransfer()` takes them; "stop" is
     /// the default and means nothing is overwritten without an answer.
     Q_INVOKABLE void dropHere(const QStringList& urls, const QString& conflict = QStringLiteral("stop"));
+    /// Puts what `clipboard` holds into the folder this pane is showing.
+    ///
+    /// **A paste is a drop that did not come from the pointer.** What it makes of
+    /// the clipboard is pastePlan()'s to say; from there the files go through the
+    /// same plan, the same question about a name that is taken and the same copy
+    /// as a drop, so any drive that takes one takes the other. A picture or a
+    /// piece of text is not a file yet, so it is written to a scratch directory
+    /// first and that file is what is copied. See MOLE-553.
+    void pasteHere(const QMimeData& clipboard);
 
     /// Enters the row if it is a directory. Returns false for files, letting
     /// the caller decide what "open" means for them.
@@ -209,6 +223,9 @@ public:
     void setClock(std::function<qint64()> clock);
 
 signals:
+    /// A paste would land on names that are taken: the same question a drop asks,
+    /// with the same two things in it. The answer comes back to dropHere().
+    void pasteNeedsAnswer(const QStringList& urls, const QVariantMap& plan);
     void locationChanged();
     void currentIndexChanged();
     void operationFailed(const QString& message);
@@ -229,6 +246,35 @@ signals:
     void driveActionUris(const QString& title, const QVariantList& choices);
 
 private:
+    /// What a paste adds to the copy it becomes: something to say afterwards, the
+    /// cursor on what arrived, and a scratch directory to be rid of.
+    struct Paste
+    {
+        /// "image" or "text" for a file made here; empty for files that existed.
+        QString made;
+        /// Addresses on the clipboard that were not files on this computer.
+        int leftOut = 0;
+        /// Holds the file that was made, until it has been copied.
+        std::shared_ptr<QTemporaryDir> scratch;
+    };
+    /// The one line a paste ends with: "Pasted 2 files; 1 was not a local file".
+    static QString pasteInWords(
+        const Paste& paste, const QString& name, int count, bool allFiles, int skipped, int alreadyHere);
+    /// The copy behind a drop and a paste both.
+    void copyHere(const QStringList& urls, const QString& conflict, const std::optional<Paste>& paste);
+    /// The addresses a paste asked about and has not been answered on, so the
+    /// answer is still reported as the paste it was.
+    struct AskedPaste
+    {
+        QStringList urls;
+        Paste paste;
+    };
+    std::optional<AskedPaste> m_askedPaste;
+    /// Names pasted under in this pane, landed or not. The folder on the screen
+    /// does not know about a copy still running, and a second paste in the same
+    /// second must not be given the first one's name.
+    QSet<QString> m_pastedNames;
+
     /// The rows of a dropped payload this pane could actually take: the `file://`
     /// ones that are not already sitting in this folder. `alreadyHereOut` counts
     /// the ones left out for being here already, which is a different answer from

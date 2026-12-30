@@ -9,6 +9,8 @@ add_library(mole_ui STATIC
     IconSet.cpp
     DragSource.h
     DragSource.cpp
+    PastePlan.h
+    PastePlan.cpp
     FileLauncher.h
     FileLauncher.cpp
     SessionStore.h
@@ -87,6 +89,7 @@ qt_add_resources(mole_ui "mole_icons"
     icons/check-check.svg
     icons/clipboard-copy.svg
     icons/clipboard-list.svg
+    icons/clipboard-paste.svg
     icons/cloud.svg
     icons/columns-2.svg
     icons/copy.svg

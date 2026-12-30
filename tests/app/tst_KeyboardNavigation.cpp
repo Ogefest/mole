@@ -1,5 +1,6 @@
 #include "plugins/builtin/BrowserFeature.h"
 #include "plugins/builtin/BuiltinPlugin.h"
+#include "support/FaultyFileSystem.h"
 #include "support/TestSupport.h"
 #include "ui/AppController.h"
 #include "ui/models/BrowserPaneController.h"
@@ -7,14 +8,22 @@
 #include "ui/models/TabsModel.h"
 
 #include "core/CoreMetaTypes.h"
+#include "core/tasks/TaskManager.h"
+#include "core/tasks/TransferTask.h"
+#include "core/vfs/VfsManager.h"
 #include "core/vfs/VfsUri.h"
+#include "core/vfs/backends/LocalFileSystem.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -71,6 +80,10 @@ private slots:
     void thePaletteDeletesThroughTheSameDialog();
     void thePaletteCopiesAndMovesTheWayTheKeysDo();
     void theOperationsAreGreyedOutWhereTheyCannotRun();
+    void ctrlVPastesIntoTheFolderInFront();
+    void ctrlVAsksAboutANameThatIsTaken();
+    void ctrlVInAFieldIsTheFieldsOwn();
+    void pasteIsGreyedOutWhereThereIsNothingToPasteOrNowhereToPutIt();
     void thePalettesIconsAreDrawnInTheThemesColour();
     void typingStartsFilteringWithoutAShortcut();
     void modifiedKeysDoNotStartFiltering();
@@ -101,6 +114,10 @@ private:
     bool showTiles();
     /// How many tiles fit across right now, the way the pane works it out.
     int gridColumns() const;
+    /// Whether the menu offers the action `id` as something that would work.
+    bool isEnabled(const QString& id) const;
+    /// How many copies have been queued, finished ones included.
+    int copiesSoFar() const;
     /// Adds `files` entries so a page is smaller than the folder.
     bool fillFolder(int files);
     /// Opens a search tab over the temporary tree, runs `query` to the end and
@@ -1652,16 +1669,7 @@ void TestKeyboardNavigation::thePaletteCopiesAndMovesTheWayTheKeysDo()
 /// four operations are not offered as things that would work. See MOLE-544.
 void TestKeyboardNavigation::theOperationsAreGreyedOutWhereTheyCannotRun()
 {
-    const auto enabled = [this](const QString& id) {
-        for (const QVariant& section : m_app->buildMenu()) {
-            for (const QVariant& entry : section.toMap().value(QStringLiteral("actions")).toList()) {
-                const QVariantMap action = entry.toMap();
-                if (action.value(QStringLiteral("id")).toString() == id)
-                    return action.value(QStringLiteral("enabled")).toBool();
-            }
-        }
-        return false;
-    };
+    const auto enabled = [this](const QString& id) { return isEnabled(id); };
     for (const char* id : { "mole.ops.rename", "mole.ops.copy", "mole.ops.move", "mole.ops.delete",
              "mole.ops.selectAll", "mole.ops.invertSelection" })
         QVERIFY2(enabled(QString::fromLatin1(id)), id);
@@ -1673,6 +1681,169 @@ void TestKeyboardNavigation::theOperationsAreGreyedOutWhereTheyCannotRun()
     for (const char* id : { "mole.ops.rename", "mole.ops.copy", "mole.ops.move", "mole.ops.delete",
              "mole.ops.selectAll", "mole.ops.invertSelection" })
         QVERIFY2(!enabled(QString::fromLatin1(id)), id);
+}
+
+bool TestKeyboardNavigation::isEnabled(const QString& id) const
+{
+    for (const QVariant& section : m_app->buildMenu()) {
+        for (const QVariant& entry : section.toMap().value(QStringLiteral("actions")).toList()) {
+            const QVariantMap action = entry.toMap();
+            if (action.value(QStringLiteral("id")).toString() == id)
+                return action.value(QStringLiteral("enabled")).toBool();
+        }
+    }
+    return false;
+}
+
+int TestKeyboardNavigation::copiesSoFar() const
+{
+    int copies = 0;
+    for (Task* task : m_app->services().tasks->tasks())
+        copies += qobject_cast<TransferTask*>(task) ? 1 : 0;
+    return copies;
+}
+
+/// What is on the clipboard, as another file manager puts it there.
+static void copyElsewhere(const QStringList& paths)
+{
+    auto* mime = new QMimeData;
+    QList<QUrl> urls;
+    for (const QString& path : paths)
+        urls.append(QUrl::fromLocalFile(path));
+    mime->setUrls(urls);
+    QGuiApplication::clipboard()->setMimeData(mime);
+}
+
+/// Copy in another file manager, Ctrl+V here. See MOLE-553.
+void TestKeyboardNavigation::ctrlVPastesIntoTheFolderInFront()
+{
+    TempTree elsewhere;
+    QVERIFY(elsewhere.writeFile(QStringLiteral("aardvark.txt"), "a"));
+    QVERIFY(elsewhere.writeFile(QStringLiteral("zebra.txt"), "z"));
+    copyElsewhere({ elsewhere.absolute(QStringLiteral("zebra.txt")),
+        elsewhere.absolute(QStringLiteral("aardvark.txt")) });
+
+    QVERIFY(pressKeyUntil(
+        Qt::Key_V, [this] { return pane()->currentName() == QLatin1String("zebra.txt"); },
+        Qt::ControlModifier));
+    QVERIFY(QFileInfo::exists(m_tree->absolute(QStringLiteral("zebra.txt"))));
+    QVERIFY(QFileInfo::exists(m_tree->absolute(QStringLiteral("aardvark.txt"))));
+
+    // A screenshot, which is a file nowhere until now.
+    auto* shot = new QMimeData;
+    QImage image(4, 4, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    shot->setImageData(image);
+    QGuiApplication::clipboard()->setMimeData(shot);
+    QVERIFY(pressKeyUntil(
+        Qt::Key_V, [this] { return pane()->currentName().startsWith(QLatin1String("Pasted image ")); },
+        Qt::ControlModifier));
+}
+
+/// The same question a drop asks, in the same dialog, and nothing written until
+/// it has been answered.
+void TestKeyboardNavigation::ctrlVAsksAboutANameThatIsTaken()
+{
+    TempTree elsewhere;
+    QVERIFY(elsewhere.writeFile(QStringLiteral("one.txt"), "theirs"));
+    copyElsewhere({ elsewhere.absolute(QStringLiteral("one.txt")) });
+
+    // The box that names the clash, which only the transfer dialog has.
+    QVERIFY(pressKeyUntil(
+        Qt::Key_V,
+        [this] {
+            QQuickItem* warning = findItem(QStringLiteral("collisionWarning"));
+            return warning && warning->isVisible();
+        },
+        Qt::ControlModifier));
+    QCOMPARE(copiesSoFar(), 0);
+
+    // Not answered is not pasted, and the keyboard goes back to the listing.
+    QVERIFY(pressKeyUntil(Qt::Key_Escape, [this] {
+        QQuickItem* warning = findItem(QStringLiteral("collisionWarning"));
+        return !warning || !warning->isVisible();
+    }));
+    QCOMPARE(copiesSoFar(), 0);
+}
+
+/// Ctrl+V while typing is the field's own paste. A window shortcut would take it
+/// from the field if the field did not claim it first, and what is on the
+/// clipboard here is a file as well as its name, so the wrong answer would show.
+void TestKeyboardNavigation::ctrlVInAFieldIsTheFieldsOwn()
+{
+    TempTree elsewhere;
+    QVERIFY(elsewhere.writeFile(QStringLiteral("pasted"), "x"));
+    const auto offer = [&elsewhere] {
+        auto* mime = new QMimeData;
+        mime->setText(QStringLiteral("pasted"));
+        mime->setUrls({ QUrl::fromLocalFile(elsewhere.absolute(QStringLiteral("pasted"))) });
+        QGuiApplication::clipboard()->setMimeData(mime);
+    };
+    const auto focusedText = [this] {
+        QQuickItem* held = m_window->activeFocusItem();
+        return held ? held->property("text").toString() : QString();
+    };
+    offer();
+
+    // The path bar.
+    pressKey(Qt::Key_G, Qt::ControlModifier);
+    QQuickItem* path = findItem(QStringLiteral("pathField"));
+    QVERIFY(path && path->hasActiveFocus());
+    pressKey(Qt::Key_A, Qt::ControlModifier);
+    QVERIFY(pressKeyUntil(
+        Qt::Key_V, [&] { return focusedText() == QLatin1String("pasted"); }, Qt::ControlModifier));
+    QVERIFY(pressKeyUntil(Qt::Key_Escape, [path] { return !path->hasActiveFocus(); }));
+
+    // The filter.
+    pressKey(Qt::Key_T);
+    QQuickItem* filter = findItem(QStringLiteral("filterField"));
+    QVERIFY(filter);
+    QVERIFY(waitFor([filter] { return filter->hasActiveFocus(); }));
+    QVERIFY(pressKeyUntil(
+        Qt::Key_V, [&] { return focusedText() == QLatin1String("tpasted"); }, Qt::ControlModifier));
+    QVERIFY(pressKeyUntil(Qt::Key_Escape, [filter] { return !filter->hasActiveFocus(); }));
+
+    // A new name.
+    pressKey(Qt::Key_F2);
+    QVERIFY(waitFor([this] { return aNameIsBeingAskedFor(m_window); }, 10000));
+    pressKey(Qt::Key_A, Qt::ControlModifier);
+    QVERIFY(pressKeyUntil(
+        Qt::Key_V, [&] { return focusedText() == QLatin1String("pasted"); }, Qt::ControlModifier));
+    pressKey(Qt::Key_Escape);
+
+    QCOMPARE(copiesSoFar(), 0);
+}
+
+void TestKeyboardNavigation::pasteIsGreyedOutWhereThereIsNothingToPasteOrNowhereToPutIt()
+{
+    const QString paste = QStringLiteral("mole.clipboard.paste");
+    QGuiApplication::clipboard()->clear();
+    QVERIFY(waitFor([&] { return !isEnabled(paste); }));
+    pressKey(Qt::Key_V, Qt::ControlModifier);
+
+    // Noticed when the clipboard changes, with nothing in the window touched.
+    const int before = m_app->actionsRevision();
+    QGuiApplication::clipboard()->setText(QStringLiteral("some words"));
+    QVERIFY(waitFor([&] { return isEnabled(paste); }));
+    QVERIFY2(waitFor([&] { return m_app->actionsRevision() > before; }), "the ribbon was not told");
+
+    // A folder that cannot be written to.
+    TempTree archive;
+    auto sealed = std::make_shared<FaultyFileSystem>(std::make_shared<LocalFileSystem>());
+    sealed->readOnly();
+    Mount mount;
+    mount.id = QStringLiteral("sealed");
+    mount.displayName = QStringLiteral("Sealed");
+    mount.root = archive.rootUri();
+    mount.fileSystem = sealed;
+    m_app->services().vfs->addMount(mount);
+    pane()->navigateTo(mount.root.toString());
+    QVERIFY(waitFor([this] { return !pane()->isLoading(); }, 10000));
+    QVERIFY(!pane()->isWritable());
+    QVERIFY(!isEnabled(paste));
+    pressKey(Qt::Key_V, Qt::ControlModifier);
+
+    QCOMPARE(copiesSoFar(), 0);
 }
 
 /// The icons are stroked in a token, not shipped in a colour: one dark theme

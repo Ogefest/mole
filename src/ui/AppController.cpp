@@ -12,8 +12,10 @@
 #include "ui/DragSource.h"
 #include "ui/FileLauncher.h"
 #include "ui/IconSet.h"
+#include "ui/PastePlan.h"
 #include "ui/SessionStore.h"
 #include "ui/UpdateCheck.h"
+#include "ui/models/BrowserPaneController.h"
 #include "ui/models/CommandPaletteModel.h"
 #include "ui/models/DriveListModel.h"
 #include "ui/models/FileListModel.h"
@@ -50,14 +52,15 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QMetaMethod>
-#include <QMetaProperty>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QKeySequence>
 #include <QLocale>
+#include <QMetaMethod>
+#include <QMetaProperty>
+#include <QMimeData>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QScreen>
@@ -581,6 +584,14 @@ bool AppController::initialise(std::vector<std::unique_ptr<IPlugin>> builtIns, Q
     connect(m_tabs, &TabsModel::rowsRemoved, this, &AppController::scheduleActionsRefresh);
     connect(m_actions, &ActionRegistry::changed, this, &AppController::scheduleActionsRefresh);
     connect(m_colour, &Palette::changed, this, &AppController::scheduleActionsRefresh);
+
+    // Whether *Paste* has anything to paste. There is no clipboard without a
+    // QGuiApplication, and the headless tests run without one: no platform is
+    // what that looks like from here, and asking for the clipboard would warn.
+    if (!QGuiApplication::platformName().isEmpty()) {
+        connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &AppController::noteClipboard);
+        noteClipboard();
+    }
 
     // Registered after the plugins so the "new tab" entries cover every
     // feature that exists, built-in or not.
@@ -2072,6 +2083,25 @@ void AppController::registerShellActions()
         m_actions->addAction(std::move(action));
     }
 
+    // --- Pasting -------------------------------------------------------
+    {
+        // Whatever the clipboard holds, into the folder in front of you. What it
+        // becomes is pastePlan()'s to say. See MOLE-553.
+        MenuAction action;
+        action.id = QStringLiteral("mole.clipboard.paste");
+        action.icon = QStringLiteral("clipboard-paste");
+        action.group = QStringLiteral("Clipboard");
+        action.section = MenuAction::Section::Operations;
+        action.title = QStringLiteral("Paste");
+        action.sortOrder = 59;
+        action.enabled = [this] {
+            QObject* pane = currentTabProperty("activePane").value<QObject*>();
+            return m_clipboardOffersAPaste && pane && pane->property("writable").toBool();
+        };
+        action.trigger = [this] { pasteClipboard(); };
+        m_actions->addAction(std::move(action));
+    }
+
     // --- Copying a location -------------------------------------------
     //
     // Three separate entries rather than one that guesses. They copy three
@@ -2703,6 +2733,24 @@ QString AppController::uriForPathText(const QString& text) const
     }
 
     return VfsUri::fromLocalPath(trimmed).toString();
+}
+
+void AppController::noteClipboard()
+{
+    const QMimeData* clipboard = QGuiApplication::clipboard()->mimeData();
+    const bool offers = clipboard && clipboardOffersAPaste(*clipboard);
+    if (offers == m_clipboardOffersAPaste)
+        return;
+    m_clipboardOffersAPaste = offers;
+    scheduleActionsRefresh();
+}
+
+void AppController::pasteClipboard()
+{
+    auto* pane = qobject_cast<BrowserPaneController*>(currentTabProperty("activePane").value<QObject*>());
+    const QMimeData* clipboard = QGuiApplication::clipboard()->mimeData();
+    if (pane && clipboard)
+        pane->pasteHere(*clipboard);
 }
 
 QString AppController::copyCurrentFolderPath()

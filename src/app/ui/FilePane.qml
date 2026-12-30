@@ -27,6 +27,12 @@ FocusScope {
     /// confirmation -- the view does, and it is the same one F5 uses.
     signal dropNeedsAnswer(var urls, var plan)
 
+    // A paste asks the same question, through the same dialog.
+    Connections {
+        target: pane.paneController
+        function onPasteNeedsAnswer(urls, plan) { pane.dropNeedsAnswer(urls, plan) }
+    }
+
     // A FocusScope, not a plain Rectangle, and the key handling lives here
     // rather than on the list.
     //

@@ -492,6 +492,7 @@ mole_add_test(tst_TableModel           SOURCES ui/tst_TableModel.cpp           L
 mole_add_test(tst_TaskListModel        SOURCES ui/tst_TaskListModel.cpp        LIBS mole_ui)
 mole_add_test(tst_TabsModel            SOURCES ui/tst_TabsModel.cpp            LIBS mole_ui)
 mole_add_test(tst_BrowserPaneController SOURCES ui/tst_BrowserPaneController.cpp LIBS mole_ui)
+mole_add_test(tst_Paste                SOURCES ui/tst_Paste.cpp                LIBS mole_ui)
 # tst_Palette is a ui suite and is not here: it needs Qt6::Quick, so it sits below
 # the core-only guard with the rest of what needs an engine. See MOLE-292.
 
