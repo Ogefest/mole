@@ -63,6 +63,8 @@ private slots:
     void aNotchMovesTheSearchCriteriaByThreeLinesOfText();
     void shiftTurnsTheWheelSideways();
     void theWheelStopsAtTheEnd();
+    void theBodyDrawsNoFieldAroundTheFile_data();
+    void theBodyDrawsNoFieldAroundTheFile();
 
 private:
     struct Moved
@@ -522,6 +524,42 @@ void TestPreviewScrolling::theWheelStopsAtTheEnd()
         + view->property("bottomMargin").toReal() - view->height();
     QCOMPARE(view->property("contentY").toReal(), end);
     QCOMPARE(turn(scroll, QPoint(0, -120)).y, 0.0);
+}
+
+/// The body is a TextArea, and a TextArea that says nothing about its background
+/// gets the style's: an outline in the accent colour while it holds the keyboard,
+/// which in a preview is nearly always. On a file with no margins it ran over the
+/// first column and through the first line. See MOLE-557.
+void TestPreviewScrolling::theBodyDrawsNoFieldAroundTheFile_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<int>("lines");
+    QTest::newRow("a text file") << QStringLiteral("notes.txt") << 20;
+    QTest::newRow("a source file") << QStringLiteral("main.cpp") << 20;
+    QTest::newRow("a log longer than a window of it") << QStringLiteral("big.log") << 200000;
+    QTest::newRow("a rendered page") << QStringLiteral("page.md") << 20;
+}
+
+void TestPreviewScrolling::theBodyDrawsNoFieldAroundTheFile()
+{
+    QFETCH(QString, name);
+    QFETCH(int, lines);
+    start();
+    QByteArray text;
+    for (int line = 1; line <= lines; ++line)
+        text += "line " + QByteArray::number(line) + " of a file\n";
+    QVERIFY(m_harness->writeFile(name, text));
+    QVERIFY(preview(name));
+
+    QQuickItem* body = m_harness->item(QStringLiteral("previewText"));
+    QVERIFY(body);
+    QVERIFY(m_harness->until([body] { return !body->property("text").toString().isEmpty(); }));
+    // Focused is the state it was drawn in; unfocused it was the same outline,
+    // thinner.
+    body->forceActiveFocus();
+    QVERIFY(m_harness->until([body] { return body->hasActiveFocus(); }));
+    QVERIFY2(!body->property("background").value<QQuickItem*>(),
+        "the text of a file is drawn inside a text field's outline");
 }
 
 int main(int argc, char** argv)

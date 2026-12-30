@@ -304,6 +304,13 @@ Item {
             TextArea {
                 id: area
                 objectName: "previewText"
+                // Not a field: the ground is the view's, already painted. Left
+                // unsaid, the style draws the outline it gives every text field,
+                // in the accent colour while the body has the keyboard -- which is
+                // nearly always -- over the first column and through the first
+                // line. `null` rather than `Material.containerStyle`, which the
+                // oldest Qt this builds against does not have. See MOLE-557.
+                background: null
                 readOnly: true
                 selectByMouse: true
                 wrapMode: (view.showsMarkdown || view.showsPage) ? TextArea.Wrap : TextArea.NoWrap
