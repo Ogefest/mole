@@ -1,4 +1,5 @@
 #include "support/MoleTestMain.h"
+#include "support/PaintedGround.h"
 #include "support/QmlAppHarness.h"
 #include "support/TestSupport.h"
 #include "ui/AppController.h"
@@ -38,8 +39,6 @@ private slots:
 private:
     /// Opens the dialog and waits for it to have finished growing.
     QObject* open(const QString& name);
-    /// The rectangle the dialog covers, in window coordinates.
-    QRectF frameOf(QObject* dialog) const;
     /// Points the form at a kind of drive, the way choosing one does.
     void showForm(QObject* dialog, const QString& factory, const QString& variant);
 
@@ -76,35 +75,12 @@ QObject* TestDrivesDialog::open(const QString& name)
     return dialog;
 }
 
-QRectF TestDrivesDialog::frameOf(QObject* dialog) const
-{
-    const auto* content = dialog->property("contentItem").value<QQuickItem*>();
-    const QQuickItem* frame = content ? content->parentItem() : nullptr;
-    return frame ? QRectF(frame->mapToScene(QPointF(0, 0)), QSizeF(frame->width(), frame->height()))
-                 : QRectF();
-}
-
 void TestDrivesDialog::showForm(QObject* dialog, const QString& factory, const QString& variant)
 {
     dialog->setProperty("factory", factory);
     dialog->setProperty("variant", variant);
     m_harness->settle();
 }
-
-namespace {
-
-/// The same colour, give or take the rounding of a renderer putting a frame
-/// together: a busy machine has been seen one step out on one channel. What shows
-/// through a dialog with no ground is a dozen steps away and more.
-bool isGround(const QColor& seen, const QColor& ground)
-{
-    constexpr int kRounding = 2;
-    return std::abs(seen.red() - ground.red()) <= kRounding
-        && std::abs(seen.green() - ground.green()) <= kRounding
-        && std::abs(seen.blue() - ground.blue()) <= kRounding;
-}
-
-} // namespace
 
 /// The style paints a dialog's ground through a layer effect, and a layer effect
 /// is a shader: where the scene is drawn without a GPU -- a virtual machine, a
@@ -132,7 +108,7 @@ void TestDrivesDialog::aDialogIsPaintedFromItsTitleToItsFooter()
         m_harness->app()->setTheme(theme);
         m_harness->settle();
         const QColor ground = m_harness->app()->colour()->panel();
-        const QRect frame = frameOf(dialog).toRect();
+        const QRect frame = popupFrame(dialog);
         QVERIFY(frame.width() > 100 && frame.height() > 100);
         const QImage shot = m_harness->window()->grabWindow();
         QVERIFY(!shot.isNull());
@@ -251,7 +227,7 @@ void TestDrivesDialog::theOneButtonStandsAtTheEdge()
     QVERIFY(dialog);
     QQuickItem* close = m_harness->item(QStringLiteral("dialogReject"));
     QVERIFY(close && close->isVisible());
-    const QRectF frame = frameOf(dialog);
+    const QRectF frame = popupFrame(dialog);
     const double gap = frame.right() - close->mapToScene(QPointF(close->width(), 0)).x();
     QVERIFY2(gap >= 0 && gap <= 24, qPrintable(QStringLiteral("Close is %1 from the edge").arg(gap)));
 }

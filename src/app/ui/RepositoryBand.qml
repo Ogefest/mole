@@ -174,7 +174,7 @@ Rectangle {
         // because a popup as tall as the window hides the listing it is about.
         implicitHeight: Math.min(pathList.contentHeight + 2 * padding, 320)
         padding: 6
-        Material.background: App.colour.panel
+        background: PopupGround {}
 
         // Anything that navigates has taken the reader out of this folder, so the
         // list has nothing left to be about.

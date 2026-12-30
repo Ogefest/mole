@@ -749,6 +749,9 @@ mole_add_test(tst_Ribbon            SOURCES app/tst_Ribbon.cpp          LIBS mol
 # How the drives dialog is laid out, and that a dialog has a ground under all of
 # it. Pixels rather than properties for the second: see MOLE-552.
 mole_add_test(tst_DrivesDialog      SOURCES app/tst_DrivesDialog.cpp    LIBS mole_qml_harness)
+# The same question asked of everything smaller that opens over the window: a
+# picker's list, the menus, a toast. See MOLE-559.
+mole_add_test(tst_PopupGround       SOURCES app/tst_PopupGround.cpp     LIBS mole_qml_harness)
 mole_add_test(tst_TaskStrip         SOURCES app/tst_TaskStrip.cpp       LIBS mole_qml_harness)
 
 # The scan dialog's two ticks for reading images, the cost under each, the model

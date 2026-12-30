@@ -1,8 +1,10 @@
 #include "plugins/builtin/BrowserFeature.h"
 #include "support/GitFixture.h"
 #include "support/MoleTestMain.h"
+#include "support/PaintedGround.h"
 #include "support/QmlAppHarness.h"
 #include "ui/AppController.h"
+#include "ui/Palette.h"
 #include "ui/models/FileListModel.h"
 #include "ui/models/TabsModel.h"
 
@@ -13,6 +15,7 @@
 #include <QGuiApplication>
 #include <QQuickItem>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QStringList>
 #include <QTest>
 #include <QVariantList>
@@ -55,6 +58,7 @@ private slots:
     void aDeletedFileIsNamedInTheListAndNowhereInTheListing();
     void activatingADeletedEntryLandsOnTheFolderThatHeldIt();
     void aCleanCheckoutHasNothingToOpen();
+    void theListIsPaintedOverWhatItCovers();
 
 private:
     BrowserPaneController* pane() const;
@@ -706,6 +710,31 @@ void TestRepositoryBand::aCleanCheckoutHasNothingToOpen()
     QVERIFY(m_harness->clickOn(count));
     m_harness->settle();
     QVERIFY(changedPathRows().isEmpty());
+}
+
+/// The list opens over the listing, and until MOLE-559 the listing read through it
+/// wherever there was no GPU. The other popups have this asked of them in
+/// tst_PopupGround; this one needs a checkout to open at all.
+void TestRepositoryBand::theListIsPaintedOverWhatItCovers()
+{
+    const std::unique_ptr<GitFixture> checkout = checkoutInEveryState(QStringLiteral("work"));
+    QVERIFY(checkout);
+    goTo(QStringLiteral("work"), QStringLiteral("rebasing"));
+    QVERIFY(m_harness->until([this] { return changesText() == QStringLiteral("6 changed"); }));
+    QVERIFY(openChangedPaths());
+    const QObject* popup = nullptr;
+    QVERIFY(m_harness->until([this, &popup] {
+        popup = m_harness->object(QStringLiteral("repositoryChangedPaths"));
+        return popup && popup->property("opened").toBool();
+    }));
+
+    for (const QString& theme : Palette::themeNames()) {
+        m_harness->app()->setTheme(theme);
+        m_harness->settle();
+        const QString gap = gapInTheGround(
+            m_harness->window()->grabWindow(), popupFrame(popup), m_harness->app()->colour()->panel());
+        QVERIFY2(gap.isEmpty(), qPrintable(theme + QStringLiteral(": ") + gap));
+    }
 }
 
 // A real window, so a real QGuiApplication rather than the guiless one every

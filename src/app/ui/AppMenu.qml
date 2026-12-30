@@ -9,32 +9,11 @@ import QtQuick.Layouts
 // every plugin adds its own, so nothing here has to be edited to add a feature.
 // The four sections are declared statically because they are fixed by the API
 // enum; only the entries inside them are dynamic.
-Menu {
-    // Dimmed rather than washed out: Qt's Material dark theme dims with
-    // near-white at sixty percent. See ui/DimVeil.qml and MOLE-128.
-    Overlay.modal: DimVeil {}
-    Overlay.modeless: DimVeil {}
-
+MoleMenu {
     id: appMenu
     objectName: "appMenu"
 
     property var sections: []
-
-    // Its own ground rather than the style's.
-    //
-    // Material's menu background is a Rectangle under an ElevationEffect layer,
-    // and an offscreen grab composites no such layer -- so `make screenshots`
-    // photographed the entries floating over the listing with nothing behind
-    // them, which is the one thing a picture of a menu must not be. The command
-    // palette has drawn its own ground for exactly this reason since it existed.
-    // A hairline instead of a shadow, and both from the palette. See ADR-0074.
-    background: Rectangle {
-        implicitWidth: 220
-        color: App.colour.panel
-        border.color: App.colour.border
-        border.width: 1
-        radius: 2
-    }
 
     // Rebuilt on every open so tick boxes and greyed-out entries reflect the
     // tab that is actually in front of the user.
@@ -165,7 +144,7 @@ Menu {
     // One component for all five, so they cannot drift apart. They did: only the
     // File submenu declared `focus: true`, which is the kind of difference nobody
     // notices until the keyboard stops halfway along the menu.
-    component SectionMenu: Menu {
+    component SectionMenu: MoleMenu {
         id: sectionMenu
         /// The section title as the C++ side names it. The objectName follows it
         /// so a test can address one submenu without a second thing to keep in
@@ -176,15 +155,6 @@ Menu {
         objectName: "menu" + sectionMenu.section
         width: appMenu.widthOf(sectionMenu)
         focus: true
-
-        // The same ground as the menu it hangs off, for the same reason.
-        background: Rectangle {
-            implicitWidth: 220
-            color: App.colour.panel
-            border.color: App.colour.border
-            border.width: 1
-            radius: 2
-        }
 
         // Leaving a submenu with Left or Escape closes it and leaves the menu it
         // came from without the keyboard: the arrows then did nothing, which is

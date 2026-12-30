@@ -21,7 +21,7 @@ ComboBox {
 
     implicitContentWidthPolicy: ComboBox.WidestText
 
-    // The list drops onto the panel ground like every other popup. Said here
+    // The control's own colour, which the style of Qt 6.4 paints behind it. Said here
     // because the window no longer hands a background down -- see ADR-0074 -- and
     // without it the style falls back to Material's own grey, which is a colour
     // nobody in this application chose.
@@ -49,6 +49,10 @@ ComboBox {
     /// The widest any row has actually asked to be. Grows only, so opening the list
     /// twice cannot make it narrower than it was.
     property real measuredRowWidth: 0
+
+    /// How far in the closed control's label starts: its own padding, and that of the
+    /// field the style draws the label in.
+    readonly property real labelInset: leftPadding + (contentItem ? contentItem.leftPadding : 0)
 
     function remeasure() {
         const entries = picker.model
@@ -113,18 +117,41 @@ ComboBox {
         font: picker.font
     }
 
-    // The list takes its width from the control, which belongs to the style rather
-    // than to anything settable here -- so it is bound from outside instead. Never
-    // narrower than the control: a dropdown thinner than the thing it drops from
-    // reads as a fault of its own.
-    Binding {
-        target: picker.popup
-        property: "width"
-        value: Math.max(picker.width,
-                        picker.estimatedRowWidth + picker.leftPadding + picker.rightPadding,
+    // The list is ours rather than the style's, laid out the way the style lays out
+    // its own. Two things about the style's could not be left alone: it is as wide as
+    // the control whatever is in it, and what it paints underneath is not drawn at all
+    // without a GPU -- see ui/PopupGround.qml. Putting another ground in its place
+    // from outside is not the same thing: the one that was replaced goes on being
+    // evaluated with nothing to belong to, and says so once for every picker.
+    popup: Popup {
+        // Never dimmed, as it is not modal. Declared all the same, as every popup
+        // here is. See ui/DimVeil.qml.
+        Overlay.modal: DimVeil {}
+        Overlay.modeless: DimVeil {}
+
+        // Never narrower than the control: a dropdown thinner than the thing it
+        // drops from reads as a fault of its own.
+        width: Math.max(picker.width,
+                        picker.estimatedRowWidth + picker.labelInset + picker.rightPadding,
                         picker.measuredRowWidth)
-        when: picker.estimatedRowWidth > 0 || picker.measuredRowWidth > 0
-        restoreMode: Binding.RestoreNone
+        height: Math.min(contentItem.implicitHeight + topPadding + bottomPadding,
+                         picker.Window.height - topMargin - bottomMargin)
+        topMargin: 12
+        bottomMargin: 12
+        horizontalPadding: 0
+        verticalPadding: 8
+        transformOrigin: Item.Top
+
+        background: PopupGround {}
+
+        contentItem: ListView {
+            clip: true
+            implicitHeight: contentHeight
+            model: picker.delegateModel
+            currentIndex: picker.highlightedIndex
+            highlightMoveDuration: 0
+            ScrollIndicator.vertical: ScrollIndicator {}
+        }
     }
 
     delegate: ItemDelegate {
@@ -134,10 +161,12 @@ ComboBox {
         // The control's font, not the style's default for a list row -- a row that
         // measured its text a third wider than the control did was half the fault.
         font: picker.font
-        // And its padding. The right side is where the indicator sits on the closed
-        // control, so a row is left with an empty column there; that costs a few
-        // pixels of white space and buys a list that cannot cut a name in half.
-        leftPadding: picker.leftPadding
+        // And its padding, so a label in the list starts where the one it drops from
+        // does rather than on the list's own edge. The right side is where the
+        // indicator sits on the closed control, so a row is left with an empty column
+        // there; that costs a few pixels of white space and buys a list that cannot
+        // cut a name in half.
+        leftPadding: picker.labelInset
         rightPadding: picker.rightPadding
         highlighted: picker.highlightedIndex === index
         text: picker.labelAt(index)

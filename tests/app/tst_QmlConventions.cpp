@@ -3,6 +3,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QKeySequence>
 #include <QMetaEnum>
 #include <QRegularExpression>
@@ -31,6 +32,7 @@ private slots:
     void everyKeyAViewHandlesIsMovementOrAnAction();
     void noIconOnlyControlIsSmallerThanTheFloor();
     void everyDialogIsBuiltOnTheOneBase();
+    void everyPopupHasTheOneGround();
     void everyViewThatScrollsTakesTheWheelTheSameWay();
     void noImageDecodeIsBoundToALiveSize();
     void theMenuHeadingsAreTheOnesTheDocumentsAndTheTooltipsName();
@@ -562,6 +564,104 @@ void TestQmlConventions::everyDialogIsBuiltOnTheOneBase()
         QVERIFY2(
             base.contains(line), qPrintable(QStringLiteral("ui/MoleDialog.qml does not say: %1").arg(line)));
     }
+}
+
+namespace {
+
+/// What is wrong with the popups `source` declares, as "line: what", one each.
+///
+/// Reads a block at its own level, the way the rule about dialogs above does: a
+/// `background:` belonging to something inside a popup is that thing's own.
+QStringList popupsWithoutTheGround(const QString& file, const QString& source)
+{
+    // The one file each that builds on Qt's own type.
+    static const QHash<QString, QString> base { { QStringLiteral("Menu"), QStringLiteral("MoleMenu.qml") },
+        { QStringLiteral("ComboBox"), QStringLiteral("Picker.qml") } };
+    static const QRegularExpression opens(
+        QStringLiteral("^(\\s*)(?:[\\w.]+:\\s*|component\\s+\\w+\\s*:\\s*)?(Menu|ComboBox|Popup|MoleMenu|"
+                       "Picker|Toast)\\s*\\{(.*)$"));
+
+    QStringList wrong;
+    const QStringList lines = source.split(QLatin1Char('\n'));
+    for (int at = 0; at < lines.size(); ++at) {
+        const QRegularExpressionMatch opener = opens.match(lines.at(at));
+        if (!opener.hasMatch())
+            continue;
+        const QString type = opener.captured(2);
+        const auto complain = [&](const QString& what) {
+            wrong.append(QStringLiteral("%1:%2 %3").arg(file).arg(at + 1).arg(what));
+        };
+        if (const QString home = base.value(type); !home.isEmpty()) {
+            if (file != home)
+                complain(QStringLiteral("a %1 that is not built on ui/%2").arg(type, home));
+            continue;
+        }
+        const QString inside = opener.captured(1) + QStringLiteral("    background:");
+        QString ground;
+        for (int row = at + 1; row < lines.size(); ++row) {
+            if (lines.at(row) == opener.captured(1) + QLatin1Char('}'))
+                break;
+            if (lines.at(row).startsWith(inside))
+                ground = lines.at(row).trimmed();
+        }
+        if (type == QLatin1String("Popup")) {
+            if (!ground.startsWith(QStringLiteral("background: PopupGround {")))
+                complain(QStringLiteral("a Popup whose background is not a PopupGround"));
+        } else if (!ground.isEmpty()) {
+            complain(QStringLiteral("a %1 with a ground of its own").arg(type));
+        }
+    }
+    return wrong;
+}
+
+} // namespace
+
+/// The style's ground under a popup is painted by a shader, so without a GPU it is
+/// not there and the entries float over whatever is underneath. `Material.background`
+/// looks like the answer and only colours the ground nobody sees, which is how two
+/// menus, every picker and the toasts came to be see-through after the dialogs were
+/// put right. tst_PopupGround looks at the pixels of the ones there are; this is for
+/// the next one. See MOLE-559.
+void TestQmlConventions::everyPopupHasTheOneGround()
+{
+    // The rule itself first, on what it is there to refuse and what it has to allow.
+    const QStringList refused {
+        QStringLiteral("    Menu {\n        id: one\n    }\n"),
+        QStringLiteral("    component Section: Menu {\n    }\n"),
+        QStringLiteral("    ComboBox {\n    }\n"),
+        QStringLiteral("    Popup {\n        Material.background: App.colour.panel\n    }\n"),
+        QStringLiteral("    Popup {\n        background: Rectangle {\n        }\n    }\n"),
+        QStringLiteral("    MoleMenu {\n        background: Rectangle {\n        }\n    }\n"),
+        // Something inside having one is not the popup having one.
+        QStringLiteral(
+            "    Popup {\n        Item {\n            background: PopupGround {}\n        }\n    }\n"),
+    };
+    for (const QString& source : refused)
+        QVERIFY2(!popupsWithoutTheGround(QStringLiteral("New.qml"), source).isEmpty(), qPrintable(source));
+    const QStringList allowed {
+        QStringLiteral("    MoleMenu {\n        id: one\n    }\n"),
+        QStringLiteral("    Popup {\n        background: PopupGround { radius: 0 }\n    }\n"),
+        QStringLiteral(
+            "    Picker {\n        delegate: Item {\n            background: null\n        }\n    }\n"),
+    };
+    for (const QString& source : allowed)
+        QCOMPARE(popupsWithoutTheGround(QStringLiteral("New.qml"), source), QStringList());
+
+    QStringList wrong;
+    for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it)
+        wrong.append(popupsWithoutTheGround(it.key(), it.value()));
+    std::sort(wrong.begin(), wrong.end());
+    QVERIFY2(wrong.isEmpty(),
+        qPrintable(QStringLiteral("a popup that is not painted on ui/PopupGround.qml:\n    %1")
+                .arg(wrong.join(QStringLiteral("\n    ")))));
+
+    // And the two bases do have it, or nothing does.
+    QVERIFY(m_sources.value(QStringLiteral("MoleMenu.qml"))
+            .contains(QStringLiteral("background: PopupGround {")));
+    QVERIFY(
+        m_sources.value(QStringLiteral("Picker.qml")).contains(QStringLiteral("background: PopupGround {}")));
+    QVERIFY(m_sources.value(QStringLiteral("PopupGround.qml"))
+            .contains(QStringLiteral("color: App.colour.panel")));
 }
 
 void TestQmlConventions::everyViewThatScrollsTakesTheWheelTheSameWay()

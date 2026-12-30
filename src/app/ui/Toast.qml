@@ -46,7 +46,7 @@ Popup {
     y: parent ? parent.height - height - liftBy : 0
     width: parent ? Math.min(600, parent.width - 60) : 600
     padding: 14
-    Material.background: App.colour.panel
+    background: PopupGround {}
 
     /// Shows `message`, restarting the dwell if one is already up.
     function show(message) {

@@ -49,6 +49,7 @@ set(MOLE_QML_FILES
     ui/DimVeil.qml
     ui/Toast.qml
     ui/MoleDialog.qml
+    ui/MoleMenu.qml
     ui/SingleFieldDialog.qml
     ui/Sidebar.qml
     ui/UnlockDialog.qml
@@ -60,6 +61,7 @@ set(MOLE_QML_FILES
     ui/LinkMark.qml
     ui/LinkTip.qml
     ui/Picker.qml
+    ui/PopupGround.qml
     ui/FormField.qml
     ui/BrowserView.qml
     ui/LiveSearchView.qml
@@ -158,8 +160,8 @@ endif()
 #
 # A grep is enough, as above: a file that declares a popup declares a veil --
 # unless what it declares is one of *this directory's own* components, which
-# carries its veil where it is defined. `MoleDialog` and `Toast` are the two that
-# exist to hold these nine lines once, and a `DrivesDialog {` in Main.qml is an
+# carries its veil where it is defined. `MoleDialog`, `MoleMenu` and `Toast` are the
+# three that exist to hold these lines once, and a `DrivesDialog {` in Main.qml is an
 # instance of a file that has already been checked here. That distinction is what
 # the check has to make, or the component that removes the paste fails the rule
 # the paste existed to satisfy. See MOLE-398.
@@ -176,11 +178,16 @@ set(MOLE_QML_UNVEILED "")
 foreach(qml IN LISTS MOLE_QML_ON_DISK)
     file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${qml}" popups
          REGEX "^[^/]*[A-Za-z]*(Dialog|Popup|Menu|Drawer)[ 	]*\{")
+    # And a type the file defines for itself, `component SectionMenu: MoleMenu {`: the
+    # line that defines it is one of these lines, and says what it is built on.
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${qml}" components
+         REGEX "^[ 	]*component[ 	]+[A-Za-z]+[ 	]*:")
+    list(TRANSFORM components REPLACE "^[ 	]*component[ 	]+([A-Za-z]+).*$" "\\1")
     set(mole_qml_raw_popup FALSE)
     foreach(line IN LISTS popups)
         string(REGEX MATCH "([A-Za-z]+)[ 	]*\{" mole_qml_opener "${line}")
         set(mole_qml_type "${CMAKE_MATCH_1}")
-        if(NOT mole_qml_type IN_LIST MOLE_QML_LOCAL_TYPES)
+        if(NOT mole_qml_type IN_LIST MOLE_QML_LOCAL_TYPES AND NOT mole_qml_type IN_LIST components)
             set(mole_qml_raw_popup TRUE)
         endif()
     endforeach()

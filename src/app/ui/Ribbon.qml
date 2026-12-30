@@ -311,11 +311,9 @@ Rectangle {
             }
             onClicked: overflowMenu.popup()
 
-            Menu {
+            MoleMenu {
                 id: overflowMenu
                 objectName: "ribbonOverflowMenu"
-                Overlay.modal: DimVeil {}
-                Overlay.modeless: DimVeil {}
                 Instantiator {
                     model: body.arranged.overflow
                     delegate: MenuItem {
@@ -371,10 +369,8 @@ Rectangle {
         focus: false
         modal: false
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-        background: Rectangle {
-            color: App.colour.panel
-            border.color: App.colour.border
-        }
+        // As wide as the window, so its corners are the window's.
+        background: PopupGround { radius: 0 }
         contentItem: SectionBody {
             implicitWidth: ribbon.width
             section: ribbon.current

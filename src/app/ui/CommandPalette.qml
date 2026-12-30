@@ -37,12 +37,7 @@ Popup {
     enter: Transition {}
     exit: Transition {}
 
-    background: Rectangle {
-        color: App.colour.panel
-        border.color: App.colour.border
-        border.width: 1
-        radius: 4
-    }
+    background: PopupGround {}
 
     onAboutToShow: {
         // Emptied every time, and the field as well as the model: resetting only

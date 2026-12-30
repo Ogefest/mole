@@ -120,11 +120,9 @@ Item {
                 ToolTip.delay: 600
                 onClicked: scopeMenu.popup(scopeButton, 0, scopeButton.height)
 
-                Menu {
+                MoleMenu {
                     id: scopeMenu
-                    // See ui/DimVeil.qml: Qt's own dim washes this interface out.
-                    Overlay.modal: DimVeil {}
-                    Overlay.modeless: DimVeil {}
+                    objectName: "searchScopeMenu"
                     MenuItem {
                         objectName: "scopeThisFolder"
                         text: controller ? "This folder — " + controller.rootUri : "This folder"
