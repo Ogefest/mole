@@ -16,7 +16,7 @@
 | `Enter` | open — folder, archive as a drive, or the default application |
 | `Backspace` | go up one folder |
 | `Tab` | switch pane (dual mode) |
-| `Insert` / `Space` / `Ctrl+A` / `*` | tick and advance / tick / select all / invert |
+| `Insert` or `Space` / `Ctrl+A` / `*` | tick and advance / select all / invert |
 | `F2` `F5` `F6` `F7` `F8` | rename, copy, move, new folder, delete |
 
 Every one of those operations, and select all and invert, is also in the **Operations**

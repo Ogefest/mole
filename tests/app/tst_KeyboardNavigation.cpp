@@ -49,6 +49,7 @@ private slots:
     void enterOpensTheFolderUnderTheCursor();
     void backspaceGoesUp();
     void insertTicksAndAdvances();
+    void spaceTicksAndAdvancesAsInsertDoes();
     void pathBarOwnsTheKeyboardWhileEditing();
     void typingInThePathBarStillWorks();
     void enterWorksEvenWhenARowHoldsFocus();
@@ -433,6 +434,33 @@ void TestKeyboardNavigation::insertTicksAndAdvances()
     QVERIFY(pressKeyUntil(Qt::Key_Insert, [&] { return pane()->files()->selectionCount() == 2; }));
     QCOMPARE(pane()->files()->selectionCount(), 2);
     QCOMPARE(pane()->currentIndex(), 2);
+}
+
+/// `Space` used to tick and stay, so ticking a run of rows took two keys each.
+/// The first rows of the tree are folders, and a folder is ticked like a file. See
+/// MOLE-554.
+void TestKeyboardNavigation::spaceTicksAndAdvancesAsInsertDoes()
+{
+    FileListModel* files = pane()->files();
+    QVERIFY(files->isDirAt(0));
+    for (int pressed = 1; pressed <= 3; ++pressed) {
+        QVERIFY(pressKeyUntil(Qt::Key_Space, [&] { return files->selectionCount() == pressed; }));
+        QCOMPARE(files->selectionCount(), pressed);
+        QCOMPARE(pane()->currentIndex(), pressed);
+    }
+
+    // On a ticked row it unticks, and still moves on.
+    pane()->cursorToStart();
+    QVERIFY(pressKeyUntil(Qt::Key_Space, [&] { return files->selectionCount() == 2; }));
+    QCOMPARE(pane()->currentIndex(), 1);
+
+    // At the end there is nowhere to go: the row is ticked and the cursor stays.
+    pane()->cursorToEnd();
+    const int last = files->rowCount() - 1;
+    QCOMPARE(pane()->currentIndex(), last);
+    QVERIFY(last > 3);
+    QVERIFY(pressKeyUntil(Qt::Key_Space, [&] { return files->selectionCount() == 3; }));
+    QCOMPARE(pane()->currentIndex(), last);
 }
 
 void TestKeyboardNavigation::pathBarOwnsTheKeyboardWhileEditing()
@@ -1422,6 +1450,7 @@ void TestKeyboardNavigation::theGalleryIsTheSamePaneWithBiggerTiles()
     QCOMPARE(pane()->currentIndex(), 1);
     QVERIFY(pressKeyUntil(Qt::Key_Space, [&] { return pane()->files()->selectionCount() == 2; }));
     QCOMPARE(pane()->files()->selectionCount(), 2);
+    QCOMPARE(pane()->currentIndex(), 2);
     QVERIFY(pressKeyUntil(Qt::Key_Escape, [&] { return pane()->files()->selectionCount() == 0; }));
     QCOMPARE(pane()->files()->selectionCount(), 0);
 

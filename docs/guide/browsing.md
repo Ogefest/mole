@@ -15,7 +15,7 @@ Nothing here needs a mouse.
 | arrows, `Home`, `End`, `PgUp`, `PgDn` | move the cursor |
 | `Enter` | open the folder, or launch the file |
 | `Backspace` | up one level |
-| `Insert` | tick and move on · `Space` tick · `*` invert · `Ctrl+A` all |
+| `Insert` or `Space` | tick and move on · `*` invert · `Ctrl+A` all |
 | `Tab` | the other pane |
 | `Ctrl+T` | a new tab · `Ctrl+W` closes one · `Ctrl+1`…`9` jumps to one |
 | `Ctrl+G` | type a path instead of clicking to it |

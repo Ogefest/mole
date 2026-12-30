@@ -113,9 +113,11 @@ FocusScope {
             pane.openRow(paneController.currentIndex)
     }
     Keys.onEscapePressed: if (paneController && !editingPath) paneController.files.clearSelection()
+    // The same as Insert, through the same call: tick and move on, so a run of
+    // rows is one key held down whichever of the two it is. See MOLE-554.
     Keys.onSpacePressed: {
         if (paneController && !editingPath)
-            paneController.files.toggleSelected(paneController.currentIndex)
+            paneController.toggleSelectionAndAdvance()
     }
     Keys.onAsteriskPressed: if (paneController && !editingPath) App.triggerAction("mole.ops.invertSelection")
     Keys.onTabPressed: if (!editingPath) pane.switchPaneRequested()

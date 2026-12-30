@@ -951,8 +951,7 @@ ApplicationWindow {
                 ["Ctrl+G", "Type a destination"],
                 ["Tab", "Switch pane (dual mode)"]]},
             { "heading": "Selecting", "keys": [
-                ["Insert", "Tick and step down"],
-                ["Space", "Tick without moving"],
+                ["Insert or Space", "Tick and step down"],
                 ["Ctrl+A", "Select all"],
                 ["*", "Invert selection"]]},
             { "heading": "Files", "keys": [

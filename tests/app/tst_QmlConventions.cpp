@@ -830,7 +830,7 @@ void TestQmlConventions::everyKeyAViewHandlesIsMovementOrAnAction()
         { QStringLiteral("Return"), QStringLiteral("opens or accepts what is under the cursor") },
         { QStringLiteral("Enter"), QStringLiteral("opens or accepts what is under the cursor") },
         { QStringLiteral("Tab"), QStringLiteral("moves to the other pane") },
-        { QStringLiteral("Space"), QStringLiteral("ticks the row, or the next file in a preview") },
+        { QStringLiteral("Space"), QStringLiteral("ticks the row and moves on, or the next file in a preview") },
         { QStringLiteral("Insert"), QStringLiteral("ticks the row and moves on") },
         { QStringLiteral("Escape"), QStringLiteral("leaves what is open: a find bar, a selection, a popup") },
     };

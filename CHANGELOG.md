@@ -65,6 +65,7 @@ to publish something that nothing gated.
 two expressions out of the block above rather than keeping a copy of its own — so
 the file and the thing that checks it cannot come apart.
 
+2026-12-30 #MOLE-554 `Space` ticks the row and moves to the next one, as `Insert` does
 2026-12-30 #MOLE-557 The text preview no longer draws a text field's outline over the file
 2026-12-30 #MOLE-555 Measuring folder sizes shows in the task list and can be stopped from it
 2026-12-30 #MOLE-552 A dialog has a ground under all of it on a machine that draws without a GPU, where the listing used to show through
